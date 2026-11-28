@@ -190,11 +190,35 @@ export class NodeCdpClient {
   }
 
   // 仕様 06 AC-01 付則: 初期化スクリプトの単一登録点。登録内容は保持し、
-  // 再接続・メインフレーム遷後のいずれでも現在のドキュメントへ再適用する。
+  // 再接続・メインフレーム遷移後のいずれでも現在のドキュメントへ再適用する。
   async setPageInitScript(source: string): Promise<void> {
     this.pageInitScriptSource = source;
-    this.injectedScriptIdentifier = null;
-    await this.applyPageInitScript();
+    return this.queueApplyPageInitScript();
+  }
+
+  // onopen・frameNavigated・更新が同時到着しても 4 段階 await をインターリーブさせない直列ワーカー
+  // （二重登録と identifier 上書きリークの構造排除）。実行中の変更は dirty ループで最新 source により再適用する。
+  private initScriptWorker: Promise<void> | null = null;
+  private initScriptDirty = false;
+
+  private queueApplyPageInitScript(): Promise<void> {
+    this.initScriptDirty = true;
+    if (this.initScriptWorker !== null) {
+      return this.initScriptWorker;
+    }
+    const worker = (async () => {
+      while (this.initScriptDirty) {
+        this.initScriptDirty = false;
+        await this.applyPageInitScript();
+      }
+    })();
+    this.initScriptWorker = worker;
+    void worker.finally(() => {
+      if (this.initScriptWorker === worker) {
+        this.initScriptWorker = null;
+      }
+    });
+    return worker;
   }
 
   private async applyPageInitScript(): Promise<void> {
@@ -264,7 +288,7 @@ export class NodeCdpClient {
         }
         this.socket = socket;
         // 再接続後も単一登録点の内容を現在のドキュメントへ再適用する（仕様 06 AC-01 付則）。
-        void this.applyPageInitScript();
+        void this.queueApplyPageInitScript();
         resolve();
       };
       socket.onclose = () => {
@@ -346,7 +370,7 @@ export class NodeCdpClient {
     if (message.id === undefined && message.method === "Page.frameNavigated") {
       const frame = (message.params as { frame?: { parentId?: unknown } } | undefined)?.frame;
       if (frame !== undefined && frame.parentId === undefined) {
-        void this.applyPageInitScript();
+        void this.queueApplyPageInitScript();
       }
       return;
     }
