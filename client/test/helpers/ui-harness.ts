@@ -95,6 +95,11 @@ export class FakeClock implements ClientClock {
     handle.cancel();
   }
 
+  // ポーリングの二重起動・dispose 後リーク検証用の滞留タイマー観測。
+  pendingTimerCount(): number {
+    return this.timers.size;
+  }
+
   advanceBy(ms: number): void {
     const targetMs = this.currentMs + ms;
     while (true) {

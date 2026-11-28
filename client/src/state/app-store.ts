@@ -468,6 +468,7 @@ export class AppStore {
   private bitrateDebounceTimer: ClientTimerHandle | null = null;
   private autoDimTimer: ClientTimerHandle | null = null;
   private overlayHealthTimer: ClientTimerHandle | null = null;
+  private overlayHealthPollGen = 0;
   private pingTickerTimer: ClientTimerHandle | null = null;
   private reloadTimer: ClientTimerHandle | null = null;
 
@@ -1555,6 +1556,8 @@ export class AppStore {
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-07) — オーバーレイ表示中は稼働状態バッジをヘルス API 実データで追従させる。
   private syncOverlayHealthPolling(powerState: PowerState): void {
+    // 応答待ち中の再同期・dispose で旧チェーンが新規タイマーを再生起動しないよう世代で無効化する。
+    const gen = ++this.overlayHealthPollGen;
     if (this.overlayHealthTimer !== null) {
       this.clock.clearTimeout(this.overlayHealthTimer);
       this.overlayHealthTimer = null;
@@ -1563,10 +1566,17 @@ export class AppStore {
       return;
     }
     const overlayStates: readonly PowerState[] = ["STARTING", "STOPPED", "SLEEP_PAUSED"];
-    const schedule = () => {
+    const isStale = (): boolean =>
+      gen !== this.overlayHealthPollGen ||
+      this.disposed ||
+      !overlayStates.includes(this.state.powerState);
+    const schedule = (): void => {
+      if (isStale()) {
+        return;
+      }
       this.overlayHealthTimer = this.clock.setTimeout(() => {
         this.overlayHealthTimer = null;
-        if (this.disposed || !overlayStates.includes(this.state.powerState)) {
+        if (isStale()) {
           return;
         }
         void this.fetchHealth().then(schedule);
@@ -1579,6 +1589,7 @@ export class AppStore {
   private clearOperationalTimers(): void {
     this.stopPingTicker();
     this.clearAutoDimTimer();
+    this.overlayHealthPollGen += 1;
     if (this.overlayHealthTimer !== null) {
       this.clock.clearTimeout(this.overlayHealthTimer);
       this.overlayHealthTimer = null;

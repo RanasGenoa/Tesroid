@@ -202,4 +202,62 @@ describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編
 
     h.dispose();
   });
+
+  it("AC-07B 付則: ヘルス応答待ち中のオーバーレイ状態遷移でヘルスポーリングが二重起動しない", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    let healthCalls = 0;
+    const baseGetHealth = h.rest.getHealth.bind(h.rest);
+    h.rest.getHealth = async () => {
+      healthCalls += 1;
+      return baseGetHealth();
+    };
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    };
+
+    h.store.dispatch({ type: "SET_POWER_STATE", powerState: "STARTING" });
+    await flush();
+
+    // タイマー発火で fetch 応答待ちの間に STOPPED へ遷移（オーバーレイ表示状態は維持されたまま再同期される）。
+    h.clock.advanceBy(2_000);
+    h.store.dispatch({ type: "SET_POWER_STATE", powerState: "STOPPED" });
+    await flush();
+
+    const before = healthCalls;
+    h.clock.advanceBy(2_000);
+    await flush();
+    expect(healthCalls - before).toBe(1);
+
+    h.dispose();
+  });
+
+  it("AC-07B 付則: dispose 後に届くヘルス応答はポーリングを再生起動せず、滞留タイマーを残さない", async () => {
+    const h = createHarness();
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+      }
+    };
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.dispatch({ type: "SET_POWER_STATE", powerState: "STOPPED" });
+    await flush();
+
+    // タイマー発火で fetch 応答待ちの状態のまま dispose する。
+    h.clock.advanceBy(2_000);
+    h.store.dispose();
+    const afterDispose = h.clock.pendingTimerCount();
+    await flush();
+    expect(h.clock.pendingTimerCount()).toBe(afterDispose);
+
+    h.dispose();
+  });
 });
