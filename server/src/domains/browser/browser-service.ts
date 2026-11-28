@@ -339,7 +339,7 @@ export class BrowserService implements BrowserControlPort {
     });
   }
 
-  // 仕様 06 AC-08: 起動前自己修復 — stale ソケット除去と既存デーモンの终止で、コンテナ再起動残存状態を継承しない。
+  // 仕様 06 AC-08: 起動前自己修復 — stale ソケット除去と既存デーモンの停止で、コンテナ再起動残存状態を継承しない。
   private async cleanupPulseAudio(): Promise<void> {
     const socketPath = this.deps.config.pulseSocketPath.replace(/^unix:/, "");
     try {

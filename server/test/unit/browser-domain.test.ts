@@ -500,7 +500,7 @@ describe("server/domains/browser (Spec 06)", () => {
       "openbox",
       CHROME_BINARY_CANDIDATES[0],
     ]);
-    // 起動前自己修復（stale ソケット掃除と既存デーモン终止）が最先行で、その後に応答確認・シンク点検が続く。
+    // 起動前自己修復（stale ソケット掃除と既存デーモン停止）が最先行で、その後に応答確認・シンク点検が続く。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     expect(cdp.connectedPort).toBe(9222);
 
@@ -668,7 +668,7 @@ describe("server/domains/browser (Spec 06)", () => {
     });
 
     await service.start();
-    // 起動前自己修復: 既存デーモン终止が最先行し、stale ソケットは除去済み。
+    // 起動前自己修復: 既存デーモン停止が最先行し、stale ソケットは除去済み。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     await expect(fs.access(socketPath)).rejects.toThrow();
 
