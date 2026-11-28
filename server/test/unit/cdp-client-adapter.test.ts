@@ -299,6 +299,67 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     expect(events).toHaveLength(4);
   });
 
+  it("AC-01 付則: スクリプト更新時は旧 identifier を解除してから再登録し、Chrome 側登録は常に 1 件のまま", async () => {
+    const fixture = createAdapterFixture();
+    const socket = await connectFixture(fixture);
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    const first = fixture.client.setPageInitScript("globalThis.scale=1;");
+    socket.respondTo({}, 0); // Page.enable
+    await flush();
+    socket.respondTo({ identifier: "script-1" }, 1);
+    await flush();
+    socket.respondTo({}, 2); // Runtime.evaluate
+    await first;
+
+    const second = fixture.client.setPageInitScript("globalThis.scale=1.5;");
+    await flush();
+    expect(socket.sent[3]?.method).toBe("Page.removeScriptToEvaluateOnNewDocument");
+    expect(socket.sent[3]?.params).toEqual({ identifier: "script-1" });
+    socket.respondTo({}, 3);
+    await flush();
+    expect(socket.sent[4]?.method).toBe("Page.addScriptToEvaluateOnNewDocument");
+    expect(socket.sent[4]?.params).toEqual({ source: "globalThis.scale=1.5;" });
+    socket.respondTo({ identifier: "script-2" }, 4);
+    await flush();
+    socket.respondTo({}, 5);
+    await second;
+
+    const adds = socket.sent.filter((c) => c.method === "Page.addScriptToEvaluateOnNewDocument");
+    const removes = socket.sent.filter(
+      (c) => c.method === "Page.removeScriptToEvaluateOnNewDocument",
+    );
+    expect(adds).toHaveLength(2);
+    expect(removes).toHaveLength(1);
+  });
+
+  it("AC-01 付則: 適用中の変更・遷移重複では適用が直列化され、Page.enable 再送と旧登録リークが起こらない", async () => {
+    const fixture = createAdapterFixture();
+    const socket = await connectFixture(fixture);
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    const first = fixture.client.setPageInitScript("globalThis.x=1;");
+    socket.respondTo({}, 0); // Page.enable
+    await flush();
+    // addScript 応答待ちの間に遷移イベントと別スクリプト更新が重複到着する。
+    socket.emitEvent("Page.frameNavigated", { frame: { id: "F1" } });
+    const second = fixture.client.setPageInitScript("globalThis.y=2;");
+    for (let i = 1; socket.sent.length > i; i++) {
+      socket.respondTo(i === 1 ? { identifier: "script-1" } : {}, i);
+      await flush();
+    }
+    await first;
+    await second;
+
+    const methods = socket.sent.map((c) => c.method);
+    expect(methods.filter((m) => m === "Page.enable")).toHaveLength(1);
+    // 追加登録の直前（または再接続前）に必ず旧解除が挟まり、最終生存登録は 1 件。
+    const adds = methods.filter((m) => m === "Page.addScriptToEvaluateOnNewDocument");
+    const removes = methods.filter((m) => m === "Page.removeScriptToEvaluateOnNewDocument");
+    expect(adds).toHaveLength(2);
+    expect(removes).toHaveLength(1);
+  });
+
   it("AC-01 付則: 再接続後も保持した初期化スクリプトを自動再登録する", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
