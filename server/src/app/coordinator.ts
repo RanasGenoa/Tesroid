@@ -617,7 +617,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     connectionId: SessionConnectionId,
     payload: Uint8Array,
   ): Promise<void> {
-    // セッション確立済みの接続へ届く 2 枚目以降の認証フレームは無視する（仕様 01 AC-08）
+    // セッション確立済みの接続へ届く 2 枚目以降の認証フレームは無視する（仕様 01 AC-11）
     if (this.deps.session.getSession(connectionId) !== null) {
       return;
     }

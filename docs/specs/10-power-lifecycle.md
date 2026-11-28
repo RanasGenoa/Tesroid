@@ -69,23 +69,35 @@
 
 ## 5. 受け入れ条件（テスト観点）
 
-- **AC-01 (単一電源制御 API による状態一貫性)**:
+- **AC-01 (単一電源制御 API: REST/WS 両経路の同一状態機械)**:
   - **Given** `ACTIVE` または `BUFFER_HOLD` 状態で稼働中のサーバー
   - **When** REST（`POST /api/power/sleep`）または WS（`PAUSE_BROWSER`）から停止を実行し、続いて復帰（`POST /api/power/resume`）または再起動（`POST /api/power/restart-browser`）を実行する
-  - **Then** どちらの経路でも同一の状態機械（`SLEEP_PAUSED` → `ACTIVE`）が実行され、Hold 補償リセット・リングバッファ消去・映像/音声両稼働・クライアントへの `BROWSER_STATUS` 通知が一貫して行われる。
+  - **Then** どちらの経路でも同一の状態機械（`SLEEP_PAUSED` → `ACTIVE`）が実行される。
 - **AC-02 (タイマー排他 & `autoSleepMinutes = 0` 下の Hold 期限保証)**:
   - **Given** `autoSleepMinutes = 0` に設定され、`BUFFER_HOLD` 状態にあるシステム
   - **When** プライマリが切断し、その後 `BUFFER_HOLD_EXPIRE_MINUTES`（既定 10 分）が経過する
   - **Then** `autoSleepTimer` は稼働しないが `holdExpireTimer` が確実に再武装され、期限到達時に共通スリープフローへ合流して `SLEEP_PAUSED` へ遷移し永久凍結を防ぐ。
-- **AC-03 (Hold 中の手動停止・4009 奪取・操作/リセット・`LIVE` 転落時の安全遷移)**:
+- **AC-03 (Hold 中の手動停止: チャーン無し即スリープ)**:
   - **Given** `BUFFER_HOLD` 中（未消費占有率 `>= 85%`）で `CATCHUP` または待機状態にあるセッション
-  - **When** 手動停止を実行する／別プライマリがセッション奪取（`4009`）する／同一プライマリ再接続が追っかけ不能で `LIVE` に遷移する／操作・リセットを行う
-  - **Then** 手動停止時はエンコーダ再起動チャーン無しで即 `SLEEP_PAUSED` へ変換され、4009 奪取・`LIVE` 転落・操作・リセット時は未消費バッファを破棄して確実に Hold が解除され映像・音声双方が起動する（同一プライマリの CATCHUP 排水時は `<= 10%` まで生成停止を維持したまま送出を継続する）。
+  - **When** 手動停止を実行する
+  - **Then** エンコーダ再起動チャーン無しで即 `SLEEP_PAUSED` へ変換される。
 - **AC-04 (自動スリープ発動と猶予内キャンセル)**:
   - **Given** `autoSleepMinutes = 3` で `ACTIVE` 状態のシステム
   - **When** プライマリおよび代理プライマリが不在となり、猶予内に再接続する場合と猶予を超過する場合
   - **Then** 猶予内再接続時はスリープがキャンセルされて配信が継続し、猶予超過時は `SLEEP_PAUSED` へ遷移して視聴中セカンダリが待機状態へ移る。
 
+- **AC-05 (復帰・再起動時の副作用一貫性)**:
+  - **Given** REST または WS のいずれかの経路で電源停止を完了したサーバー
+  - **When** 復帰または再起動（`POST /api/power/restart-browser`）を実行する
+  - **Then** Hold 補償リセット・リングバッファ消去・映像/音声両稼働・クライアントへの `BROWSER_STATUS` 通知が一貫して行われる。
+- **AC-06 (奪取・`LIVE` 転落・操作・リセット時の Hold 解除)**:
+  - **Given** `BUFFER_HOLD` 中のセッション
+  - **When** 別プライマリがセッションを奪取（`4009`）する／同一プライマリ再接続が追っかけ不能で `LIVE` に遷移する／操作・リセットを行う
+  - **Then** 未消費バッファを破棄して確実に Hold が解除され、映像・音声双方が起動する。
+- **AC-07 (CATCHUP 排水中の送出継続)**:
+  - **Given** 同一プライマリが `BUFFER_HOLD` の `CATCHUP` 排水を行う
+  - **When** 生成が停止している
+  - **Then** `<= 10%` まで生成停止を維持したまま送出を継続する。
 ---
 
 ## 6. 要確認事項

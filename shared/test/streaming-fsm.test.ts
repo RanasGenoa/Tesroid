@@ -336,7 +336,7 @@ describe("shared/state streaming-fsm", () => {
       }
     });
 
-    it("Spec 03 AC-06 & Spec 10 AC-03: transitions BUFFER_HOLD -> LIVE on HOLD_DRAINED, preserves BUFFER_HOLD on CATCHUP SESSION_ACTIVATED, and exits immediately on 4009 takeover or USER_INTERACTION", () => {
+    it("Spec 03 AC-06 & Spec 10 AC-06: transitions BUFFER_HOLD -> LIVE on HOLD_DRAINED, preserves BUFFER_HOLD on CATCHUP SESSION_ACTIVATED, and exits immediately on 4009 takeover or USER_INTERACTION", () => {
       const hold: StreamingState = {
         kind: "BUFFER_HOLD",
         streamEpoch: 10,
