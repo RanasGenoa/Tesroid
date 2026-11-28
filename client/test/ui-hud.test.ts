@@ -158,7 +158,6 @@ describe("仕様 07 AC-07A 操作フィードバック（トースト・ドロ�
     expect(css).toContain("backdrop-filter: blur(8px)");
     expect(css).toContain(".btn:active");
   });
-
 });
 describe("仕様 07 AC-07B オーバーレイ稼働状態バッジとポーリング保守", () => {
   it("仕様 07 AC-07B: styles.css にオーバーレイスピナーが含まれる", () => {
@@ -265,7 +264,6 @@ describe("仕様 07 AC-07B オーバーレイ稼働状態バッジとポーリ�
 
     h.dispose();
   });
-
 });
 describe("仕様 07 AC-07C HUD 減光と等幅数字", () => {
   it("仕様 07 AC-07C: styles.css に減光 opacity 0.72 と monospace 等幅数字が含まれる", () => {
@@ -273,5 +271,4 @@ describe("仕様 07 AC-07C HUD 減光と等幅数字", () => {
     expect(css).toContain(".hud-bar--dimmed {\n  opacity: 0.72;");
     expect(css).toContain("font-variant-numeric: tabular-nums");
   });
-
 });
