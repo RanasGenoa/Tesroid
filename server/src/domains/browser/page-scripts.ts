@@ -141,7 +141,8 @@ export function buildVirtualFullscreenScript(): string {
   }
 
   const host = (g.location && typeof g.location.hostname === "string" ? g.location.hostname : "").toLowerCase();
-  if (doc && (host === "youtube.com" || host.endsWith(".youtube.com"))) {
+  const isYouTubeHost = host === "youtube.com" || host.endsWith(".youtube.com");
+  if (doc && isYouTubeHost) {
     try {
       doc.cookie = "wide=1; path=/; domain=.youtube.com";
       doc.cookie = "PREF=f6=400; path=/; domain=.youtube.com";
@@ -162,7 +163,7 @@ export function buildVirtualFullscreenScript(): string {
     style.textContent = [
       ".tesroid-vfs-active, .tesroid-vfs-active body { overflow: hidden !important; }",
       ".tesroid-vfs-target { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; object-fit: contain !important; }",
-      ".tesroid-vfs-active #masthead-container, .tesroid-vfs-active #secondary, .tesroid-vfs-active #below { display: none !important; }",
+      ".tesroid-vfs-active #masthead-container, .tesroid-vfs-active #guide-wrapper, .tesroid-vfs-active #secondary, .tesroid-vfs-active #below, .tesroid-vfs-active #comments, .tesroid-vfs-active #cinematics, .tesroid-vfs-active .player-container-background { display: none !important; }",
     ].join("\\n");
     doc.head.appendChild(style);
   };
@@ -277,6 +278,72 @@ export function buildVirtualFullscreenScript(): string {
     }
     return true;
   };
+
+  // YouTube は再生開始 2 秒後にフルスクリーンボタンを disabled 化するため、周期的に操作可能へ復元する。
+  if (doc && isYouTubeHost) {
+    const keepFullscreenButtonEnabled = () => {
+      if (typeof doc.querySelector !== "function") {
+        return;
+      }
+      const button = doc.querySelector(".ytp-fullscreen-button");
+      if (button) {
+        if (typeof button.removeAttribute === "function") {
+          button.removeAttribute("disabled");
+          button.removeAttribute("aria-disabled");
+        }
+        if (button.style && typeof button.style.setProperty === "function") {
+          button.style.setProperty("pointer-events", "auto", "important");
+        }
+      }
+      const player = doc.querySelector("#movie_player");
+      // 実機の YouTube は toggleFullscreen を定義済みのため、関数存在ではなくフックフラグで冪等判定し上書き接続する。
+      if (player && player.__tesroidFullscreenHooked !== true) {
+        try {
+          player.toggleFullscreen = () => g.__tesroidToggleFullscreen();
+          player.__tesroidFullscreenHooked = true;
+        } catch {
+          // 非拡張のプレイヤーオブジェクトには接続しない。
+        }
+      }
+    };
+    keepFullscreenButtonEnabled();
+    if (typeof g.setInterval === "function") {
+      g.setInterval(keepFullscreenButtonEnabled, 2_000);
+    }
+    // ボタンタップは capture 位相で遮断し、プレイヤー内部の OS フルスクリーン要求を仮想化へ接続する。
+    if (typeof doc.addEventListener === "function") {
+      doc.addEventListener(
+        "click",
+        (event) => {
+          const target = event && event.target;
+          if (!target || typeof target.closest !== "function") {
+            return;
+          }
+          if (target.closest(".ytp-fullscreen-button") === null) {
+            return;
+          }
+          if (typeof event.preventDefault === "function") {
+            event.preventDefault();
+          }
+          // capture 位相で伝播を止めないと YouTube 本体ハンドラが直後の二重トグルで仮想化を打ち消す。
+          if (typeof event.stopImmediatePropagation === "function") {
+            event.stopImmediatePropagation();
+          }
+          if (typeof event.stopPropagation === "function") {
+            event.stopPropagation();
+          }
+          g.__tesroidToggleFullscreen();
+        },
+        true,
+      );
+      // SPA 遷移では旧動画のフルスクリーン対象と装飾が失効するため仮想フルスクリーンを自動解除する。
+      doc.addEventListener("yt-navigate-start", () => {
+        if (g.__tesroidVfsElement) {
+          void exitVfs.call(doc);
+        }
+      });
+    }
+  }
 })();`;
 }
 
@@ -289,7 +356,9 @@ export function buildVolumeLockScript(): string {
   }
   g.__tesroidVolumeLockInstalled = true;
 
-  const enforceVolume = () => {
+  let enforcing = false;
+
+  const enforceVolumeInner = () => {
     const doc = g.document;
     if (!doc || typeof doc.querySelectorAll !== "function") {
       return;
@@ -309,13 +378,30 @@ export function buildVolumeLockScript(): string {
     if (typeof doc.querySelector === "function") {
       const ytPlayer = doc.querySelector("#movie_player");
       if (ytPlayer) {
-        if (typeof ytPlayer.unMute === "function") {
+        // 条件付き呼び出し: 音量100%・非ミュート成立中は再呼び出ししない。無条件呼び出しは
+        // プレイヤー側の volumechange 再発火と相互に発火し合い main thread を飽和させる。
+        const muted = typeof ytPlayer.isMuted === "function" ? Boolean(ytPlayer.isMuted()) : null;
+        if (muted !== false && typeof ytPlayer.unMute === "function") {
           ytPlayer.unMute();
         }
-        if (typeof ytPlayer.setVolume === "function") {
+        const volume = typeof ytPlayer.getVolume === "function" ? Number(ytPlayer.getVolume()) : null;
+        if (volume !== 100 && typeof ytPlayer.setVolume === "function") {
           ytPlayer.setVolume(100);
         }
       }
+    }
+  };
+
+  // 再入ガード: イベント経由の同期再突入を遮断し、収束後の恒久ループを構造的に成立させない。
+  const enforceVolume = () => {
+    if (enforcing) {
+      return;
+    }
+    enforcing = true;
+    try {
+      enforceVolumeInner();
+    } finally {
+      enforcing = false;
     }
   };
 
