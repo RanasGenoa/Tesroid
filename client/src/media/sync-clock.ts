@@ -216,26 +216,26 @@ export class MasterSyncClock {
       }
 
       // strict 1x: 前フレーム予定描画時刻 + 実 PTS 差分で厳密に計算する。同一フレームの再評価は予定を保持する。
+      const plannedRender = this.plannedRenderAtMs;
+      const plannedPts = this.plannedPtsUs;
+      const isSameFrame = plannedRender !== null && plannedPts !== null && videoPtsUs === plannedPts;
       let scheduledMs: number;
-      if (
-        this.plannedRenderAtMs !== null &&
-        this.plannedPtsUs !== null &&
-        videoPtsUs === this.plannedPtsUs
-      ) {
-        scheduledMs = this.plannedRenderAtMs;
+      if (isSameFrame && plannedRender !== null) {
+        scheduledMs = plannedRender;
       } else if (
-        this.plannedRenderAtMs !== null &&
-        this.plannedPtsUs !== null &&
-        videoPtsUs > this.plannedPtsUs
+        plannedRender !== null &&
+        plannedPts !== null &&
+        videoPtsUs > plannedPts
       ) {
-        scheduledMs = this.plannedRenderAtMs + (videoPtsUs - this.plannedPtsUs) / 1_000;
+        scheduledMs = plannedRender + (videoPtsUs - plannedPts) / 1_000;
       } else {
         scheduledMs = nowMs + Math.max(0, signedDriftMs);
       }
 
       // PLL マイクロ同期: デッドゾーン外のみ速度微小補正（フレーム破棄・音声再バッファなし）。
+      // シフトはフレーム予定に対する 1 回分の delta であり、同一フレーム再評価での再加算は予定保持を壊すためスキップする。
       const absDrift = Math.abs(signedDriftMs);
-      if (absDrift > SYNC_CLOCK_CONSTANTS.pllDeadzoneMs) {
+      if (!isSameFrame && absDrift > SYNC_CLOCK_CONSTANTS.pllDeadzoneMs) {
         const maxShift =
           absDrift > SYNC_CLOCK_CONSTANTS.pllLargeDriftThresholdMs
             ? SYNC_CLOCK_CONSTANTS.pllLargeMaxShiftMsPerFrame
@@ -255,7 +255,7 @@ export class MasterSyncClock {
       if (
         this.plannedRenderAtMs === null ||
         this.plannedPtsUs === null ||
-        videoPtsUs >= this.plannedPtsUs
+        videoPtsUs > this.plannedPtsUs
       ) {
         this.plannedRenderAtMs = Math.max(scheduledMs, nowMs);
         this.plannedPtsUs = videoPtsUs;

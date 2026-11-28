@@ -1538,6 +1538,24 @@ describe("仕様 04 AC-03/AC-04 大ドリフト再アンカーと音声供給継
     expect(dropped.action).toBe("DROP_LATE");
   });
 
+  it("仕様 04 AC-06: 待機中の同一フレーム再評価は予定時刻を保持し、PLL シフトが再評価ごとに累積しない", () => {
+    const clock = new MasterSyncClock();
+    clock.updateLocalAudioClock(0, 0);
+    const e1 = clock.evaluateVideoFrame(500_000, 0);
+    expect(e1.action).toBe("WAIT");
+    // drift 500 ms → ±2.0 ms/frame クランプで 1 回の補正のみ。
+    expect(e1.waitMs).toBeCloseTo(502, 6);
+
+    // 60Hz 相当の間隔で同一 PTS を再評価しても残り待機は経過分だけ減少する（予定は保持、累積加算なし）。
+    const e2 = clock.evaluateVideoFrame(500_000, 16);
+    expect(e2.action).toBe("WAIT");
+    expect(e2.waitMs).toBeCloseTo(486, 6);
+    const e3 = clock.evaluateVideoFrame(500_000, 33);
+    expect(e3.action).toBe("WAIT");
+    expect(e3.waitMs).toBeCloseTo(469, 6);
+    expect(e3.waitMs).toBeLessThan(e2.waitMs);
+  });
+
   it("仕様 04 AC-07: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
     const pushFrame = (q: CatchupVideoQueue, ptsUs: number, isKeyframe: boolean) => {
       q.push({
