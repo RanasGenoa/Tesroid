@@ -79,10 +79,10 @@
 
 ## 5. 受け入れ条件（テスト観点）
 
-- **AC-01 (マルチ GPU 優先順位 NVENC → AMD → Intel → Software & 固定モード)**:
+- **AC-01 (マルチ GPU `auto` モード優先順位)**:
   - **Given** NVIDIA NVENC・AMD (`radeonsi`)・Intel (`iHD` / `i965`)・WSL2 `/dev/dxg`・GPU なし環境
-  - **When** `auto` モードおよび `ENCODER_MODE=nvenc` / `vaapi` 固定モードでエンコーダを起動する
-  - **Then** `auto` では NVIDIA NVENC → AMD VAAPI → Intel VAAPI → `libx264` の順で選択され、`nvenc` 固定時は起動スクリプトを含め上書きされず固定動作し、起動失敗時は指数バックオフで段階フォールバックする。
+  - **When** `auto` モードでエンコーダを起動する
+  - **Then** NVIDIA NVENC → AMD VAAPI → Intel VAAPI → `libx264` の順で選択される。
 - **AC-02 (AVCC 単一パス変換 & 2.0 Mbps 上限 & `maxSize` 即時反映)**:
   - **Given** 分断された Annex-B H.264 / OggOpus ストリームおよび稼働中のエンコーダ
   - **When** パース・パッキングを実行し、`PUT /api/settings` でビットレート `> 2.0M` または `stream.maxSize` 変更を送信する
@@ -96,6 +96,14 @@
   - **When** 音声ビットレートのみ変更する／意図的停止以外で映像出力が 3 秒以上途絶える
   - **Then** 音声ビットレート変更時は映像プロセスが無停止で維持され、3 秒途絶時はウォッチドッグが映像エンコーダを自動再起動する。音声プロセスの起動引数は `-f pulse -i default` であり（`default.monitor`・具体シンク名の直書き禁止）、音声再起動間隔は `1,000 ms` とする。
 
+- **AC-05 (`ENCODER_MODE` 固定モードの非上書き)**:
+  - **Given** `ENCODER_MODE=nvenc` / `vaapi` が設定された起動環境
+  - **When** 起動スクリプトおよびエンコーダが起動する
+  - **Then** 固定モードは起動スクリプトを含め上書きされず、固定動作する。
+- **AC-06 (起動失敗時の指数バックオフ段階フォールバック)**:
+  - **Given** エンコーダ起動失敗（0 フレーム終了等）が発生したフォールバック梯子
+  - **When** 次段バックエンドへ降格する
+  - **Then** 指数バックオフで段階フォールバックし、最初の有効フレーム取得後にバックオフ状態をリセットする。
 ---
 
 ## 6. 要確認事項

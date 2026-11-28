@@ -51,7 +51,7 @@ async function buildStaticApp(): Promise<{
 }
 
 // Spec: docs/specs/01-auth-security.md#5-ac-07（静的フロントエンド配信は公開境界で Bearer 認証を要求しない）
-describe("仕様 01 AC-07 静的フロントエンドの公開配信", () => {
+describe("仕様 01 AC-07 静的フロントエンド配信: `/` の無認証・毎回再検証", () => {
   afterEach(async () => {
     for (const dir of tempDirs.splice(0)) {
       await fs.rm(dir, { recursive: true, force: true });
@@ -72,6 +72,14 @@ describe("仕様 01 AC-07 静的フロントエンドの公開配信", () => {
       await container.dispose();
     }
   });
+});
+
+describe("仕様 01 AC-09 ハッシュ付き assets の長期不変キャッシュ", () => {
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it("ハッシュ付き assets は正しい MIME と長期不変キャッシュで配信される", async () => {
     const { app, container } = await buildStaticApp();
@@ -83,6 +91,14 @@ describe("仕様 01 AC-07 静的フロントエンドの公開配信", () => {
     } finally {
       await app.close();
       await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-10 API 以外の未知パスの SPA 書き換え禁止", () => {
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) {
+      await fs.rm(dir, { recursive: true, force: true });
     }
   });
 

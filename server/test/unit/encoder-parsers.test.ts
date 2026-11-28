@@ -151,7 +151,7 @@ describe("server/domains/encoder (Spec 05)", () => {
     expect(args).not.toContain("virtual_sink.monitor");
   });
 
-  it("AC-01: prioritizes NVENC -> AMD radeonsi -> Intel iHD/i965 -> WSL2 d3d12 -> libx264 in auto mode and honors fixed ENCODER_MODE=nvenc/vaapi without fallback to software", async () => {
+  it("Spec 05 AC-01 & AC-05: prioritizes NVENC -> AMD radeonsi -> Intel iHD/i965 -> WSL2 d3d12 -> libx264 in auto mode and honors fixed ENCODER_MODE=nvenc/vaapi without fallback to software", async () => {
     expect(
       parseVainfoSupportsH264Encode(
         "VAProfileH264High : VAEntrypointVLD\nVAProfileH264Main : VAEntrypointEncSlice\n",
@@ -259,7 +259,7 @@ describe("server/domains/encoder (Spec 05)", () => {
     expect(fixedVaapi.vaapiDriver).toBeNull();
   });
 
-  it("AC-01: steps down fallback ladder on < 5,000 ms zero-frame exit with exponential backoff [1s, 2s, 4s, 8s, 10s] and resets backoff after first valid frame", async () => {
+  it("Spec 05 AC-06: steps down fallback ladder on < 5,000 ms zero-frame exit with exponential backoff [1s, 2s, 4s, 8s, 10s] and resets backoff after first valid frame", async () => {
     expect([...ENCODER_RETRY_BACKOFF_MS]).toEqual([1_000, 2_000, 4_000, 8_000, 10_000]);
     expect(getEncoderRetryDelayMs(0)).toBe(1_000);
     expect(getEncoderRetryDelayMs(1)).toBe(2_000);
