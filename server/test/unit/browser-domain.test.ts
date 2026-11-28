@@ -104,6 +104,8 @@ interface SyntheticDomHarness {
   readonly ytPlayer: {
     unMuteCalls: number;
     lastVolume: number | null;
+    toggleFullscreenCalls: number;
+    toggleFullscreen?(): void;
     unMute(): void;
     setVolume(v: number): void;
     isMuted(): boolean;
@@ -167,6 +169,11 @@ function createSyntheticDomHarness(options?: {
   };
   const ytPlayer = {
     unMuteCalls: 0,
+    // 実機の YouTube は toggleFullscreen を最初から定義済み。フックが上書き接続するかを検証対象に含める。
+    toggleFullscreenCalls: 0,
+    toggleFullscreen(): void {
+      this.toggleFullscreenCalls += 1;
+    },
     lastVolume: null as number | null,
     internalVolume: 25,
     internalMuted: true,
@@ -857,9 +864,15 @@ describe("server/domains/browser (Spec 06)", () => {
       "auto",
       "important",
     ]);
-    // プレイヤー内部 toggleFullscreen は仮想フルスクリーンへ接続される。
+    // プレイヤー内部 toggleFullscreen は仮想フルスクリーンへ接続される（実機同様 定義済みでも上書き接続）。
     const ytPlayerWithToggle = harness.ytPlayer as { toggleFullscreen?: unknown };
     expect(typeof ytPlayerWithToggle.toggleFullscreen).toBe("function");
+    harness.ytPlayer.toggleFullscreen?.();
+    expect(harness.ytPlayer.toggleFullscreenCalls).toBe(0);
+    expect(harness.playerElement.classList.has("tesroid-vfs-target")).toBe(true);
+    // 解除（トグル）で抜ける。
+    harness.ytPlayer.toggleFullscreen?.();
+    expect(harness.playerElement.classList.has("tesroid-vfs-target")).toBe(false);
 
     // 2 秒周期で再度 disabled 化されても復元する。
     harness.ytpButton.removedAttributes = [];
@@ -870,13 +883,21 @@ describe("server/domains/browser (Spec 06)", () => {
 
     // フルスクリーンボタンタップは capture 位相で遮断され、仮想フルスクリーンへ入る。
     let prevented = false;
+    let stopped = 0;
     harness.triggerDocumentEvent("click", {
       target: harness.ytpButton,
       preventDefault: () => {
         prevented = true;
       },
+      stopPropagation: () => {
+        stopped += 1;
+      },
+      stopImmediatePropagation: () => {
+        stopped += 1;
+      },
     });
     expect(prevented).toBe(true);
+    expect(stopped).toBeGreaterThanOrEqual(2);
     expect(harness.playerElement.classList.has("tesroid-vfs-target")).toBe(true);
 
     // 動画領域以外の装飾（コメント欄・ガイド・cinematics・プレイヤー背景）の非表示化を含む。

@@ -296,9 +296,11 @@ export function buildVirtualFullscreenScript(): string {
         }
       }
       const player = doc.querySelector("#movie_player");
-      if (player && typeof player.toggleFullscreen !== "function") {
+      // 実機の YouTube は toggleFullscreen を定義済みのため、関数存在ではなくフックフラグで冪等判定し上書き接続する。
+      if (player && player.__tesroidFullscreenHooked !== true) {
         try {
           player.toggleFullscreen = () => g.__tesroidToggleFullscreen();
+          player.__tesroidFullscreenHooked = true;
         } catch {
           // 非拡張のプレイヤーオブジェクトには接続しない。
         }
@@ -322,6 +324,13 @@ export function buildVirtualFullscreenScript(): string {
           }
           if (typeof event.preventDefault === "function") {
             event.preventDefault();
+          }
+          // capture 位相で伝播を止めないと YouTube 本体ハンドラが直後の二重トグルで仮想化を打ち消す。
+          if (typeof event.stopImmediatePropagation === "function") {
+            event.stopImmediatePropagation();
+          }
+          if (typeof event.stopPropagation === "function") {
+            event.stopPropagation();
           }
           g.__tesroidToggleFullscreen();
         },
