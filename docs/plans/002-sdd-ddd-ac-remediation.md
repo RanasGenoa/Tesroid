@@ -28,6 +28,7 @@
 | **Phase 3** | `docs/domain-models-client-and-media` | フル DDD 設計 | `docs/domain/client-state.md`, `client-media.md`, `streaming.md` | 肥大コンテキストの集約・不変条件・スライス分割設計を文書化し合意取得 |
 | **Phase 4** | `refactor/split-client-app-store` | コード分割 | `client/src/state/app-store.ts`（1,615 行） | 400 行以下の責務別スライス／コントローラへ分割（外部公開 API・全テスト不変） |
 | **Phase 5** | `refactor/split-audio-player-and-coordinator` | コード分割 | `client/src/media/audio-player.ts`（788 行）, `server/src/app/coordinator.ts`（821 行） | `audio-player` の boolean 7 個を明示状態ユニオン化＋責務分離、`coordinator` を薄い配線へ整理 |
+| **Phase 6** | `refactor/split-validation-and-encoder-service` | コード分割 | `shared/src/settings/validation.ts`（788 行）, `server/src/domains/encoder/encoder-service.ts`（741 行） | §4 進捗確認で検出された計画外 500 行超 2 ファイルを 500 行以下へ分割（オーナー指示: 都合の良いタイミングで実施） |
 
 ---
 
@@ -92,29 +93,38 @@
 ### Phase 3: フル DDD トラック `docs/domain/` 整備（コード分割の前提設計）
 `docs/domain/_template.md` に従い、肥大コンテキストのドメインモデル文書を先に作成しオーナー承認を得る。
 
-- [ ] `docs/domain/client-state.md`: `AppStore`（1,615 行）の責務境界・スライス分割案・タイマー所有権・外部公開契約を定義
-- [ ] `docs/domain/client-media.md`: `AudioPlayer` の明示的ライフサイクル状態機械（7 boolean 廃止案）と `PlaybackController` の責務分割を定義
-- [ ] `docs/domain/streaming.md`: `StreamingController` と `app/coordinator.ts` の境界（どこまでがドメイン責務でどこからが配線か）を定義
+- [x] `docs/domain/client-state.md`: `AppStore`（1,615 行）の責務境界・スライス分割案・タイマー所有権・外部公開契約を定義
+- [x] `docs/domain/client-media.md`: `AudioPlayer` の明示的ライフサイクル状態機械（7 boolean 廃止案）と `PlaybackController` の責務分割を定義
+- [x] `docs/domain/streaming.md`: `StreamingController` と `app/coordinator.ts` の境界（どこまでがドメイン責務でどこからが配線か）を定義
 
 ### Phase 4: `client/src/state/app-store.ts`（1,615 行）の責務分割（振る舞い不変）
 Phase 3 の `docs/domain/client-state.md` に基づき、外部公開インターフェースを維持したまま内部を 400 行以下のモジュールへ分割する。
 
-**分割案（Phase 3 で最終確定）**:
-- `client/src/state/app-store.ts`: 状態コンテナ・購読・公開ファサードのみ（目標 300 行以下）
-- `client/src/state/auth-session-controller.ts`: セットアップ・PIN 認証・再認証・4000/4009 遷移・リロード再接続
-- `client/src/state/settings-favorites-controller.ts`: 設定保存・FPS/ビットレートデバウンス・お気に入り・ヘルス/メトリクス API
-- `client/src/state/hud-overlay-controller.ts`: ドロワー排他・自動減光タイマー・オーバーレイヘルス監視（世代カウンタ含む）・トースト
-- `client/src/state/stream-transport-bridge.ts`: WS バイナリ受信ディスパッチ・PING ティッカー・`PlaybackController` 同期
+**分割案（Phase 3 `docs/domain/client-state.md` で最終確定・オーナー承認済み）**:
+- `client/src/state/app-store.ts`: 状態コンテナ・購読・単一 `dispatch`・スライス配線・公開ファサードのみ
+- `client/src/state/app-state.ts`: `AppState` / `AppAction` / 純粋 reducer / HUD 純粋セレクタと定数
+- `client/src/state/slice-auth-session.ts`: セットアップ・PIN 認証・再認証・4000/4009 遷移・リロード再接続
+- `client/src/state/slice-ws-frames.ts`: WS バイナリ受信ディスパッチ・制御フレーム送出・role ゲート
+- `client/src/state/slice-settings-sync.ts`: 設定保存・FPS/ビットレートデバウンス・ヘルス/メトリクス API
+- `client/src/state/slice-power-commands.ts`: stream reset・スリープ/復帰・ブラウザ再起動とデバウンス
+- `client/src/state/slice-hud-presentation.ts`: ドロワー/モーダル排他・自動減光・PING ティッカー・オーバーレイヘルス監視（世代カウンタ）
+- `client/src/state/store-kernel.ts`: スライス間共有の狭い内部 Port 契約（`AppStore` が実装）
 
 **チェックリスト**:
-- [ ] 分割後の全ファイルが 450 行以下であること
-- [ ] 既存の `client/test/ui-*.test.ts`・`auth-frame-single-send.test.ts`・`ws-url-derivation.test.ts` が無修正で全 PASS すること
+- [x] 分割後の全ファイルが 450 行以下であること
+- [x] 既存の `client/test/ui-*.test.ts`・`auth-frame-single-send.test.ts`・`ws-url-derivation.test.ts` が無修正で全 PASS すること
 
 ### Phase 5: `audio-player.ts` の状態明確化と `coordinator.ts` の薄型化（振る舞い不変）
 Phase 3 の設計に基づき、以下を個別に実施する（規模が大きければ 5A / 5B に PR 分割）。
 
 - [ ] **5A (`client/src/media/audio-player.ts`)**: 7 個の独立 boolean フィールドを排他的ライフサイクル状態（例: `UNCONFIGURED | READY | PLAYING | HOLDING_FOR_VIDEO | MUTED | DISPOSED`）と最小限の設定値へ整理し、スケジューリング純粋計算を分離
 - [ ] **5B (`server/src/app/coordinator.ts`)**: 821 行のうちドメイン判断（Hold 遷移条件・WS バイナリ種別ごとの処理等）を該当ドメイン／薄いハンドラモジュールへ委譲し、配線層を 400 行以下へスリム化
+
+### Phase 6: 計画外 500 行超 2 ファイルの分割（振る舞い不変・オーナー指示 2026-11-29）
+§4 進捗確認（2026-11-29）で検出された、監査レポート列挙に漏れていた 2 ファイル。オーナー指示は「都合の良いタイミングで修正（忘却禁止）」。Phase 5 と同様にドメイン設計先行（必要なら `docs/domain/` 追記）で実施する。
+
+- [ ] **6A (`shared/src/settings/validation.ts`、788 行)**: 設定項目群ごとの検証スライスへ分割（純粋検証のため `shared/test/` で振る舞い不変を検証）
+- [ ] **6B (`server/src/domains/encoder/encoder-service.ts`、741 行)**: エンコーダ起動・タイムライン・プローブ等の責務単位へ分割（`PowerEncoderPort` 公開契約不変）
 
 ---
 
