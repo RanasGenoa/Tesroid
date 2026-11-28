@@ -218,15 +218,12 @@ export class MasterSyncClock {
       // strict 1x: 前フレーム予定描画時刻 + 実 PTS 差分で厳密に計算する。同一フレームの再評価は予定を保持する。
       const plannedRender = this.plannedRenderAtMs;
       const plannedPts = this.plannedPtsUs;
-      const isSameFrame = plannedRender !== null && plannedPts !== null && videoPtsUs === plannedPts;
+      const isSameFrame =
+        plannedRender !== null && plannedPts !== null && videoPtsUs === plannedPts;
       let scheduledMs: number;
       if (isSameFrame && plannedRender !== null) {
         scheduledMs = plannedRender;
-      } else if (
-        plannedRender !== null &&
-        plannedPts !== null &&
-        videoPtsUs > plannedPts
-      ) {
+      } else if (plannedRender !== null && plannedPts !== null && videoPtsUs > plannedPts) {
         scheduledMs = plannedRender + (videoPtsUs - plannedPts) / 1_000;
       } else {
         scheduledMs = nowMs + Math.max(0, signedDriftMs);
