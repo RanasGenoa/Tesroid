@@ -118,8 +118,8 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
     rear.dispose();
   });
 });
-describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編集（V0.8.0 パリティ復元）", () => {
-  it("AC-08: PIN 画面の右上メニューは 3 入口、規定桁数未満の入口は視覚的に無効化しトーストで理由を表示、規定桁数では入力中 PIN をプリフィルした再認証で設定を開く", async () => {
+describe("仕様 07 AC-08 PIN 画面演出と設定コンソール入口", () => {
+  it("仕様 07 AC-08: PIN 画面の右上メニューは 3 入口、規定桁数未満の入口は視覚的に無効化しトーストで理由を表示、規定桁数では入力中 PIN をプリフィルした再認証で設定を開く", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     expect(h.store.getState().route).toBe("PIN");

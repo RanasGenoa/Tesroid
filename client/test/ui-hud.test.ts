@@ -150,18 +150,22 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
     h.dispose();
   });
 });
-describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編集（V0.8.0 パリティ復元）", () => {
-  it("AC-07A〜C: styles.css に減光 opacity 0.72・下部中央トースト・ドロワーブラー・タッチフィードバック・スピナー・等幅数字が含まれる", () => {
+describe("仕様 07 AC-07A 操作フィードバック（トースト・ドロワー・タッチ）", () => {
+  it("仕様 07 AC-07A: styles.css に下部中央トースト・ドロワーブラー・タッチフィードバックが含まれる", () => {
     const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
-    expect(css).toContain(".hud-bar--dimmed {\n  opacity: 0.72;");
     expect(css).toContain(".toast-host");
-    expect(css).toContain("backdrop-filter: blur(8px)");
-    expect(css).toContain("font-variant-numeric: tabular-nums");
     expect(css).toContain("@keyframes toast-in");
-    expect(css).toContain(".spinner");
+    expect(css).toContain("backdrop-filter: blur(8px)");
     expect(css).toContain(".btn:active");
   });
-  it("AC-07B: 起動中オーバーレイにスピナーと Browser/配信の稼働状態バッジを表示し、ヘルス API 実データで追従更新する", async () => {
+});
+describe("仕様 07 AC-07B オーバーレイ稼働状態バッジとポーリング保守", () => {
+  it("仕様 07 AC-07B: styles.css にオーバーレイスピナーが含まれる", () => {
+    const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
+    expect(css).toContain(".spinner");
+  });
+
+  it("仕様 07 AC-07B: 起動中オーバーレイにスピナーと Browser/配信の稼働状態バッジを表示し、ヘルス API 実データで追従更新する", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -203,7 +207,7 @@ describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編
     h.dispose();
   });
 
-  it("AC-07B 付則: ヘルス応答待ち中のオーバーレイ状態遷移でヘルスポーリングが二重起動しない", async () => {
+  it("仕様 07 AC-07B 付則: ヘルス応答待ち中のオーバーレイ状態遷移でヘルスポーリングが二重起動しない", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -237,7 +241,7 @@ describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編
     h.dispose();
   });
 
-  it("AC-07B 付則: dispose 後に届くヘルス応答はポーリングを再生起動せず、滞留タイマーを残さない", async () => {
+  it("仕様 07 AC-07B 付則: dispose 後に届くヘルス応答はポーリングを再生起動せず、滞留タイマーを残さない", async () => {
     const h = createHarness();
     const flush = async () => {
       for (let i = 0; i < 8; i += 1) {
@@ -259,5 +263,12 @@ describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編
     expect(h.clock.pendingTimerCount()).toBe(afterDispose);
 
     h.dispose();
+  });
+});
+describe("仕様 07 AC-07C HUD 減光と等幅数字", () => {
+  it("仕様 07 AC-07C: styles.css に減光 opacity 0.72 と monospace 等幅数字が含まれる", () => {
+    const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
+    expect(css).toContain(".hud-bar--dimmed {\n  opacity: 0.72;");
+    expect(css).toContain("font-variant-numeric: tabular-nums");
   });
 });

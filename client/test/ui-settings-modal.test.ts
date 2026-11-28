@@ -176,7 +176,7 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
 
     h.dispose();
   });
-  it("Spec 07 AC-06: tapping a picker option confirms immediately, saves via PUT /api/settings for that field only, and closes the picker", async () => {
+  it("Spec 07 AC-10: tapping a picker option confirms immediately, saves via PUT /api/settings for that field only, and closes the picker", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -207,7 +207,7 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
 
     h.dispose();
   });
-  it("Spec 07 AC-06: tapping the picker background closes only the picker and changes no value", async () => {
+  it("Spec 07 AC-11: tapping the picker background closes only the picker and changes no value", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -262,8 +262,8 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
     h.dispose();
   });
 });
-describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編集（V0.8.0 パリティ復元）", () => {
-  it("AC-09: VAAPI 稼働時の詳細編集に圧縮優先度 1〜7 ピッカーと 2 トグルを表示し、PUT /api/settings へ保存して成功トーストを出す", async () => {
+describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
+  it("仕様 07 AC-09: VAAPI 稼働時の詳細編集に圧縮優先度 1〜7 ピッカーと 2 トグルを表示し、PUT /api/settings へ保存して成功トーストを出す", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -310,7 +310,9 @@ describe("仕様 07 AC-07A〜C/08/09 視覚言語・PIN 演出・VAAPI 詳細編
 
     h.dispose();
   });
-  it("AC-09: NVENC 稼働時は VAAPI 詳細コントロールを非表示とし、無効化理由の文案を表示する", async () => {
+});
+describe("仕様 07 AC-12 他バックエンドでの VAAPI 詳細コントロール抑止", () => {
+  it("仕様 07 AC-12: NVENC 稼働時は VAAPI 詳細コントロールを非表示とし、無効化理由の文案を表示する", async () => {
     const h = createHarness();
     expect(h.rest.healthResult.ok).toBe(true);
     const base = (h.rest.healthResult.ok ? h.rest.healthResult.data : null) as HealthResponse;

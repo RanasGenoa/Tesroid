@@ -524,492 +524,303 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe("client/media (Spec 04)", () => {
-  it("AC-01: renders video solely onto <canvas> (alpha: false, desynchronized: true), accepts AVCC frames without Annex-B fallback, and calls close() on 100% of rendered/dropped/reset VideoFrames and AudioData", async () => {
-    const clock = new FakeClock(1_000);
-    const canvas = new FakeCanvasElement();
-    const renderer = new Canvas2DRenderer(clock);
-    renderer.attach(canvas);
+  describe("Spec 04 AC-01 ゼロコピー描画と 100% 解放", () => {
+    it("AC-01: renders video solely onto <canvas> (alpha: false, desynchronized: true), accepts AVCC frames without Annex-B fallback, and calls close() on 100% of rendered/dropped/reset VideoFrames and AudioData", async () => {
+      const clock = new FakeClock(1_000);
+      const canvas = new FakeCanvasElement();
+      const renderer = new Canvas2DRenderer(clock);
+      renderer.attach(canvas);
 
-    expect(canvas.requestedContextId).toBe("2d");
-    expect(canvas.requestedContextOptions).toEqual({ alpha: false, desynchronized: true });
+      expect(canvas.requestedContextId).toBe("2d");
+      expect(canvas.requestedContextOptions).toEqual({ alpha: false, desynchronized: true });
 
-    const renderedFrame = new TrackedVideoFrame(33_000, 960, 540);
-    renderer.renderFrame(renderedFrame);
-    expect(canvas.width).toBe(960);
-    expect(canvas.height).toBe(540);
-    expect(canvas.drawnTimestamps).toEqual([33_000]);
-    expect(renderedFrame.closed).toBe(true);
+      const renderedFrame = new TrackedVideoFrame(33_000, 960, 540);
+      renderer.renderFrame(renderedFrame);
+      expect(canvas.width).toBe(960);
+      expect(canvas.height).toBe(540);
+      expect(canvas.drawnTimestamps).toEqual([33_000]);
+      expect(renderedFrame.closed).toBe(true);
 
-    canvas.throwOnDraw = true;
-    const errorFrame = new TrackedVideoFrame(66_000);
-    expect(() => renderer.renderFrame(errorFrame)).toThrow("draw failed");
-    expect(errorFrame.closed).toBe(true);
-    canvas.throwOnDraw = false;
+      canvas.throwOnDraw = true;
+      const errorFrame = new TrackedVideoFrame(66_000);
+      expect(() => renderer.renderFrame(errorFrame)).toThrow("draw failed");
+      expect(errorFrame.closed).toBe(true);
+      canvas.throwOnDraw = false;
 
-    const gate = new StreamEpochGate();
-    expect(gate.evaluateVideoFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME)).accept).toBe(false);
-    expect(gate.isWaitingForKeyframe()).toBe(true);
-    expect(
-      gate.evaluateVideoFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)).accept,
-    ).toBe(true);
-    expect(gate.isWaitingForKeyframe()).toBe(false);
+      const gate = new StreamEpochGate();
+      expect(gate.evaluateVideoFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME)).accept).toBe(false);
+      expect(gate.isWaitingForKeyframe()).toBe(true);
+      expect(
+        gate.evaluateVideoFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)).accept,
+      ).toBe(true);
+      expect(gate.isWaitingForKeyframe()).toBe(false);
 
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+
+      for (let i = 0; i < 20; i += 1) {
+        const flags = i === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC;
+        controller.handleMediaFrame(makeVideoFrame(1, i * 33_333, flags));
+        clock.advanceBy(10);
+      }
+      audioFactory.defaultFormat = "f32-planar";
+      for (let i = 0; i < 5; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      audioFactory.defaultFormat = "f32";
+      for (let i = 5; i < 10; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+
+      controller.resetForNewEpoch(2);
+      controller.dispose();
+
+      expect(videoFactory.createdFrames.length).toBe(20);
+      expect(videoFactory.createdFrames.every((f) => f.closed)).toBe(true);
+      expect(audioFactory.createdAudioData.length).toBe(10);
+      expect(audioFactory.createdAudioData.every((a) => a.closed)).toBe(true);
     });
-    controller.attachCanvas(new FakeCanvasElement());
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    await controller.unlockAudioOnGesture();
-
-    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-
-    for (let i = 0; i < 20; i += 1) {
-      const flags = i === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC;
-      controller.handleMediaFrame(makeVideoFrame(1, i * 33_333, flags));
-      clock.advanceBy(10);
-    }
-    audioFactory.defaultFormat = "f32-planar";
-    for (let i = 0; i < 5; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-    audioFactory.defaultFormat = "f32";
-    for (let i = 5; i < 10; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-
-    controller.resetForNewEpoch(2);
-    controller.dispose();
-
-    expect(videoFactory.createdFrames.length).toBe(20);
-    expect(videoFactory.createdFrames.every((f) => f.closed)).toBe(true);
-    expect(audioFactory.createdAudioData.length).toBe(10);
-    expect(audioFactory.createdAudioData.every((a) => a.closed)).toBe(true);
   });
+  describe("Spec 04 AC-02 streamEpoch 境界保護とキーフレームゲート", () => {
+    it("AC-02: drops stale streamEpoch packets before and after decode, resets keyframe gate on delta drop while preserving epoch, orders error recovery reconfigure before reset, cancels recovery on STANDBY, and resolves concurrent configure() in favor of latest call", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
+      const eventLog: string[] = [];
 
-  it("AC-02: drops stale streamEpoch packets before and after decode, resets keyframe gate on delta drop while preserving epoch, orders error recovery reconfigure before reset, cancels recovery on STANDBY, and resolves concurrent configure() in favor of latest call", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
-    const eventLog: string[] = [];
+      videoFactory.supportHandler = async (cfg) => cfg.hardwareAcceleration !== "prefer-hardware";
+      videoFactory.onConfiguredHook = () => {
+        eventLog.push("reconfigured");
+      };
 
-    videoFactory.supportHandler = async (cfg) => cfg.hardwareAcceleration !== "prefer-hardware";
-    videoFactory.onConfiguredHook = () => {
-      eventLog.push("reconfigured");
-    };
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {
+          eventLog.push("reset_requested");
+        },
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+      });
+      const canvas = new FakeCanvasElement();
+      controller.attachCanvas(canvas);
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {
-        eventLog.push("reset_requested");
-      },
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-    });
-    const canvas = new FakeCanvasElement();
-    controller.attachCanvas(canvas);
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
 
-    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
+      expect(videoFactory.probedConfigs.slice(0, 3)).toEqual([
+        expect.objectContaining({
+          hardwareAcceleration: "prefer-hardware",
+          optimizeForLatency: true,
+        }),
+        expect.objectContaining({
+          hardwareAcceleration: "prefer-hardware",
+        }),
+        expect.objectContaining({
+          optimizeForLatency: true,
+        }),
+      ]);
 
-    expect(videoFactory.probedConfigs.slice(0, 3)).toEqual([
-      expect.objectContaining({
-        hardwareAcceleration: "prefer-hardware",
-        optimizeForLatency: true,
-      }),
-      expect.objectContaining({
-        hardwareAcceleration: "prefer-hardware",
-      }),
-      expect.objectContaining({
-        optimizeForLatency: true,
-      }),
-    ]);
+      // Delta before keyframe in epoch 1 must be discarded.
+      controller.handleMediaFrame(makeVideoFrame(1, 33_333, VIDEO_FLAG.AVCC));
+      expect(canvas.drawnTimestamps).toEqual([]);
+      expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(true);
 
-    // Delta before keyframe in epoch 1 must be discarded.
-    controller.handleMediaFrame(makeVideoFrame(1, 33_333, VIDEO_FLAG.AVCC));
-    expect(canvas.drawnTimestamps).toEqual([]);
-    expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(true);
+      // Keyframe unlocks delta decoding; decode queue overflow drops delta & resets keyframe gate without losing activeEpoch.
+      controller.handleMediaFrame(makeVideoFrame(1, 66_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+      expect(canvas.drawnTimestamps).toEqual([66_666]);
+      expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(false);
 
-    // Keyframe unlocks delta decoding; decode queue overflow drops delta & resets keyframe gate without losing activeEpoch.
-    controller.handleMediaFrame(makeVideoFrame(1, 66_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    expect(canvas.drawnTimestamps).toEqual([66_666]);
-    expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(false);
+      videoFactory.simulatedQueueSize = 14;
+      controller.handleMediaFrame(makeVideoFrame(1, 100_000, VIDEO_FLAG.AVCC));
+      videoFactory.simulatedQueueSize = 0;
+      const overflowSnap = controller.getStatsSnapshot();
+      expect(overflowSnap.waitingForKeyframe).toBe(true);
+      expect(overflowSnap.droppedFramesDelta).toBe(1);
 
-    videoFactory.simulatedQueueSize = 14;
-    controller.handleMediaFrame(makeVideoFrame(1, 100_000, VIDEO_FLAG.AVCC));
-    videoFactory.simulatedQueueSize = 0;
-    const overflowSnap = controller.getStatsSnapshot();
-    expect(overflowSnap.waitingForKeyframe).toBe(true);
-    expect(overflowSnap.droppedFramesDelta).toBe(1);
+      // Subsequent delta in epoch 1 is blocked until next keyframe, and epoch 0 stale frames stay rejected.
+      controller.handleMediaFrame(makeVideoFrame(1, 133_333, VIDEO_FLAG.AVCC));
+      controller.handleMediaFrame(
+        makeVideoFrame(0, 133_333, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      expect(canvas.drawnTimestamps).toEqual([66_666]);
+      controller.handleMediaFrame(
+        makeVideoFrame(1, 166_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      clock.advanceBy(100);
+      expect(canvas.drawnTimestamps).toEqual([66_666, 166_666]);
 
-    // Subsequent delta in epoch 1 is blocked until next keyframe, and epoch 0 stale frames stay rejected.
-    controller.handleMediaFrame(makeVideoFrame(1, 133_333, VIDEO_FLAG.AVCC));
-    controller.handleMediaFrame(makeVideoFrame(0, 133_333, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    expect(canvas.drawnTimestamps).toEqual([66_666]);
-    controller.handleMediaFrame(makeVideoFrame(1, 166_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    clock.advanceBy(100);
-    expect(canvas.drawnTimestamps).toEqual([66_666, 166_666]);
+      // Advance to streamEpoch = 2 via resetForNewEpoch (flows through STREAM_RESET -> streamingState.streamEpoch stays synced).
+      const epoch1Decoder = videoFactory.getLatestInstance();
+      controller.resetForNewEpoch(2);
+      expect(controller.getStreamingState().streamEpoch).toBe(2);
+      expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(true);
 
-    // Advance to streamEpoch = 2 via resetForNewEpoch (flows through STREAM_RESET -> streamingState.streamEpoch stays synced).
-    const epoch1Decoder = videoFactory.getLatestInstance();
-    controller.resetForNewEpoch(2);
-    expect(controller.getStreamingState().streamEpoch).toBe(2);
-    expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(true);
+      controller.handleMediaFrame(
+        makeVideoFrame(1, 200_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      controller.handleMediaFrame(makeAudioFrame(1, 200_000));
+      expect(epoch1Decoder?.state).toBe("closed");
 
-    controller.handleMediaFrame(makeVideoFrame(1, 200_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    controller.handleMediaFrame(makeAudioFrame(1, 200_000));
-    expect(epoch1Decoder?.state).toBe("closed");
+      const stragglerFrame = new TrackedVideoFrame(200_000);
+      epoch1Decoder?.emitOutput(stragglerFrame);
+      expect(stragglerFrame.closed).toBe(true);
+      expect(canvas.drawnTimestamps).not.toContain(200_000);
 
-    const stragglerFrame = new TrackedVideoFrame(200_000);
-    epoch1Decoder?.emitOutput(stragglerFrame);
-    expect(stragglerFrame.closed).toBe(true);
-    expect(canvas.drawnTimestamps).not.toContain(200_000);
+      // Configure epoch 2 and verify error recovery runs reconfigure BEFORE onNeedsReset after 150 ms.
+      eventLog.length = 0;
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      expect(eventLog).toEqual(["reconfigured"]);
+      eventLog.length = 0;
 
-    // Configure epoch 2 and verify error recovery runs reconfigure BEFORE onNeedsReset after 150 ms.
-    eventLog.length = 0;
-    controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    await flushMicrotasks();
-    expect(eventLog).toEqual(["reconfigured"]);
-    eventLog.length = 0;
+      controller.handleMediaFrame(makeVideoFrame(2, 33_333, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+      const epoch2Decoder = videoFactory.getLatestInstance();
+      epoch2Decoder?.emitError(new Error("hardware decode fault"));
+      expect(epoch2Decoder?.state).toBe("closed");
+      expect(controller.getStatsSnapshot().decoderErrorsDelta).toBe(1);
 
-    controller.handleMediaFrame(makeVideoFrame(2, 33_333, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    const epoch2Decoder = videoFactory.getLatestInstance();
-    epoch2Decoder?.emitError(new Error("hardware decode fault"));
-    expect(epoch2Decoder?.state).toBe("closed");
-    expect(controller.getStatsSnapshot().decoderErrorsDelta).toBe(1);
+      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs - 1);
+      expect(eventLog).toEqual([]);
 
-    clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs - 1);
-    expect(eventLog).toEqual([]);
+      clock.advanceBy(1);
+      await flushMicrotasks();
+      expect(eventLog).toEqual(["reconfigured", "reset_requested"]);
 
-    clock.advanceBy(1);
-    await flushMicrotasks();
-    expect(eventLog).toEqual(["reconfigured", "reset_requested"]);
+      // Entering STANDBY within 150ms of decoder error must cancel recovery timer and stop scheduled audio.
+      eventLog.length = 0;
+      controller.handleMediaFrame(makeAudioFrame(2, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      for (let i = 0; i < 9; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(2, i * 20_000));
+      }
+      expect(audioHarness.scheduledSources.length).toBe(9);
+      videoFactory.getLatestInstance()?.emitError(new Error("second fault"));
+      controller.dispatchStreamingEvent({ type: "POWER_SLEEP" });
+      expect(audioHarness.scheduledSources.every((s) => s.isStopped())).toBe(true);
+      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs + 50);
+      await flushMicrotasks();
+      expect(eventLog).toEqual([]);
 
-    // Entering STANDBY within 150ms of decoder error must cancel recovery timer and stop scheduled audio.
-    eventLog.length = 0;
-    controller.handleMediaFrame(makeAudioFrame(2, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-    for (let i = 0; i < 9; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(2, i * 20_000));
-    }
-    expect(audioHarness.scheduledSources.length).toBe(9);
-    videoFactory.getLatestInstance()?.emitError(new Error("second fault"));
-    controller.dispatchStreamingEvent({ type: "POWER_SLEEP" });
-    expect(audioHarness.scheduledSources.every((s) => s.isStopped())).toBe(true);
-    clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs + 50);
-    await flushMicrotasks();
-    expect(eventLog).toEqual([]);
-
-    // Concurrent configure(A) then configure(B) must let newer B win when A resolves later.
-    const concurrentFactory = new FakeVideoDecoderFactory();
-    let resolveProbeA: ((supported: boolean) => void) | undefined;
-    let resolveProbeB: ((supported: boolean) => void) | undefined;
-    let probeCall = 0;
-    concurrentFactory.supportHandler = () => {
-      probeCall += 1;
-      if (probeCall === 1) {
+      // Concurrent configure(A) then configure(B) must let newer B win when A resolves later.
+      const concurrentFactory = new FakeVideoDecoderFactory();
+      let resolveProbeA: ((supported: boolean) => void) | undefined;
+      let resolveProbeB: ((supported: boolean) => void) | undefined;
+      let probeCall = 0;
+      concurrentFactory.supportHandler = () => {
+        probeCall += 1;
+        if (probeCall === 1) {
+          return new Promise<boolean>((resolve) => {
+            resolveProbeA = resolve;
+          });
+        }
         return new Promise<boolean>((resolve) => {
-          resolveProbeA = resolve;
+          resolveProbeB = resolve;
+        });
+      };
+      const concurrentPipeline = new VideoDecoderPipeline(
+        {
+          onFrame: (frame) => frame.close(),
+          onDecoderError: () => {},
+          onNeedsReset: () => {},
+        },
+        { clock, decoderFactory: concurrentFactory },
+      );
+      const configA = makeAvcAnnexBConfig(0x42, 0x1e); // avc1.42c01e
+      const configB = makeAvcAnnexBConfig(0x64, 0x28); // avc1.64c028
+      const promiseA = concurrentPipeline.configure(configA, 1);
+      const promiseB = concurrentPipeline.configure(configB, 1);
+      resolveProbeB?.(true);
+      resolveProbeA?.(true);
+      expect(await promiseB).toBe(true);
+      expect(await promiseA).toBe(false);
+      expect(concurrentFactory.getLatestInstance()?.configuredWith?.codec).toBe("avc1.64c028");
+
+      controller.dispose();
+      concurrentPipeline.dispose();
+    });
+  });
+  describe("Spec 04 AC-03 LIVE/CATCHUP キュー分離", () => {
+    it("AC-03: separates LIVE and CATCHUP queues, keeps audio 1.0x gain 0.88 without underrun or anchor drift on repeated <40 ms jitter, enforces stall buffering vs static screen guard with 450 ms auto-release, and keeps primary mute feedback active", async () => {
+      const liveQueue = new LiveVideoQueue(4);
+      const liveFrames: TrackedVideoFrame[] = [];
+      for (let i = 0; i < 7; i += 1) {
+        const f = new TrackedVideoFrame(i * 33_333);
+        liveFrames.push(f);
+        liveQueue.push({
+          streamEpoch: 1,
+          ptsUs: f.timestamp,
+          isKeyframe: false,
+          frame: f,
+          receivedAtMs: i * 33,
         });
       }
-      return new Promise<boolean>((resolve) => {
-        resolveProbeB = resolve;
-      });
-    };
-    const concurrentPipeline = new VideoDecoderPipeline(
-      {
-        onFrame: (frame) => frame.close(),
-        onDecoderError: () => {},
-        onNeedsReset: () => {},
-      },
-      { clock, decoderFactory: concurrentFactory },
-    );
-    const configA = makeAvcAnnexBConfig(0x42, 0x1e); // avc1.42c01e
-    const configB = makeAvcAnnexBConfig(0x64, 0x28); // avc1.64c028
-    const promiseA = concurrentPipeline.configure(configA, 1);
-    const promiseB = concurrentPipeline.configure(configB, 1);
-    resolveProbeB?.(true);
-    resolveProbeA?.(true);
-    expect(await promiseB).toBe(true);
-    expect(await promiseA).toBe(false);
-    expect(concurrentFactory.getLatestInstance()?.configuredWith?.codec).toBe("avc1.64c028");
+      expect(liveQueue.getMetrics().count).toBe(4);
+      expect(liveQueue.consumeEvictedCount()).toBe(3);
+      expect(liveFrames.slice(0, 3).every((f) => f.closed)).toBe(true);
+      liveQueue.clearAndCloseAll();
+      expect(liveFrames.every((f) => f.closed)).toBe(true);
 
-    controller.dispose();
-    concurrentPipeline.dispose();
-  });
-
-  it("AC-03: separates LIVE and CATCHUP queues, keeps audio 1.0x gain 0.88 without underrun or anchor drift on repeated <40 ms jitter, enforces stall buffering vs static screen guard with 450 ms auto-release, and keeps primary mute feedback active", async () => {
-    const liveQueue = new LiveVideoQueue(4);
-    const liveFrames: TrackedVideoFrame[] = [];
-    for (let i = 0; i < 7; i += 1) {
-      const f = new TrackedVideoFrame(i * 33_333);
-      liveFrames.push(f);
-      liveQueue.push({
+      // CATCHUP の上限超過破棄は GOP 単位: 次のキーフレーム未着のあいだは待機し、到達時に先頭 GOP を一括破棄する。
+      const catchupQueue = new CatchupVideoQueue();
+      const bigFrameA = new TrackedVideoFrame(0, 1920, 1080, 33_333, 30 * 1024 * 1024);
+      const bigFrameB = new TrackedVideoFrame(33_333, 1920, 1080, 33_333, 30 * 1024 * 1024);
+      catchupQueue.push({
         streamEpoch: 1,
-        ptsUs: f.timestamp,
-        isKeyframe: false,
-        frame: f,
-        receivedAtMs: i * 33,
+        ptsUs: 0,
+        isKeyframe: true,
+        frame: bigFrameA,
+        receivedAtMs: 0,
       });
-    }
-    expect(liveQueue.getMetrics().count).toBe(4);
-    expect(liveQueue.consumeEvictedCount()).toBe(3);
-    expect(liveFrames.slice(0, 3).every((f) => f.closed)).toBe(true);
-    liveQueue.clearAndCloseAll();
-    expect(liveFrames.every((f) => f.closed)).toBe(true);
+      catchupQueue.push({
+        streamEpoch: 1,
+        ptsUs: 33_333,
+        isKeyframe: false,
+        frame: bigFrameB,
+        receivedAtMs: 33,
+      });
+      expect(bigFrameA.closed).toBe(false);
+      expect(bigFrameB.closed).toBe(false);
+      const nextKey = new TrackedVideoFrame(66_666, 1920, 1080, 33_333, 1024);
+      catchupQueue.push({
+        streamEpoch: 1,
+        ptsUs: 66_666,
+        isKeyframe: true,
+        frame: nextKey,
+        receivedAtMs: 66,
+      });
+      expect(bigFrameA.closed).toBe(true);
+      expect(bigFrameB.closed).toBe(true);
+      expect(catchupQueue.peek()?.ptsUs).toBe(66_666);
+      catchupQueue.clearAndCloseAll();
+      expect(nextKey.closed).toBe(true);
 
-    // CATCHUP の上限超過破棄は GOP 単位: 次のキーフレーム未着のあいだは待機し、到達時に先頭 GOP を一括破棄する。
-    const catchupQueue = new CatchupVideoQueue();
-    const bigFrameA = new TrackedVideoFrame(0, 1920, 1080, 33_333, 30 * 1024 * 1024);
-    const bigFrameB = new TrackedVideoFrame(33_333, 1920, 1080, 33_333, 30 * 1024 * 1024);
-    catchupQueue.push({
-      streamEpoch: 1,
-      ptsUs: 0,
-      isKeyframe: true,
-      frame: bigFrameA,
-      receivedAtMs: 0,
-    });
-    catchupQueue.push({
-      streamEpoch: 1,
-      ptsUs: 33_333,
-      isKeyframe: false,
-      frame: bigFrameB,
-      receivedAtMs: 33,
-    });
-    expect(bigFrameA.closed).toBe(false);
-    expect(bigFrameB.closed).toBe(false);
-    const nextKey = new TrackedVideoFrame(66_666, 1920, 1080, 33_333, 1024);
-    catchupQueue.push({
-      streamEpoch: 1,
-      ptsUs: 66_666,
-      isKeyframe: true,
-      frame: nextKey,
-      receivedAtMs: 66,
-    });
-    expect(bigFrameA.closed).toBe(true);
-    expect(bigFrameB.closed).toBe(true);
-    expect(catchupQueue.peek()?.ptsUs).toBe(66_666);
-    catchupQueue.clearAndCloseAll();
-    expect(nextKey.closed).toBe(true);
-
-    // LIVE stays LIVE on SOCKET_CONGESTED; CATCHUP flushes on USER_INTERACTION.
-    const clock = new FakeClock(30_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
-    let resetCalls = 0;
-
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {
-        resetCalls += 1;
-      },
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-    });
-    controller.attachCanvas(new FakeCanvasElement());
-
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    expect(selectSyncPolicy(controller.getStreamingState())).toBe("MASTER_CLOCK");
-    controller.dispatchStreamingEvent({ type: "SOCKET_CONGESTED" });
-    expect(controller.getStreamingState().kind).toBe("LIVE");
-
-    controller.dispatchStreamingEvent({
-      type: "SESSION_ACTIVATED",
-      streamEpoch: 2,
-      resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 0 },
-    });
-    expect(controller.getStreamingState().kind).toBe("CATCHUP");
-    videoFactory.autoOutput = false;
-    controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    await flushMicrotasks();
-    controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    controller.handleMediaFrame(makeVideoFrame(2, 33_333, VIDEO_FLAG.AVCC));
-    const catchupFrame1 = new TrackedVideoFrame(0);
-    const catchupFrame2 = new TrackedVideoFrame(33_333);
-    videoFactory.getLatestInstance()?.emitOutput(catchupFrame1);
-    videoFactory.getLatestInstance()?.emitOutput(catchupFrame2);
-    controller.dispatchStreamingEvent({
-      type: "USER_INTERACTION",
-      atMs: clock.nowMs(),
-      newStreamEpoch: 3,
-    });
-    expect(controller.getStreamingState().kind).toBe("INTERACTIVE");
-    expect(catchupFrame1.closed).toBe(true);
-    expect(catchupFrame2.closed).toBe(true);
-
-    // Primary mute (setAudioEnabled(false) while isPrimaryAuthority=true) keeps PLAYBACK_FEEDBACK & reset alive;
-    // Secondary (setPrimaryAuthority(false)) suppresses both.
-    videoFactory.autoOutput = true;
-    controller.handleMediaFrame(makeVideoFrame(3, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    await flushMicrotasks();
-    controller.setAudioEnabled(false);
-    controller.handleMediaFrame(makeVideoFrame(3, 500_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
-    const sentWhileMuted = transport.sentFrames.length;
-    expect(sentWhileMuted).toBeGreaterThan(0);
-    const feedbackMsg = decodeClientControlFrame(
-      transport.sentFrames[sentWhileMuted - 1] ?? new Uint8Array(0),
-    );
-    expect(feedbackMsg).toEqual(
-      expect.objectContaining({
-        type: "PLAYBACK_FEEDBACK",
-        streamEpoch: 3,
-        renderedPtsUs: 500_000,
-      }),
-    );
-
-    controller.setPrimaryAuthority(false);
-    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
-    expect(transport.sentFrames.length).toBe(sentWhileMuted);
-    videoFactory.getLatestInstance()?.emitError(new Error("secondary fault"));
-    clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
-    await flushMicrotasks();
-    expect(resetCalls).toBe(0);
-
-    // AudioPlayerPipeline: 1.0x, gain 0.88, idempotent Opus reconfig, repeated <40 ms jitter without anchor drift.
-    const standaloneAudioHarness = new FakeAudioContextHarness();
-    const standaloneAudioFactory = new FakeAudioDecoderFactory();
-    const player = new AudioPlayerPipeline({
-      clock,
-      decoderFactory: standaloneAudioFactory,
-      audioContextFactory: standaloneAudioHarness.factory,
-    });
-    await player.unlock();
-    expect(standaloneAudioHarness.createdOptions[0]).toEqual({
-      latencyHint: "interactive",
-      sampleRate: AUDIO_PLAYER_CONSTANTS.sampleRate,
-    });
-    expect(standaloneAudioHarness.gainNodes[0]?.gain.value).toBeCloseTo(
-      AUDIO_PLAYER_CONSTANTS.defaultGain,
-      5,
-    );
-
-    expect(await player.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
-    for (let i = 0; i < 9; i += 1) {
-      player.decode(new Uint8Array([0xfc]), i * 20_000, 1);
-    }
-    expect(standaloneAudioHarness.scheduledSources.length).toBe(9);
-    expect(
-      standaloneAudioHarness.scheduledSources.every(
-        (entry) => entry.source.playbackRate.value === 1.0,
-      ),
-    ).toBe(true);
-
-    const countBeforeReconfig = standaloneAudioFactory.configureCount;
-    expect(await player.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
-    expect(standaloneAudioFactory.configureCount).toBe(countBeforeReconfig);
-
-    // 3 repeated 30 ms (< 40 ms) jitter gaps: underrunCount stays 0, gain stays 0.88, and anchor stays synchronized!
-    // Initial scheduled end = 0.025 + 0.180 = 0.205s.
-    standaloneAudioHarness.currentTimeSec = 0.235; // 30ms gap
-    player.decode(new Uint8Array([0xfc]), 9 * 20_000, 1); // pts 180ms..200ms scheduled at 0.235..0.255
-    standaloneAudioHarness.currentTimeSec = 0.285; // 30ms gap
-    player.decode(new Uint8Array([0xfc]), 10 * 20_000, 1); // pts 200ms..220ms scheduled at 0.285..0.305
-    standaloneAudioHarness.currentTimeSec = 0.335; // 30ms gap
-    player.decode(new Uint8Array([0xfc]), 11 * 20_000, 1); // pts 220ms..240ms scheduled at 0.335..0.355
-    expect(player.getUnderrunCount()).toBe(0);
-    expect(standaloneAudioHarness.gainNodes[0]?.gain.value).toBeCloseTo(
-      AUDIO_PLAYER_CONSTANTS.defaultGain,
-      5,
-    );
-    // At currentTimeSec = 0.345s (10ms into chunk 11 which spans 220ms..240ms), playbackPtsUs must be 230_000 us (no 90ms error!).
-    standaloneAudioHarness.currentTimeSec = 0.345;
-    expect(player.getPlaybackPtsUs()).toBeCloseTo(230_000, -1);
-
-    // > 40ms gap triggers underrun cleanly.
-    standaloneAudioHarness.currentTimeSec = 0.41;
-    player.decode(new Uint8Array([0xfc]), 12 * 20_000, 1);
-    expect(player.getUnderrunCount()).toBe(1);
-
-    // Network stall buffering while audio IS running (RTT spike >= 90ms + arrival gap >= 120ms) vs static screen guard.
-    const stallClock = new MasterSyncClock();
-    stallClock.recordRttSample(30);
-    stallClock.recordRttSample(30);
-    stallClock.recordRttSample(30);
-    stallClock.recordVideoArrival(0, true);
-    stallClock.recordVideoArrival(33, true);
-    // Static screen while audio is running (no RTT jump): gap >= 120ms must NOT trigger stall cushion or buffering.
-    stallClock.recordVideoArrival(333, true);
-    stallClock.notifyVideoQueueEmpty(340, true);
-    expect(stallClock.getJitterState()).toEqual({
-      adaptiveDelayMs: 0,
-      stallCushionMs: 0,
-      isBuffering: false,
-    });
-
-    // Post-recovery decay test: even when adaptiveDelayMs > 0 from earlier jitter, healthy RTT on static screen does NOT trigger buffering.
-    const decayClock = new MasterSyncClock();
-    decayClock.recordVideoArrival(0, true);
-    decayClock.recordVideoArrival(10, true);
-    decayClock.recordVideoArrival(20, true);
-    decayClock.recordVideoArrival(30, true);
-    decayClock.recordVideoArrival(250, true); // video arrival jitter gives adaptiveDelayMs > 0
-    decayClock.recordRttSample(25);
-    decayClock.recordRttSample(25);
-    decayClock.recordRttSample(25);
-    expect(decayClock.getJitterState().adaptiveDelayMs).toBeGreaterThan(0);
-    decayClock.recordVideoArrival(500, true);
-    decayClock.notifyVideoQueueEmpty(510, true);
-    expect(decayClock.getJitterState().isBuffering).toBe(false);
-
-    // True network stall with RTT increase (>= +90 ms jump) while audio IS running activates buffering and 450ms auto-release!
-    stallClock.recordRttSample(160);
-    stallClock.recordVideoArrival(500, true);
-    stallClock.notifyVideoQueueEmpty(510, true);
-    expect(stallClock.getJitterState().stallCushionMs).toBeGreaterThanOrEqual(180);
-    expect(stallClock.getJitterState().isBuffering).toBe(true);
-
-    // Verify AudioPlayerPipeline 450 ms auto-release timer unholds and resumes scheduling automatically.
-    const holdAudioHarness = new FakeAudioContextHarness();
-    const holdPlayer = new AudioPlayerPipeline({
-      clock,
-      decoderFactory: new FakeAudioDecoderFactory(),
-      audioContextFactory: holdAudioHarness.factory,
-    });
-    await holdPlayer.unlock();
-    await holdPlayer.configure(SAMPLE_OPUS_HEAD, 1);
-    holdPlayer.setHoldForVideoBuffering(true);
-    for (let i = 0; i < 9; i += 1) {
-      holdPlayer.decode(new Uint8Array([0xfc]), i * 20_000, 1);
-    }
-    expect(holdAudioHarness.scheduledSources.length).toBe(0);
-    clock.advanceBy(449);
-    expect(holdAudioHarness.scheduledSources.length).toBe(0);
-    clock.advanceBy(1);
-    expect(holdAudioHarness.scheduledSources.length).toBe(9);
-
-    controller.dispose();
-    player.dispose();
-    holdPlayer.dispose();
-  });
-
-  it("AC-04: converges |avDriftMs| <= 60 ms within 4 seconds via video-only master-clock sync after DIRECT_LIVE->LIVE, 2s burst, +1,500 ms video ahead, and -1,500 ms video lag without hunting for 8+ seconds and preserves mode on early new-epoch frames", async () => {
-    const runConvergenceScenario = async (
-      scenario: "DIRECT_TO_LIVE" | "BURST_2S" | "AHEAD_1500MS" | "LAG_1500MS",
-    ) => {
-      const clock = new FakeClock(100_000);
+      // LIVE stays LIVE on SOCKET_CONGESTED; CATCHUP flushes on USER_INTERACTION.
+      const clock = new FakeClock(30_000);
       const transport = new FakeWsTransport();
       const videoFactory = new FakeVideoDecoderFactory();
       const audioFactory = new FakeAudioDecoderFactory();
@@ -1027,245 +838,458 @@ describe("client/media (Spec 04)", () => {
         audioContextFactory: audioHarness.factory,
       });
       controller.attachCanvas(new FakeCanvasElement());
+
       controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-      await controller.unlockAudioOnGesture();
-      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      expect(selectSyncPolicy(controller.getStreamingState())).toBe("MASTER_CLOCK");
+      controller.dispatchStreamingEvent({ type: "SOCKET_CONGESTED" });
+      expect(controller.getStreamingState().kind).toBe("LIVE");
+
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 2,
+        resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 0 },
+      });
+      expect(controller.getStreamingState().kind).toBe("CATCHUP");
+      videoFactory.autoOutput = false;
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
       await flushMicrotasks();
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+      controller.handleMediaFrame(makeVideoFrame(2, 33_333, VIDEO_FLAG.AVCC));
+      const catchupFrame1 = new TrackedVideoFrame(0);
+      const catchupFrame2 = new TrackedVideoFrame(33_333);
+      videoFactory.getLatestInstance()?.emitOutput(catchupFrame1);
+      videoFactory.getLatestInstance()?.emitOutput(catchupFrame2);
+      controller.dispatchStreamingEvent({
+        type: "USER_INTERACTION",
+        atMs: clock.nowMs(),
+        newStreamEpoch: 3,
+      });
+      expect(controller.getStreamingState().kind).toBe("INTERACTIVE");
+      expect(catchupFrame1.closed).toBe(true);
+      expect(catchupFrame2.closed).toBe(true);
 
-      let audioProducedMs = 0;
-      const pumpAudioTo = (targetAudioMs: number) => {
-        while (audioProducedMs < targetAudioMs) {
-          controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
-          audioProducedMs += 20;
-        }
-      };
+      // Primary mute (setAudioEnabled(false) while isPrimaryAuthority=true) keeps PLAYBACK_FEEDBACK & reset alive;
+      // Secondary (setPrimaryAuthority(false)) suppresses both.
+      videoFactory.autoOutput = true;
+      controller.handleMediaFrame(makeVideoFrame(3, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      controller.setAudioEnabled(false);
+      controller.handleMediaFrame(
+        makeVideoFrame(3, 500_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      const sentWhileMuted = transport.sentFrames.length;
+      expect(sentWhileMuted).toBeGreaterThan(0);
+      const feedbackMsg = decodeClientControlFrame(
+        transport.sentFrames[sentWhileMuted - 1] ?? new Uint8Array(0),
+      );
+      expect(feedbackMsg).toEqual(
+        expect.objectContaining({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: 3,
+          renderedPtsUs: 500_000,
+        }),
+      );
 
-      pumpAudioTo(200);
-      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+      controller.setPrimaryAuthority(false);
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      expect(transport.sentFrames.length).toBe(sentWhileMuted);
+      videoFactory.getLatestInstance()?.emitError(new Error("secondary fault"));
+      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
+      await flushMicrotasks();
+      expect(resetCalls).toBe(0);
 
-      let mediaClockMs = 0;
-      const advanceAudioAndClock = (dtMs: number) => {
-        const steps = Math.max(1, Math.ceil(dtMs / 10));
-        const stepMs = dtMs / steps;
-        for (let i = 0; i < steps; i += 1) {
-          mediaClockMs += stepMs;
-          clock.advanceBy(stepMs);
-          audioHarness.currentTimeSec += stepMs / 1_000;
-          pumpAudioTo(mediaClockMs + 200);
-        }
-      };
+      // AudioPlayerPipeline: 1.0x, gain 0.88, idempotent Opus reconfig, repeated <40 ms jitter without anchor drift.
+      const standaloneAudioHarness = new FakeAudioContextHarness();
+      const standaloneAudioFactory = new FakeAudioDecoderFactory();
+      const player = new AudioPlayerPipeline({
+        clock,
+        decoderFactory: standaloneAudioFactory,
+        audioContextFactory: standaloneAudioHarness.factory,
+      });
+      await player.unlock();
+      expect(standaloneAudioHarness.createdOptions[0]).toEqual({
+        latencyHint: "interactive",
+        sampleRate: AUDIO_PLAYER_CONSTANTS.sampleRate,
+      });
+      expect(standaloneAudioHarness.gainNodes[0]?.gain.value).toBeCloseTo(
+        AUDIO_PLAYER_CONSTANTS.defaultGain,
+        5,
+      );
 
-      const step30fpsWithAudio = (durationMs: number, videoOffsetMs = 0) => {
-        const steps = Math.round(durationMs / 33);
-        for (let s = 0; s < steps; s += 1) {
-          advanceAudioAndClock(33);
+      expect(await player.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
+      for (let i = 0; i < 9; i += 1) {
+        player.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+      }
+      expect(standaloneAudioHarness.scheduledSources.length).toBe(9);
+      expect(
+        standaloneAudioHarness.scheduledSources.every(
+          (entry) => entry.source.playbackRate.value === 1.0,
+        ),
+      ).toBe(true);
+
+      const countBeforeReconfig = standaloneAudioFactory.configureCount;
+      expect(await player.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
+      expect(standaloneAudioFactory.configureCount).toBe(countBeforeReconfig);
+
+      // 3 repeated 30 ms (< 40 ms) jitter gaps: underrunCount stays 0, gain stays 0.88, and anchor stays synchronized!
+      // Initial scheduled end = 0.025 + 0.180 = 0.205s.
+      standaloneAudioHarness.currentTimeSec = 0.235; // 30ms gap
+      player.decode(new Uint8Array([0xfc]), 9 * 20_000, 1); // pts 180ms..200ms scheduled at 0.235..0.255
+      standaloneAudioHarness.currentTimeSec = 0.285; // 30ms gap
+      player.decode(new Uint8Array([0xfc]), 10 * 20_000, 1); // pts 200ms..220ms scheduled at 0.285..0.305
+      standaloneAudioHarness.currentTimeSec = 0.335; // 30ms gap
+      player.decode(new Uint8Array([0xfc]), 11 * 20_000, 1); // pts 220ms..240ms scheduled at 0.335..0.355
+      expect(player.getUnderrunCount()).toBe(0);
+      expect(standaloneAudioHarness.gainNodes[0]?.gain.value).toBeCloseTo(
+        AUDIO_PLAYER_CONSTANTS.defaultGain,
+        5,
+      );
+      // At currentTimeSec = 0.345s (10ms into chunk 11 which spans 220ms..240ms), playbackPtsUs must be 230_000 us (no 90ms error!).
+      standaloneAudioHarness.currentTimeSec = 0.345;
+      expect(player.getPlaybackPtsUs()).toBeCloseTo(230_000, -1);
+
+      // > 40ms gap triggers underrun cleanly.
+      standaloneAudioHarness.currentTimeSec = 0.41;
+      player.decode(new Uint8Array([0xfc]), 12 * 20_000, 1);
+      expect(player.getUnderrunCount()).toBe(1);
+
+      // Network stall buffering while audio IS running (RTT spike >= 90ms + arrival gap >= 120ms) vs static screen guard.
+      const stallClock = new MasterSyncClock();
+      stallClock.recordRttSample(30);
+      stallClock.recordRttSample(30);
+      stallClock.recordRttSample(30);
+      stallClock.recordVideoArrival(0, true);
+      stallClock.recordVideoArrival(33, true);
+      // Static screen while audio is running (no RTT jump): gap >= 120ms must NOT trigger stall cushion or buffering.
+      stallClock.recordVideoArrival(333, true);
+      stallClock.notifyVideoQueueEmpty(340, true);
+      expect(stallClock.getJitterState()).toEqual({
+        adaptiveDelayMs: 0,
+        stallCushionMs: 0,
+        isBuffering: false,
+      });
+
+      // Post-recovery decay test: even when adaptiveDelayMs > 0 from earlier jitter, healthy RTT on static screen does NOT trigger buffering.
+      const decayClock = new MasterSyncClock();
+      decayClock.recordVideoArrival(0, true);
+      decayClock.recordVideoArrival(10, true);
+      decayClock.recordVideoArrival(20, true);
+      decayClock.recordVideoArrival(30, true);
+      decayClock.recordVideoArrival(250, true); // video arrival jitter gives adaptiveDelayMs > 0
+      decayClock.recordRttSample(25);
+      decayClock.recordRttSample(25);
+      decayClock.recordRttSample(25);
+      expect(decayClock.getJitterState().adaptiveDelayMs).toBeGreaterThan(0);
+      decayClock.recordVideoArrival(500, true);
+      decayClock.notifyVideoQueueEmpty(510, true);
+      expect(decayClock.getJitterState().isBuffering).toBe(false);
+
+      // True network stall with RTT increase (>= +90 ms jump) while audio IS running activates buffering and 450ms auto-release!
+      stallClock.recordRttSample(160);
+      stallClock.recordVideoArrival(500, true);
+      stallClock.notifyVideoQueueEmpty(510, true);
+      expect(stallClock.getJitterState().stallCushionMs).toBeGreaterThanOrEqual(180);
+      expect(stallClock.getJitterState().isBuffering).toBe(true);
+
+      // Verify AudioPlayerPipeline 450 ms auto-release timer unholds and resumes scheduling automatically.
+      const holdAudioHarness = new FakeAudioContextHarness();
+      const holdPlayer = new AudioPlayerPipeline({
+        clock,
+        decoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: holdAudioHarness.factory,
+      });
+      await holdPlayer.unlock();
+      await holdPlayer.configure(SAMPLE_OPUS_HEAD, 1);
+      holdPlayer.setHoldForVideoBuffering(true);
+      for (let i = 0; i < 9; i += 1) {
+        holdPlayer.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+      }
+      expect(holdAudioHarness.scheduledSources.length).toBe(0);
+      clock.advanceBy(449);
+      expect(holdAudioHarness.scheduledSources.length).toBe(0);
+      clock.advanceBy(1);
+      expect(holdAudioHarness.scheduledSources.length).toBe(9);
+
+      controller.dispose();
+      player.dispose();
+      holdPlayer.dispose();
+    });
+  });
+  describe("Spec 04 AC-04 統一マスタークロック同期と 4 秒以内収束", () => {
+    it("AC-04: converges |avDriftMs| <= 60 ms within 4 seconds via video-only master-clock sync after DIRECT_LIVE->LIVE, 2s burst, +1,500 ms video ahead, and -1,500 ms video lag without hunting for 8+ seconds and preserves mode on early new-epoch frames", async () => {
+      const runConvergenceScenario = async (
+        scenario: "DIRECT_TO_LIVE" | "BURST_2S" | "AHEAD_1500MS" | "LAG_1500MS",
+      ) => {
+        const clock = new FakeClock(100_000);
+        const transport = new FakeWsTransport();
+        const videoFactory = new FakeVideoDecoderFactory();
+        const audioFactory = new FakeAudioDecoderFactory();
+        const audioHarness = new FakeAudioContextHarness();
+        let resetCalls = 0;
+
+        const controller = new PlaybackController({
+          transport,
+          onRequestStreamReset: () => {
+            resetCalls += 1;
+          },
+          clock,
+          videoDecoderFactory: videoFactory,
+          audioDecoderFactory: audioFactory,
+          audioContextFactory: audioHarness.factory,
+        });
+        controller.attachCanvas(new FakeCanvasElement());
+        controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+        await controller.unlockAudioOnGesture();
+        controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+        controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+        await flushMicrotasks();
+
+        let audioProducedMs = 0;
+        const pumpAudioTo = (targetAudioMs: number) => {
+          while (audioProducedMs < targetAudioMs) {
+            controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
+            audioProducedMs += 20;
+          }
+        };
+
+        pumpAudioTo(200);
+        audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+        let mediaClockMs = 0;
+        const advanceAudioAndClock = (dtMs: number) => {
+          const steps = Math.max(1, Math.ceil(dtMs / 10));
+          const stepMs = dtMs / steps;
+          for (let i = 0; i < steps; i += 1) {
+            mediaClockMs += stepMs;
+            clock.advanceBy(stepMs);
+            audioHarness.currentTimeSec += stepMs / 1_000;
+            pumpAudioTo(mediaClockMs + 200);
+          }
+        };
+
+        const step30fpsWithAudio = (durationMs: number, videoOffsetMs = 0) => {
+          const steps = Math.round(durationMs / 33);
+          for (let s = 0; s < steps; s += 1) {
+            advanceAudioAndClock(33);
+            controller.handleMediaFrame(
+              makeVideoFrame(
+                1,
+                Math.round((mediaClockMs + videoOffsetMs) * 1_000),
+                s === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC,
+              ),
+            );
+          }
+        };
+
+        controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+        let totalDrops = 0;
+
+        if (scenario === "DIRECT_TO_LIVE") {
+          // Natural INTERACTIVE -> LIVE convergence: video runs +350ms ahead in INTERACTIVE, then 4,000ms timeout enters LIVE.
+          controller.dispatchStreamingEvent({
+            type: "USER_INTERACTION",
+            atMs: clock.nowMs(),
+            newStreamEpoch: 1,
+          });
+          step30fpsWithAudio(500, 350);
+          advanceAudioAndClock(INTERACTION_TIMEOUT_MS);
+          expect(controller.getStreamingState().kind).toBe("LIVE");
+          // Resuming normal 1x video frames converges within 4s via WAIT/render pacing.
+          step30fpsWithAudio(1_000, 0);
+        } else if (scenario === "BURST_2S") {
+          step30fpsWithAudio(500);
+          advanceAudioAndClock(2_000);
+          for (let i = 0; i < 30; i += 1) {
+            controller.handleMediaFrame(
+              makeVideoFrame(
+                1,
+                Math.round((mediaClockMs - 2_000 + i * 33) * 1_000),
+                VIDEO_FLAG.AVCC,
+              ),
+            );
+          }
           controller.handleMediaFrame(
             makeVideoFrame(
               1,
-              Math.round((mediaClockMs + videoOffsetMs) * 1_000),
-              s === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC,
+              Math.round(mediaClockMs * 1_000),
+              VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
             ),
           );
+          step30fpsWithAudio(1_000);
+        } else if (scenario === "AHEAD_1500MS") {
+          // Video +1,500 ms ahead -> waits for audio 1.0x catch-up without dropping frames, then converges <= 60ms within 4s.
+          step30fpsWithAudio(500);
+          controller.handleMediaFrame(
+            makeVideoFrame(1, Math.round((mediaClockMs + 1_500) * 1_000), VIDEO_FLAG.AVCC),
+          );
+          expect(controller.getStatsSnapshot().avDriftMs).toBeGreaterThan(1_400);
+          advanceAudioAndClock(2_000);
+          step30fpsWithAudio(1_000);
+        } else {
+          // Video -1,500 ms behind -> drops late frames and converges <= 60ms within 4s.
+          step30fpsWithAudio(500);
+          for (let i = 0; i < 45; i += 1) {
+            controller.handleMediaFrame(
+              makeVideoFrame(
+                1,
+                Math.round((mediaClockMs - 1_500 + i * 33) * 1_000),
+                VIDEO_FLAG.AVCC,
+              ),
+            );
+          }
+          controller.handleMediaFrame(
+            makeVideoFrame(
+              1,
+              Math.round(mediaClockMs * 1_000),
+              VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+            ),
+          );
+          step30fpsWithAudio(1_000);
         }
+
+        const afterConverge = controller.getStatsSnapshot();
+        totalDrops += afterConverge.droppedFramesDelta;
+        expect(Math.abs(afterConverge.avDriftMs)).toBeLessThanOrEqual(60);
+        if (scenario === "BURST_2S" || scenario === "LAG_1500MS") {
+          expect(totalDrops).toBeGreaterThan(0);
+        } else if (scenario === "AHEAD_1500MS") {
+          expect(totalDrops).toBe(0);
+        }
+
+        for (let sec = 0; sec < 9; sec += 1) {
+          step30fpsWithAudio(1_000);
+          const snap = controller.getStatsSnapshot();
+          totalDrops += snap.droppedFramesDelta;
+          expect(Math.abs(snap.avDriftMs)).toBeLessThanOrEqual(60);
+        }
+        expect(resetCalls).toBe(0);
+        controller.dispose();
       };
 
-      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-      let totalDrops = 0;
+      await runConvergenceScenario("DIRECT_TO_LIVE");
+      await runConvergenceScenario("BURST_2S");
+      await runConvergenceScenario("AHEAD_1500MS");
+      await runConvergenceScenario("LAG_1500MS");
 
-      if (scenario === "DIRECT_TO_LIVE") {
-        // Natural INTERACTIVE -> LIVE convergence: video runs +350ms ahead in INTERACTIVE, then 4,000ms timeout enters LIVE.
-        controller.dispatchStreamingEvent({
-          type: "USER_INTERACTION",
-          atMs: clock.nowMs(),
-          newStreamEpoch: 1,
-        });
-        step30fpsWithAudio(500, 350);
-        advanceAudioAndClock(INTERACTION_TIMEOUT_MS);
-        expect(controller.getStreamingState().kind).toBe("LIVE");
-        // Resuming normal 1x video frames converges within 4s via WAIT/render pacing.
-        step30fpsWithAudio(1_000, 0);
-      } else if (scenario === "BURST_2S") {
-        step30fpsWithAudio(500);
-        advanceAudioAndClock(2_000);
-        for (let i = 0; i < 30; i += 1) {
-          controller.handleMediaFrame(
-            makeVideoFrame(1, Math.round((mediaClockMs - 2_000 + i * 33) * 1_000), VIDEO_FLAG.AVCC),
-          );
-        }
-        controller.handleMediaFrame(
-          makeVideoFrame(
-            1,
-            Math.round(mediaClockMs * 1_000),
-            VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
-          ),
-        );
-        step30fpsWithAudio(1_000);
-      } else if (scenario === "AHEAD_1500MS") {
-        // Video +1,500 ms ahead -> waits for audio 1.0x catch-up without dropping frames, then converges <= 60ms within 4s.
-        step30fpsWithAudio(500);
-        controller.handleMediaFrame(
-          makeVideoFrame(1, Math.round((mediaClockMs + 1_500) * 1_000), VIDEO_FLAG.AVCC),
-        );
-        expect(controller.getStatsSnapshot().avDriftMs).toBeGreaterThan(1_400);
-        advanceAudioAndClock(2_000);
-        step30fpsWithAudio(1_000);
-      } else {
-        // Video -1,500 ms behind -> drops late frames and converges <= 60ms within 4s.
-        step30fpsWithAudio(500);
-        for (let i = 0; i < 45; i += 1) {
-          controller.handleMediaFrame(
-            makeVideoFrame(1, Math.round((mediaClockMs - 1_500 + i * 33) * 1_000), VIDEO_FLAG.AVCC),
-          );
-        }
-        controller.handleMediaFrame(
-          makeVideoFrame(
-            1,
-            Math.round(mediaClockMs * 1_000),
-            VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
-          ),
-        );
-        step30fpsWithAudio(1_000);
-      }
+      // Early new-epoch media frame during INTERACTIVE must NOT rewind INTERACTIVE back to LIVE.
+      const earlyClock = new FakeClock(60_000);
+      const earlyController = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock: earlyClock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      earlyController.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      earlyController.dispatchStreamingEvent({
+        type: "USER_INTERACTION",
+        atMs: earlyClock.nowMs(),
+        newStreamEpoch: 1,
+      });
+      expect(earlyController.getStreamingState().kind).toBe("INTERACTIVE");
+      earlyController.handleMediaFrame(
+        makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS),
+      );
+      expect(earlyController.getStreamingState().kind).toBe("INTERACTIVE");
+      expect(earlyController.getStreamingState().streamEpoch).toBe(2);
+      earlyController.dispose();
 
-      const afterConverge = controller.getStatsSnapshot();
-      totalDrops += afterConverge.droppedFramesDelta;
-      expect(Math.abs(afterConverge.avDriftMs)).toBeLessThanOrEqual(60);
-      if (scenario === "BURST_2S" || scenario === "LAG_1500MS") {
-        expect(totalDrops).toBeGreaterThan(0);
-      } else if (scenario === "AHEAD_1500MS") {
-        expect(totalDrops).toBe(0);
-      }
+      // Secondary sync follows fresh (< 5s) PrimarySyncMetadata and rejects stale (>= 5s).
+      const secClock = new FakeClock(50_000);
+      const secSync = new MasterSyncClock();
+      secSync.updateSecondaryPrimaryRef(
+        {
+          primaryRenderedPts: 2_000_000,
+          primaryFeedbackAgeMs: 100,
+          primaryTargetBufferMs: 10_000,
+          primaryMode: "LIVE",
+        },
+        secClock.nowMs(),
+      );
+      expect(secSync.getMasterClockSnapshot(secClock.nowMs()).source).toBe("PRIMARY_REF");
+      expect(secSync.getMasterClockSnapshot(secClock.nowMs()).audioPlaybackPtsUs).toBe(2_100_000);
 
-      for (let sec = 0; sec < 9; sec += 1) {
-        step30fpsWithAudio(1_000);
-        const snap = controller.getStatsSnapshot();
-        totalDrops += snap.droppedFramesDelta;
-        expect(Math.abs(snap.avDriftMs)).toBeLessThanOrEqual(60);
-      }
-      expect(resetCalls).toBe(0);
-      controller.dispose();
-    };
-
-    await runConvergenceScenario("DIRECT_TO_LIVE");
-    await runConvergenceScenario("BURST_2S");
-    await runConvergenceScenario("AHEAD_1500MS");
-    await runConvergenceScenario("LAG_1500MS");
-
-    // Early new-epoch media frame during INTERACTIVE must NOT rewind INTERACTIVE back to LIVE.
-    const earlyClock = new FakeClock(60_000);
-    const earlyController = new PlaybackController({
-      transport: new FakeWsTransport(),
-      onRequestStreamReset: () => {},
-      clock: earlyClock,
-      videoDecoderFactory: new FakeVideoDecoderFactory(),
-      audioDecoderFactory: new FakeAudioDecoderFactory(),
-      audioContextFactory: new FakeAudioContextHarness().factory,
+      secClock.advanceBy(PROTOCOL_TIMING.primaryFeedbackMaxAgeMs);
+      expect(secSync.getMasterClockSnapshot(secClock.nowMs()).valid).toBe(false);
     });
-    earlyController.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    earlyController.dispatchStreamingEvent({
-      type: "USER_INTERACTION",
-      atMs: earlyClock.nowMs(),
-      newStreamEpoch: 1,
-    });
-    expect(earlyController.getStreamingState().kind).toBe("INTERACTIVE");
-    earlyController.handleMediaFrame(
-      makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS),
-    );
-    expect(earlyController.getStreamingState().kind).toBe("INTERACTIVE");
-    expect(earlyController.getStreamingState().streamEpoch).toBe(2);
-    earlyController.dispose();
+  });
+  describe("Spec 04 AC-05 真のドリフト観測", () => {
+    it("AC-05: reports true signed avDriftMs even beyond 5,000 ms without relative fallback or zero-reset concealment", async () => {
+      const syncClock = new MasterSyncClock();
+      expect(syncClock.computeSignedAvDriftMs(11_500_000, 5_000_000)).toBe(6_500);
+      expect(syncClock.computeSignedAvDriftMs(2_000_000, 9_250_000)).toBe(-7_250);
 
-    // Secondary sync follows fresh (< 5s) PrimarySyncMetadata and rejects stale (>= 5s).
-    const secClock = new FakeClock(50_000);
-    const secSync = new MasterSyncClock();
-    secSync.updateSecondaryPrimaryRef(
-      {
-        primaryRenderedPts: 2_000_000,
-        primaryFeedbackAgeMs: 100,
+      syncClock.updateLocalAudioClock(5_000_000, 1_000);
+      const aheadEval = syncClock.evaluateVideoFrame(11_500_000, 1_000);
+      expect(aheadEval.action).toBe("RENDER_NOW");
+      expect(aheadEval.signedDriftMs).toBe(6_500);
+
+      const behindEval = syncClock.evaluateVideoFrame(1_000_000, 1_000);
+      expect(behindEval.action).toBe("DROP_LATE");
+      expect(behindEval.signedDriftMs).toBe(-4_000);
+
+      const clock = new FakeClock(10_000);
+      const audioHarness = new FakeAudioContextHarness();
+      const primaryAudio = new FakeAudioContextHarness();
+
+      const primaryCtrl = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: primaryAudio.factory,
+      });
+      primaryCtrl.attachCanvas(new FakeCanvasElement());
+      primaryCtrl.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await primaryCtrl.unlockAudioOnGesture();
+      primaryCtrl.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      primaryCtrl.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+
+      for (let i = 0; i < 9; i += 1) {
+        primaryCtrl.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      primaryAudio.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+      primaryCtrl.handleMediaFrame(
+        makeVideoFrame(1, 6_500_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      expect(primaryCtrl.getStatsSnapshot().avDriftMs).toBe(6_500);
+      primaryCtrl.dispose();
+
+      const secController = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: audioHarness.factory,
+        initialPrimaryAuthority: false,
+      });
+      secController.attachCanvas(new FakeCanvasElement());
+      secController.setAudioEnabled(false);
+      secController.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      secController.handleMediaFrame(
+        makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS),
+      );
+      await flushMicrotasks();
+      secController.updatePrimarySyncRef({
+        primaryRenderedPts: 7_250_000,
+        primaryFeedbackAgeMs: 0,
         primaryTargetBufferMs: 10_000,
         primaryMode: "LIVE",
-      },
-      secClock.nowMs(),
-    );
-    expect(secSync.getMasterClockSnapshot(secClock.nowMs()).source).toBe("PRIMARY_REF");
-    expect(secSync.getMasterClockSnapshot(secClock.nowMs()).audioPlaybackPtsUs).toBe(2_100_000);
-
-    secClock.advanceBy(PROTOCOL_TIMING.primaryFeedbackMaxAgeMs);
-    expect(secSync.getMasterClockSnapshot(secClock.nowMs()).valid).toBe(false);
-  });
-
-  it("AC-05: reports true signed avDriftMs even beyond 5,000 ms without relative fallback or zero-reset concealment", async () => {
-    const syncClock = new MasterSyncClock();
-    expect(syncClock.computeSignedAvDriftMs(11_500_000, 5_000_000)).toBe(6_500);
-    expect(syncClock.computeSignedAvDriftMs(2_000_000, 9_250_000)).toBe(-7_250);
-
-    syncClock.updateLocalAudioClock(5_000_000, 1_000);
-    const aheadEval = syncClock.evaluateVideoFrame(11_500_000, 1_000);
-    expect(aheadEval.action).toBe("RENDER_NOW");
-    expect(aheadEval.signedDriftMs).toBe(6_500);
-
-    const behindEval = syncClock.evaluateVideoFrame(1_000_000, 1_000);
-    expect(behindEval.action).toBe("DROP_LATE");
-    expect(behindEval.signedDriftMs).toBe(-4_000);
-
-    const clock = new FakeClock(10_000);
-    const audioHarness = new FakeAudioContextHarness();
-    const primaryAudio = new FakeAudioContextHarness();
-
-    const primaryCtrl = new PlaybackController({
-      transport: new FakeWsTransport(),
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: new FakeVideoDecoderFactory(),
-      audioDecoderFactory: new FakeAudioDecoderFactory(),
-      audioContextFactory: primaryAudio.factory,
+      });
+      secController.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+      expect(secController.getStatsSnapshot().avDriftMs).toBe(-7_250);
+      secController.dispose();
     });
-    primaryCtrl.attachCanvas(new FakeCanvasElement());
-    primaryCtrl.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    await primaryCtrl.unlockAudioOnGesture();
-    primaryCtrl.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    primaryCtrl.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-
-    for (let i = 0; i < 9; i += 1) {
-      primaryCtrl.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-    primaryAudio.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
-
-    primaryCtrl.handleMediaFrame(
-      makeVideoFrame(1, 6_500_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
-    );
-    expect(primaryCtrl.getStatsSnapshot().avDriftMs).toBe(6_500);
-    primaryCtrl.dispose();
-
-    const secController = new PlaybackController({
-      transport: new FakeWsTransport(),
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: new FakeVideoDecoderFactory(),
-      audioDecoderFactory: new FakeAudioDecoderFactory(),
-      audioContextFactory: audioHarness.factory,
-      initialPrimaryAuthority: false,
-    });
-    secController.attachCanvas(new FakeCanvasElement());
-    secController.setAudioEnabled(false);
-    secController.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    secController.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    await flushMicrotasks();
-    secController.updatePrimarySyncRef({
-      primaryRenderedPts: 7_250_000,
-      primaryFeedbackAgeMs: 0,
-      primaryTargetBufferMs: 10_000,
-      primaryMode: "LIVE",
-    });
-    secController.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
-    expect(secController.getStatsSnapshot().avDriftMs).toBe(-7_250);
-    secController.dispose();
   });
 });
 
-describe("仕様 08 AC-01/AC-02 クライアント観測結線", () => {
+describe("クライアント観測結線 (Spec 08)", () => {
   const startStreaming = async (
     controller: PlaybackController,
     videoFactory: FakeVideoDecoderFactory,
@@ -1289,498 +1313,511 @@ describe("仕様 08 AC-01/AC-02 クライアント観測結線", () => {
       controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
     }
   };
+  describe("Spec 08 AC-01 メトリクス集計と WS 送信", () => {
+    it("AC-01: 描画・同期廃棄・デコードエラーが ClientMetricsCollector の 10s ウィンドウサンプルへ集計され WS メトリクスフレームで送信される", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-  it("AC-01: 描画・同期廃棄・デコードエラーが ClientMetricsCollector の 10s ウィンドウサンプルへ集計され WS メトリクスフレームで送信される", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+      const metrics = new ClientMetricsCollector({ transport, clock });
+      metrics.start();
 
-    const metrics = new ClientMetricsCollector({ transport, clock });
-    metrics.start();
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+        observer: {
+          onFrameRendered: (durationMs: number) => metrics.recordFrameRendered(durationMs),
+          onDroppedFrames: (count: number) => metrics.recordDroppedFrames(count),
+          onDecoderError: () => metrics.recordDecoderError(),
+          emitTelemetry: () => {},
+          recordThrottledSync: () => {},
+        },
+      });
+      await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-      observer: {
-        onFrameRendered: (durationMs: number) => metrics.recordFrameRendered(durationMs),
-        onDroppedFrames: (count: number) => metrics.recordDroppedFrames(count),
-        onDecoderError: () => metrics.recordDecoderError(),
-        emitTelemetry: () => {},
-        recordThrottledSync: () => {},
-      },
+      const decoder = videoFactory.getLatestInstance();
+      decoder?.emitError(new Error("decode fault"));
+      expect(decoder?.state).toBe("closed");
+
+      // 音声フレームでマスタークロックの音声アンカーを更新した上で、大ズレ境界（−150 ms）以上遅れた
+      // 映像フレームを投入し、外挿有効窓内の同期安全網での破棄を計上させる。
+      controller.handleMediaFrame(makeAudioFrame(1, 400_000));
+      await flushMicrotasks();
+      audioHarness.currentTimeSec = 0.3;
+      controller.handleMediaFrame(makeVideoFrame(1, 10_000, VIDEO_FLAG.AVCC));
+
+      clock.advanceBy(10_000);
+
+      const metricsFrames = transport.sentFrames.filter((f) => f[0] === 0x14);
+      expect(metricsFrames.length).toBeGreaterThanOrEqual(1);
+      const lastMetrics = metricsFrames.at(-1);
+      if (lastMetrics === undefined) {
+        throw new Error("metrics frame not sent");
+      }
+      const sample = decodeMetricsFrame(lastMetrics);
+      // 結線検証が目的: 描画・廃棄・デコードエラーの 3 系統が窓サンプルへ到達することを確認する。
+      expect(sample.totalRenderedFrames).toBeGreaterThanOrEqual(1);
+      expect(sample.fps).toBeGreaterThan(0);
+      expect(sample.droppedFrames).toBeGreaterThanOrEqual(1);
+      expect(sample.decoderErrors).toBeGreaterThanOrEqual(1);
+      controller.dispose();
+      metrics.stop();
     });
-    await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
-
-    const decoder = videoFactory.getLatestInstance();
-    decoder?.emitError(new Error("decode fault"));
-    expect(decoder?.state).toBe("closed");
-
-    // 音声フレームでマスタークロックの音声アンカーを更新した上で、大ズレ境界（−150 ms）以上遅れた
-    // 映像フレームを投入し、外挿有効窓内の同期安全網での破棄を計上させる。
-    controller.handleMediaFrame(makeAudioFrame(1, 400_000));
-    await flushMicrotasks();
-    audioHarness.currentTimeSec = 0.3;
-    controller.handleMediaFrame(makeVideoFrame(1, 10_000, VIDEO_FLAG.AVCC));
-
-    clock.advanceBy(10_000);
-
-    const metricsFrames = transport.sentFrames.filter((f) => f[0] === 0x14);
-    expect(metricsFrames.length).toBeGreaterThanOrEqual(1);
-    const lastMetrics = metricsFrames.at(-1);
-    if (lastMetrics === undefined) {
-      throw new Error("metrics frame not sent");
-    }
-    const sample = decodeMetricsFrame(lastMetrics);
-    // 結線検証が目的: 描画・廃棄・デコードエラーの 3 系統が窓サンプルへ到達することを確認する。
-    expect(sample.totalRenderedFrames).toBeGreaterThanOrEqual(1);
-    expect(sample.fps).toBeGreaterThan(0);
-    expect(sample.droppedFrames).toBeGreaterThanOrEqual(1);
-    expect(sample.decoderErrors).toBeGreaterThanOrEqual(1);
-    controller.dispose();
-    metrics.stop();
   });
+  describe("Spec 08 AC-02 テレメトリ audio/av_sync イベント送信", () => {
+    it("AC-02: 音声 underrun/resume がテレメトリ audio イベントとして WS テレメトリバッチへ送信される", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-  it("AC-02: 音声 underrun/resume がテレメトリ audio イベントとして WS テレメトリバッチへ送信される", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+      const telemetry = new ClientTelemetryReporter({ transport, clock });
+      telemetry.setEnabled(true);
 
-    const telemetry = new ClientTelemetryReporter({ transport, clock });
-    telemetry.setEnabled(true);
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+        observer: {
+          onFrameRendered: () => {},
+          onDroppedFrames: () => {},
+          onDecoderError: () => {},
+          emitTelemetry: (
+            category: TelemetryCategory,
+            event: string,
+            data?: Record<string, unknown>,
+          ) => telemetry.record(category, event, data),
+          recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+            telemetry.recordThrottledSync(event, data),
+        },
+      });
+      await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-      observer: {
-        onFrameRendered: () => {},
-        onDroppedFrames: () => {},
-        onDecoderError: () => {},
-        emitTelemetry: (
-          category: TelemetryCategory,
-          event: string,
-          data?: Record<string, unknown>,
-        ) => telemetry.record(category, event, data),
-        recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
-          telemetry.recordThrottledSync(event, data),
-      },
+      // 音声到着を止め、再生クロックを進めた後の次 packet 到着で underrun を検出させる。
+      audioHarness.currentTimeSec = 0.5;
+      clock.advanceBy(600);
+      controller.handleMediaFrame(makeAudioFrame(1, 200_000));
+
+      clock.advanceBy(1_000);
+
+      const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
+      expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
+      const lastTelemetry = telemetryFrames.at(-1);
+      if (lastTelemetry === undefined) {
+        throw new Error("telemetry frame not sent");
+      }
+      const batch = decodeTelemetryFrame(lastTelemetry);
+      const underruns = batch.events.filter(
+        (e) => e.category === "audio" && (e.event as string) === "underrun",
+      );
+      expect(underruns.length).toBeGreaterThanOrEqual(1);
+      controller.dispose();
+      telemetry.dispose();
     });
-    await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
 
-    // 音声到着を止め、再生クロックを進めた後の次 packet 到着で underrun を検出させる。
-    audioHarness.currentTimeSec = 0.5;
-    clock.advanceBy(600);
-    controller.handleMediaFrame(makeAudioFrame(1, 200_000));
+    it("AC-02: 先頭フレームの長時間 WAIT と大音ズレが av_sync イベント（long_wait / av_drift）として送信される", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-    clock.advanceBy(1_000);
+      const telemetry = new ClientTelemetryReporter({ transport, clock });
+      telemetry.setEnabled(true);
 
-    const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
-    expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
-    const lastTelemetry = telemetryFrames.at(-1);
-    if (lastTelemetry === undefined) {
-      throw new Error("telemetry frame not sent");
-    }
-    const batch = decodeTelemetryFrame(lastTelemetry);
-    const underruns = batch.events.filter(
-      (e) => e.category === "audio" && (e.event as string) === "underrun",
-    );
-    expect(underruns.length).toBeGreaterThanOrEqual(1);
-    controller.dispose();
-    telemetry.dispose();
-  });
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+        observer: {
+          onFrameRendered: () => {},
+          onDroppedFrames: () => {},
+          onDecoderError: () => {},
+          emitTelemetry: (
+            category: TelemetryCategory,
+            event: string,
+            data?: Record<string, unknown>,
+          ) => telemetry.record(category, event, data),
+          recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+            telemetry.recordThrottledSync(event, data),
+        },
+      });
+      await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
 
-  it("AC-02: 先頭フレームの長時間 WAIT と大音ズレが av_sync イベント（long_wait / av_drift）として送信される", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+      // INTERACTION_TIMEOUT で LIVE へ遷移させ、音声クロック 200ms に対し再アンカー閾値内の 1s 先フレームを投入 → WAIT 継続 + 大 drift。
+      audioHarness.currentTimeSec = 0.2;
+      clock.advanceBy(INTERACTION_TIMEOUT_MS + 5);
+      controller.handleMediaFrame(makeVideoFrame(1, 1_200_000, VIDEO_FLAG.AVCC));
 
-    const telemetry = new ClientTelemetryReporter({ transport, clock });
-    telemetry.setEnabled(true);
+      clock.advanceBy(1_000);
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-      observer: {
-        onFrameRendered: () => {},
-        onDroppedFrames: () => {},
-        onDecoderError: () => {},
-        emitTelemetry: (
-          category: TelemetryCategory,
-          event: string,
-          data?: Record<string, unknown>,
-        ) => telemetry.record(category, event, data),
-        recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
-          telemetry.recordThrottledSync(event, data),
-      },
+      const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
+      expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
+      const lastTelemetry = telemetryFrames.at(-1);
+      if (lastTelemetry === undefined) {
+        throw new Error("telemetry frame not sent");
+      }
+      const batch = decodeTelemetryFrame(lastTelemetry);
+      const events = batch.events.map((e) => e.event as string);
+      expect(events).toContain("av_drift");
+      expect(events).toContain("video_long_wait");
+      controller.dispose();
+      telemetry.dispose();
     });
-    await startStreaming(controller, videoFactory, audioFactory, audioHarness, clock);
-
-    // INTERACTION_TIMEOUT で LIVE へ遷移させ、音声クロック 200ms に対し再アンカー閾値内の 1s 先フレームを投入 → WAIT 継続 + 大 drift。
-    audioHarness.currentTimeSec = 0.2;
-    clock.advanceBy(INTERACTION_TIMEOUT_MS + 5);
-    controller.handleMediaFrame(makeVideoFrame(1, 1_200_000, VIDEO_FLAG.AVCC));
-
-    clock.advanceBy(1_000);
-
-    const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
-    expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
-    const lastTelemetry = telemetryFrames.at(-1);
-    if (lastTelemetry === undefined) {
-      throw new Error("telemetry frame not sent");
-    }
-    const batch = decodeTelemetryFrame(lastTelemetry);
-    const events = batch.events.map((e) => e.event as string);
-    expect(events).toContain("av_drift");
-    expect(events).toContain("video_long_wait");
-    controller.dispose();
-    telemetry.dispose();
   });
 });
 
-describe("仕様 04 AC-03/AC-04 大ドリフト再アンカーと音声供給継続", () => {
-  it("AC-03: デコード出力が止まっても source 完了イベントで次の窓をスケジュールし音声が途切れない", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+describe("Spec 04 再アンカーと音声供給（詳細）", () => {
+  describe("Spec 04 AC-08 完了イベント起点の音声自己持続供給", () => {
+    it("Spec 04 AC-08: デコード出力が止まっても source 完了イベントで次の窓をスケジュールし音声が途切れない", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
-    });
-    controller.attachCanvas(new FakeCanvasElement());
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    await controller.unlockAudioOnGesture();
-    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-
-    // 先読み上限 (500ms) を超える PCM を投入し、窓の残りを持つ状態でデコード出力を止める。
-    audioFactory.defaultFormat = "f32";
-    for (let i = 0; i < 40; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-
-    const scheduledBefore = audioHarness.scheduledSources.length;
-    expect(scheduledBefore).toBeGreaterThan(0);
-    expect(scheduledBefore).toBeLessThan(40);
-
-    // 再生が進行した状態で source 完了イベントのみを発火させる（新規デコード出力は投入しない）。
-    audioHarness.currentTimeSec = 0.3;
-    const lastSource = audioHarness.scheduledSources[audioHarness.scheduledSources.length - 1];
-    lastSource?.source.onended?.();
-
-    expect(audioHarness.scheduledSources.length).toBeGreaterThan(scheduledBefore);
-    controller.dispose();
-  });
-
-  it("仕様 04 AC-06: strict 1x ペーシングは実 PTS 差分を守り、45〜150 ms ドリフトは ±0.75 ms/frame 以下、150 ms 超は ±2.0 ms/frame に厳格クランプ、45 ms 以内は無補正で、後方 −150 ms 未満のみ安全網 DROP となる", () => {
-    const C = SYNC_CLOCK_CONSTANTS;
-
-    // バッチ到着: 予定間隔は実 PTS 差分(+微小補正)で進み、バーストも名目間隔への水増しも起きない。
-    const batch = new MasterSyncClock();
-    batch.updateLocalAudioClock(0, 0);
-    const e1 = batch.evaluateVideoFrame(100_000, 0);
-    expect(e1.action).toBe("WAIT");
-    expect(e1.waitMs).toBeCloseTo(100 + 0.5, 6); // drift 100 ms → 比例補正 0.5 ms/frame
-    const e2 = batch.evaluateVideoFrame(133_000, 0);
-    expect(e2.action).toBe("WAIT");
-    const spacingMs = e2.waitMs - e1.waitMs;
-    expect(spacingMs).toBeGreaterThanOrEqual(33);
-    expect(spacingMs).toBeLessThanOrEqual(33 + C.pllMaxShiftMsPerFrame);
-
-    // デッドゾーン: 45 ms 以内は補正ゼロ（ハンチング防止）。
-    const dead = new MasterSyncClock();
-    dead.updateLocalAudioClock(0, 0);
-    const deadEval = dead.evaluateVideoFrame(30_000, 0);
-    expect(deadEval.action).toBe("WAIT");
-    expect(deadEval.waitMs).toBeCloseTo(30, 6);
-
-    // 後方 45〜150 ms は破棄されず、速度補正のみで追いつく。
-    const behind = new MasterSyncClock();
-    behind.updateLocalAudioClock(1_000_000, 0);
-    const behindEval = behind.evaluateVideoFrame(900_000, 0);
-    expect(behindEval.action).not.toBe("DROP_LATE");
-    expect(behindEval.signedDriftMs).toBeCloseTo(-100, 6);
-
-    // 150 ms 超の大ズレ追従は ±2.0 ms/frame への厳格クランプ（比例ゲインの素直な延伸ではない）。
-    const large = new MasterSyncClock();
-    large.updateLocalAudioClock(0, 0);
-    const largeEval = large.evaluateVideoFrame(800_000, 0);
-    expect(largeEval.action).toBe("WAIT");
-    expect(largeEval.waitMs).toBeCloseTo(802, 6); // 800 + 2.0（±4.0 のゲイン値は 2.0 にクランプ）
-
-    // 安全網: 後方が大ズレ境界（−150 ms）未満のフレームのみ例外なく破棄計上される。
-    const safety = new MasterSyncClock();
-    safety.updateLocalAudioClock(1_000_000, 0);
-    const dropped = safety.evaluateVideoFrame(849_000, 0);
-    expect(dropped.action).toBe("DROP_LATE");
-  });
-
-  it("仕様 04 AC-06: 待機中の同一フレーム再評価は予定時刻を保持し、PLL シフトが再評価ごとに累積しない", () => {
-    const clock = new MasterSyncClock();
-    clock.updateLocalAudioClock(0, 0);
-    const e1 = clock.evaluateVideoFrame(500_000, 0);
-    expect(e1.action).toBe("WAIT");
-    // drift 500 ms → ±2.0 ms/frame クランプで 1 回の補正のみ。
-    expect(e1.waitMs).toBeCloseTo(502, 6);
-
-    // 60Hz 相当の間隔で同一 PTS を再評価しても残り待機は経過分だけ減少する（予定は保持、累積加算なし）。
-    const e2 = clock.evaluateVideoFrame(500_000, 16);
-    expect(e2.action).toBe("WAIT");
-    expect(e2.waitMs).toBeCloseTo(486, 6);
-    const e3 = clock.evaluateVideoFrame(500_000, 33);
-    expect(e3.action).toBe("WAIT");
-    expect(e3.waitMs).toBeCloseTo(469, 6);
-    expect(e3.waitMs).toBeLessThan(e2.waitMs);
-  });
-
-  it("仕様 04 AC-07: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
-    const pushFrame = (q: CatchupVideoQueue, ptsUs: number, isKeyframe: boolean) => {
-      q.push({
-        streamEpoch: 1,
-        ptsUs,
-        isKeyframe,
-        frame: new TrackedVideoFrame(ptsUs, 640, 360, 33_333),
-        receivedAtMs: ptsUs / 1_000,
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
       });
-    };
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
 
-    // GOP 単位 trim: maxBytes を超えた地点で次キーフレーム到達まで待機し、到達時に先頭 GOP を一括破棄する。
-    const q = new CatchupVideoQueue(2 * 1024 * 1024, 60_000);
-    // 1 GOP（9 frame × 約345KB）で 2MB を超える。
-    pushFrame(q, 0, true);
-    for (let i = 1; i < 9; i += 1) {
-      pushFrame(q, i * 33_333, false);
-    }
-    // キーフレーム未着の超過: 待機（破棄しない）。
-    expect(q.getMetrics().estimatedBytes).toBeGreaterThan(2 * 1024 * 1024);
-    expect(q.getMetrics().count).toBe(9);
-    pushFrame(q, 9 * 33_333, true);
-    // 次キーフレーム到達 → 先頭 GOP（9 frame）を一括破棄、先頭はキーフレーム。
-    expect(q.getMetrics().count).toBe(1);
-    expect(q.peek()?.isKeyframe).toBe(true);
-    expect(q.peek()?.ptsUs).toBe(9 * 33_333);
-    expect(q.consumeEvictedCount()).toBe(9);
-
-    // live-jump flush: 最新キーフレームより前の GOP を破棄し、以降を保持する。
-    const jump = new CatchupVideoQueue();
-    for (let gop = 0; gop < 2; gop += 1) {
-      pushFrame(jump, gop * 300_000, true);
-      for (let i = 1; i < 4; i += 1) {
-        pushFrame(jump, gop * 300_000 + i * 33_333, false);
+      // 先読み上限 (500ms) を超える PCM を投入し、窓の残りを持つ状態でデコード出力を止める。
+      audioFactory.defaultFormat = "f32";
+      for (let i = 0; i < 40; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
       }
-    }
-    const dropped = jump.liveJumpToLatestKeyframe();
-    expect(dropped).toBe(4); // GOP1 の key+delta×3 を破棄
-    expect(jump.peek()?.ptsUs).toBe(300_000);
-    expect(jump.getMetrics().count).toBe(4);
-    // キーフレームが無い蓄積は全破棄（LIVE エッジの最新フレームから再開）。
-    const noKey = new CatchupVideoQueue();
-    for (let i = 0; i < 3; i += 1) {
-      pushFrame(noKey, i * 33_333, false);
-    }
-    expect(noKey.liveJumpToLatestKeyframe()).toBe(3);
-    expect(noKey.getMetrics().count).toBe(0);
-  });
 
-  it("仕様 04 AC-08: 音声は映像進行より 8 s 超先行して再生スケジュールされず、stale 破棄は再生地点より 1.5 s 超遅れた断片を起点に再生地点+60 ms まで一括で起きる（≤1.5 s では絶対に破棄しない）", async () => {
-    const clock = new FakeClock(0);
-    const harness = new FakeAudioContextHarness();
-    const factory = new FakeAudioDecoderFactory();
-    const telemetry: Array<{ category: string; event: string; data: unknown }> = [];
-    const player = new AudioPlayerPipeline({
-      clock,
-      decoderFactory: factory,
-      audioContextFactory: harness.factory,
-      observer: {
-        emitTelemetry: (category: string, event: string, data: unknown) => {
-          telemetry.push({ category, event, data });
+      const scheduledBefore = audioHarness.scheduledSources.length;
+      expect(scheduledBefore).toBeGreaterThan(0);
+      expect(scheduledBefore).toBeLessThan(40);
+
+      // 再生が進行した状態で source 完了イベントのみを発火させる（新規デコード出力は投入しない）。
+      audioHarness.currentTimeSec = 0.3;
+      const lastSource = audioHarness.scheduledSources[audioHarness.scheduledSources.length - 1];
+      lastSource?.source.onended?.();
+
+      expect(audioHarness.scheduledSources.length).toBeGreaterThan(scheduledBefore);
+      controller.dispose();
+    });
+  });
+  describe("Spec 04 AC-06 strict 1x ペーシング", () => {
+    it("仕様 04 AC-06 & AC-10: strict 1x ペーシングは実 PTS 差分を守り、45〜150 ms ドリフトは ±0.75 ms/frame 以下、150 ms 超は ±2.0 ms/frame に厳格クランプ、45 ms 以内は無補正で、後方 −150 ms 未満のみ安全網 DROP となる", () => {
+      const C = SYNC_CLOCK_CONSTANTS;
+
+      // バッチ到着: 予定間隔は実 PTS 差分(+微小補正)で進み、バーストも名目間隔への水増しも起きない。
+      const batch = new MasterSyncClock();
+      batch.updateLocalAudioClock(0, 0);
+      const e1 = batch.evaluateVideoFrame(100_000, 0);
+      expect(e1.action).toBe("WAIT");
+      expect(e1.waitMs).toBeCloseTo(100 + 0.5, 6); // drift 100 ms → 比例補正 0.5 ms/frame
+      const e2 = batch.evaluateVideoFrame(133_000, 0);
+      expect(e2.action).toBe("WAIT");
+      const spacingMs = e2.waitMs - e1.waitMs;
+      expect(spacingMs).toBeGreaterThanOrEqual(33);
+      expect(spacingMs).toBeLessThanOrEqual(33 + C.pllMaxShiftMsPerFrame);
+
+      // デッドゾーン: 45 ms 以内は補正ゼロ（ハンチング防止）。
+      const dead = new MasterSyncClock();
+      dead.updateLocalAudioClock(0, 0);
+      const deadEval = dead.evaluateVideoFrame(30_000, 0);
+      expect(deadEval.action).toBe("WAIT");
+      expect(deadEval.waitMs).toBeCloseTo(30, 6);
+
+      // 後方 45〜150 ms は破棄されず、速度補正のみで追いつく。
+      const behind = new MasterSyncClock();
+      behind.updateLocalAudioClock(1_000_000, 0);
+      const behindEval = behind.evaluateVideoFrame(900_000, 0);
+      expect(behindEval.action).not.toBe("DROP_LATE");
+      expect(behindEval.signedDriftMs).toBeCloseTo(-100, 6);
+
+      // 150 ms 超の大ズレ追従は ±2.0 ms/frame への厳格クランプ（比例ゲインの素直な延伸ではない）。
+      const large = new MasterSyncClock();
+      large.updateLocalAudioClock(0, 0);
+      const largeEval = large.evaluateVideoFrame(800_000, 0);
+      expect(largeEval.action).toBe("WAIT");
+      expect(largeEval.waitMs).toBeCloseTo(802, 6); // 800 + 2.0（±4.0 のゲイン値は 2.0 にクランプ）
+
+      // 安全網: 後方が大ズレ境界（−150 ms）未満のフレームのみ例外なく破棄計上される。
+      const safety = new MasterSyncClock();
+      safety.updateLocalAudioClock(1_000_000, 0);
+      const dropped = safety.evaluateVideoFrame(849_000, 0);
+      expect(dropped.action).toBe("DROP_LATE");
+    });
+  });
+  describe("Spec 04 AC-10 PLL マイクロ同期", () => {
+    it("仕様 04 AC-10: 待機中の同一フレーム再評価は予定時刻を保持し、PLL シフトが再評価ごとに累積しない", () => {
+      const clock = new MasterSyncClock();
+      clock.updateLocalAudioClock(0, 0);
+      const e1 = clock.evaluateVideoFrame(500_000, 0);
+      expect(e1.action).toBe("WAIT");
+      // drift 500 ms → ±2.0 ms/frame クランプで 1 回の補正のみ。
+      expect(e1.waitMs).toBeCloseTo(502, 6);
+
+      // 60Hz 相当の間隔で同一 PTS を再評価しても残り待機は経過分だけ減少する（予定は保持、累積加算なし）。
+      const e2 = clock.evaluateVideoFrame(500_000, 16);
+      expect(e2.action).toBe("WAIT");
+      expect(e2.waitMs).toBeCloseTo(486, 6);
+      const e3 = clock.evaluateVideoFrame(500_000, 33);
+      expect(e3.action).toBe("WAIT");
+      expect(e3.waitMs).toBeCloseTo(469, 6);
+      expect(e3.waitMs).toBeLessThan(e2.waitMs);
+    });
+  });
+  describe("Spec 04 §2.1 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush", () => {
+    it("仕様 04 §2.1: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
+      const pushFrame = (q: CatchupVideoQueue, ptsUs: number, isKeyframe: boolean) => {
+        q.push({
+          streamEpoch: 1,
+          ptsUs,
+          isKeyframe,
+          frame: new TrackedVideoFrame(ptsUs, 640, 360, 33_333),
+          receivedAtMs: ptsUs / 1_000,
+        });
+      };
+
+      // GOP 単位 trim: maxBytes を超えた地点で次キーフレーム到達まで待機し、到達時に先頭 GOP を一括破棄する。
+      const q = new CatchupVideoQueue(2 * 1024 * 1024, 60_000);
+      // 1 GOP（9 frame × 約345KB）で 2MB を超える。
+      pushFrame(q, 0, true);
+      for (let i = 1; i < 9; i += 1) {
+        pushFrame(q, i * 33_333, false);
+      }
+      // キーフレーム未着の超過: 待機（破棄しない）。
+      expect(q.getMetrics().estimatedBytes).toBeGreaterThan(2 * 1024 * 1024);
+      expect(q.getMetrics().count).toBe(9);
+      pushFrame(q, 9 * 33_333, true);
+      // 次キーフレーム到達 → 先頭 GOP（9 frame）を一括破棄、先頭はキーフレーム。
+      expect(q.getMetrics().count).toBe(1);
+      expect(q.peek()?.isKeyframe).toBe(true);
+      expect(q.peek()?.ptsUs).toBe(9 * 33_333);
+      expect(q.consumeEvictedCount()).toBe(9);
+
+      // live-jump flush: 最新キーフレームより前の GOP を破棄し、以降を保持する。
+      const jump = new CatchupVideoQueue();
+      for (let gop = 0; gop < 2; gop += 1) {
+        pushFrame(jump, gop * 300_000, true);
+        for (let i = 1; i < 4; i += 1) {
+          pushFrame(jump, gop * 300_000 + i * 33_333, false);
+        }
+      }
+      const dropped = jump.liveJumpToLatestKeyframe();
+      expect(dropped).toBe(4); // GOP1 の key+delta×3 を破棄
+      expect(jump.peek()?.ptsUs).toBe(300_000);
+      expect(jump.getMetrics().count).toBe(4);
+      // キーフレームが無い蓄積は全破棄（LIVE エッジの最新フレームから再開）。
+      const noKey = new CatchupVideoQueue();
+      for (let i = 0; i < 3; i += 1) {
+        pushFrame(noKey, i * 33_333, false);
+      }
+      expect(noKey.liveJumpToLatestKeyframe()).toBe(3);
+      expect(noKey.getMetrics().count).toBe(0);
+    });
+  });
+  describe("Spec 04 §2.2 音声先走り保持と stale 一括破棄", () => {
+    it("仕様 04 §2.2: 音声は映像進行より 8 s 超先行して再生スケジュールされず、stale 破棄は再生地点より 1.5 s 超遅れた断片を起点に再生地点+60 ms まで一括で起きる（≤1.5 s では絶対に破棄しない）", async () => {
+      const clock = new FakeClock(0);
+      const harness = new FakeAudioContextHarness();
+      const factory = new FakeAudioDecoderFactory();
+      const telemetry: Array<{ category: string; event: string; data: unknown }> = [];
+      const player = new AudioPlayerPipeline({
+        clock,
+        decoderFactory: factory,
+        audioContextFactory: harness.factory,
+        observer: {
+          emitTelemetry: (category: string, event: string, data: unknown) => {
+            telemetry.push({ category, event, data });
+          },
         },
-      },
+      });
+      await player.unlock();
+      await player.configure(SAMPLE_OPUS_HEAD, 1);
+
+      // 映像進行を 1 s に固定し、実時間へ沿って 0〜12 s の音声供給を 12 s 進める。
+      player.setVideoProgressPtsUs(1_000_000);
+      for (let i = 0; i < 600; i += 1) {
+        player.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+        harness.currentTimeSec = (i + 1) * 0.02;
+      }
+      // ゲート: 映像進行 +8 s = 9 s 超の音声はスケジュールされない。9 s 相当(450 chunk)超の再生予約は存在しない。
+      expect(harness.scheduledSources.length).toBeLessThanOrEqual(460);
+      // 退避キューへ保持され、音声だけが無制限先走りしない（滞留は約 3 s 強）。
+      expect(player.getBufferedMs()).toBeGreaterThanOrEqual(2_500);
+      expect(player.getUnderrunCount()).toBe(0);
+
+      // 退避キューへ保持された分は、ゲートを解除し実時間を進めることで空になるまで再生される。
+      const heldBefore = harness.scheduledSources.length;
+      expect(heldBefore).toBeLessThanOrEqual(460);
+      player.setVideoProgressPtsUs(30_000_000);
+      for (let t = 601; t <= 750; t += 1) {
+        player.decode(new Uint8Array([0xfc]), t * 20_000, 1);
+        harness.currentTimeSec = t * 0.02; // ≈15 s まで実時間進行
+      }
+      expect(harness.scheduledSources.length).toBeGreaterThan(heldBefore);
+
+      // stale: 再生地点より 1.5 s 超遅れて到着した断片を起点に、再生地点+60 ms まで一括で破棄される。
+      const playbackPtsUs = player.getPlaybackPtsUs();
+      if (playbackPtsUs === null) {
+        throw new Error("再生中の音声再生地点が取得できない");
+      }
+      player.decode(new Uint8Array([0xfc]), playbackPtsUs - 2_000_000, 1); // 終端が再生地点 −2 s → stale 発動
+      const staleEvents = telemetry.filter((entry) => entry.event === "stale_drop");
+      expect(staleEvents.length).toBeGreaterThanOrEqual(1);
+      // 再生地点+60 ms までの先行区間があれば一括で再同期される（ここでは断片のみが stale → count ≥ 1）。
+      const firstDrop = staleEvents[0]?.data as { count: number };
+      expect(firstDrop.count).toBeGreaterThanOrEqual(1);
+
+      // ≤1.5 s の遅れは絶対に破棄されない（stale_drop イベントは増えない）。
+      const staleCountBefore = telemetry.filter((entry) => entry.event === "stale_drop").length;
+      player.decode(new Uint8Array([0xfc]), playbackPtsUs - 1_420_000, 1); // 終端が再生地点 −1.4 s → 保持
+      expect(telemetry.filter((entry) => entry.event === "stale_drop").length).toBe(
+        staleCountBefore,
+      );
+
+      player.dispose();
     });
-    await player.unlock();
-    await player.configure(SAMPLE_OPUS_HEAD, 1);
-
-    // 映像進行を 1 s に固定し、実時間へ沿って 0〜12 s の音声供給を 12 s 進める。
-    player.setVideoProgressPtsUs(1_000_000);
-    for (let i = 0; i < 600; i += 1) {
-      player.decode(new Uint8Array([0xfc]), i * 20_000, 1);
-      harness.currentTimeSec = (i + 1) * 0.02;
-    }
-    // ゲート: 映像進行 +8 s = 9 s 超の音声はスケジュールされない。9 s 相当(450 chunk)超の再生予約は存在しない。
-    expect(harness.scheduledSources.length).toBeLessThanOrEqual(460);
-    // 退避キューへ保持され、音声だけが無制限先走りしない（滞留は約 3 s 強）。
-    expect(player.getBufferedMs()).toBeGreaterThanOrEqual(2_500);
-    expect(player.getUnderrunCount()).toBe(0);
-
-    // 退避キューへ保持された分は、ゲートを解除し実時間を進めることで空になるまで再生される。
-    const heldBefore = harness.scheduledSources.length;
-    expect(heldBefore).toBeLessThanOrEqual(460);
-    player.setVideoProgressPtsUs(30_000_000);
-    for (let t = 601; t <= 750; t += 1) {
-      player.decode(new Uint8Array([0xfc]), t * 20_000, 1);
-      harness.currentTimeSec = t * 0.02; // ≈15 s まで実時間進行
-    }
-    expect(harness.scheduledSources.length).toBeGreaterThan(heldBefore);
-
-    // stale: 再生地点より 1.5 s 超遅れて到着した断片を起点に、再生地点+60 ms まで一括で破棄される。
-    const playbackPtsUs = player.getPlaybackPtsUs();
-    if (playbackPtsUs === null) {
-      throw new Error("再生中の音声再生地点が取得できない");
-    }
-    player.decode(new Uint8Array([0xfc]), playbackPtsUs - 2_000_000, 1); // 終端が再生地点 −2 s → stale 発動
-    const staleEvents = telemetry.filter((entry) => entry.event === "stale_drop");
-    expect(staleEvents.length).toBeGreaterThanOrEqual(1);
-    // 再生地点+60 ms までの先行区間があれば一括で再同期される（ここでは断片のみが stale → count ≥ 1）。
-    const firstDrop = staleEvents[0]?.data as { count: number };
-    expect(firstDrop.count).toBeGreaterThanOrEqual(1);
-
-    // ≤1.5 s の遅れは絶対に破棄されない（stale_drop イベントは増えない）。
-    const staleCountBefore = telemetry.filter((entry) => entry.event === "stale_drop").length;
-    player.decode(new Uint8Array([0xfc]), playbackPtsUs - 1_420_000, 1); // 終端が再生地点 −1.4 s → 保持
-    expect(telemetry.filter((entry) => entry.event === "stale_drop").length).toBe(staleCountBefore);
-
-    player.dispose();
   });
+  describe("Spec 04 §2.3 音声アンカー外挿の窓制限", () => {
+    it("仕様 04 §2.3: 音声アンカー線形外挿は 1.5 s 窓に限定され、10 s 以上古いアンカーは破棄される", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(1_000_000, 0);
 
-  it("仕様 04 §2.3: 音声アンカー線形外挿は 1.5 s 窓に限定され、10 s 以上古いアンカーは破棄される", () => {
-    const syncClock = new MasterSyncClock();
-    syncClock.updateLocalAudioClock(1_000_000, 0);
-
-    expect(syncClock.getMasterClockSnapshot(1_400).valid).toBe(true);
-    // 窓超えは idle 扱い（外挿値を返さない）。
-    const idle = syncClock.getMasterClockSnapshot(1_600);
-    expect(idle.valid).toBe(false);
-    expect(idle.audioPlaybackPtsUs).toBeNull();
-    // 10 s 以上古い時点でアンカー自体が破棄され、以後も復活しない。
-    expect(syncClock.getMasterClockSnapshot(10_500).valid).toBe(false);
-    syncClock.updateLocalAudioClock(2_000_000, 10_600);
-    expect(syncClock.getMasterClockSnapshot(11_000).audioPlaybackPtsUs).toBe(2_400_000);
-  });
-
-  it("AC-04: 音声クロックより 1.5s 以上先行した先頭フレームは無限 WAIT でなく再アンカーで即時評価される", () => {
-    const syncClock = new MasterSyncClock();
-    syncClock.updateLocalAudioClock(0, 10_000);
-
-    const farAhead = syncClock.evaluateVideoFrame(1_600_000, 10_000);
-    expect(farAhead.action).toBe("RENDER_NOW");
-    expect(farAhead.signedDriftMs).toBeGreaterThanOrEqual(1_500);
-
-    // 閾値未満では従来どおり WAIT（過補正ガード）。
-    const moderate = syncClock.evaluateVideoFrame(200_000, 10_000);
-    expect(moderate.action).toBe("WAIT");
-  });
-
-  it("AC-04: LIVE で音声クロックより 2s 先のフレームは再アンカーにより 4s 以内に描画が再開し音が止まらない", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
-
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
+      expect(syncClock.getMasterClockSnapshot(1_400).valid).toBe(true);
+      // 窓超えは idle 扱い（外挿値を返さない）。
+      const idle = syncClock.getMasterClockSnapshot(1_600);
+      expect(idle.valid).toBe(false);
+      expect(idle.audioPlaybackPtsUs).toBeNull();
+      // 10 s 以上古い時点でアンカー自体が破棄され、以後も復活しない。
+      expect(syncClock.getMasterClockSnapshot(10_500).valid).toBe(false);
+      syncClock.updateLocalAudioClock(2_000_000, 10_600);
+      expect(syncClock.getMasterClockSnapshot(11_000).audioPlaybackPtsUs).toBe(2_400_000);
     });
-    const canvas = new FakeCanvasElement();
-    controller.attachCanvas(canvas);
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
-    await controller.unlockAudioOnGesture();
-    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
-    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-
-    audioFactory.defaultFormat = "f32";
-    for (let i = 0; i < 10; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-    audioHarness.currentTimeSec = 0.2;
-    clock.advanceBy(INTERACTION_TIMEOUT_MS + 5);
-
-    // 音声クロック 200ms に対し 2.2s 先のフレーム → 再アンカーで即描画、音声は running のまま。
-    controller.handleMediaFrame(
-      makeVideoFrame(1, 2_400_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
-    );
-    expect(canvas.drawnTimestamps).toContain(2_400_000);
-    expect(audioHarness.state).toBe("running");
-    controller.dispose();
   });
+  describe("Spec 04 AC-04 ライブエッジ再アンカー安全網", () => {
+    it("AC-04: 音声クロックより 1.5s 以上先行した先頭フレームは無限 WAIT でなく再アンカーで即時評価される", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(0, 10_000);
 
-  it("AC-03 付則: 初回操作が非 canvas の UI タップでも音声再生が開始する", async () => {
-    const clock = new FakeClock(20_000);
-    const transport = new FakeWsTransport();
-    const videoFactory = new FakeVideoDecoderFactory();
-    const audioFactory = new FakeAudioDecoderFactory();
-    const audioHarness = new FakeAudioContextHarness();
+      const farAhead = syncClock.evaluateVideoFrame(1_600_000, 10_000);
+      expect(farAhead.action).toBe("RENDER_NOW");
+      expect(farAhead.signedDriftMs).toBeGreaterThanOrEqual(1_500);
 
-    const controller = new PlaybackController({
-      transport,
-      onRequestStreamReset: () => {},
-      clock,
-      videoDecoderFactory: videoFactory,
-      audioDecoderFactory: audioFactory,
-      audioContextFactory: audioHarness.factory,
+      // 閾値未満では従来どおり WAIT（過補正ガード）。
+      const moderate = syncClock.evaluateVideoFrame(200_000, 10_000);
+      expect(moderate.action).toBe("WAIT");
     });
-    controller.attachCanvas(new FakeCanvasElement());
-    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
 
-    // 解禁は canvas 操作ではなく UI 全域の単一 pointerdown 経路でのみ保証する。
-    const listeners: Array<() => void> = [];
-    const uiSurface = {
-      addEventListener: (_type: "pointerdown", listener: () => void) => {
-        listeners.push(listener);
-      },
-    };
-    attachGlobalAudioUnlock(uiSurface, () => {
-      void controller.unlockAudioOnGesture();
+    it("AC-04: LIVE で音声クロックより 2s 先のフレームは再アンカーにより 4s 以内に描画が再開し音が止まらない", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
+
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+      });
+      const canvas = new FakeCanvasElement();
+      controller.attachCanvas(canvas);
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+
+      audioFactory.defaultFormat = "f32";
+      for (let i = 0; i < 10; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      audioHarness.currentTimeSec = 0.2;
+      clock.advanceBy(INTERACTION_TIMEOUT_MS + 5);
+
+      // 音声クロック 200ms に対し 2.2s 先のフレーム → 再アンカーで即描画、音声は running のまま。
+      controller.handleMediaFrame(
+        makeVideoFrame(1, 2_400_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+      );
+      expect(canvas.drawnTimestamps).toContain(2_400_000);
+      expect(audioHarness.state).toBe("running");
+      controller.dispose();
     });
-    expect(listeners).toHaveLength(1);
+  });
+  describe("Spec 04 AC-09 UI 全域ポインタ解禁", () => {
+    it("Spec 04 AC-09: 初回操作が非 canvas の UI タップでも音声再生が開始する", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
 
-    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
-    await flushMicrotasks();
-    audioFactory.defaultFormat = "f32";
-    for (let i = 0; i < 5; i += 1) {
-      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
-    }
-    await flushMicrotasks();
-    expect(audioHarness.state).toBe("suspended");
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
 
-    // PIN キーパッド相当の信頼できるポインタ操作で解禁される。
-    listeners[0]?.();
-    await flushMicrotasks();
-    expect(audioHarness.state).toBe("running");
+      // 解禁は canvas 操作ではなく UI 全域の単一 pointerdown 経路でのみ保証する。
+      const listeners: Array<() => void> = [];
+      const uiSurface = {
+        addEventListener: (_type: "pointerdown", listener: () => void) => {
+          listeners.push(listener);
+        },
+      };
+      attachGlobalAudioUnlock(uiSurface, () => {
+        void controller.unlockAudioOnGesture();
+      });
+      expect(listeners).toHaveLength(1);
 
-    // 2 回目の操作でも冪等（追加のコンテキスト生成やエラーなし）。
-    listeners[0]?.();
-    await flushMicrotasks();
-    expect(audioHarness.state).toBe("running");
-    expect(audioHarness.createdOptions).toHaveLength(1);
-    controller.dispose();
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      audioFactory.defaultFormat = "f32";
+      for (let i = 0; i < 5; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      await flushMicrotasks();
+      expect(audioHarness.state).toBe("suspended");
+
+      // PIN キーパッド相当の信頼できるポインタ操作で解禁される。
+      listeners[0]?.();
+      await flushMicrotasks();
+      expect(audioHarness.state).toBe("running");
+
+      // 2 回目の操作でも冪等（追加のコンテキスト生成やエラーなし）。
+      listeners[0]?.();
+      await flushMicrotasks();
+      expect(audioHarness.state).toBe("running");
+      expect(audioHarness.createdOptions).toHaveLength(1);
+      controller.dispose();
+    });
   });
 });
