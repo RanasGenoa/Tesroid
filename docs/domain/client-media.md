@@ -1,0 +1,155 @@
+# ドメインモデル: クライアント再生エンジン（client-media）
+
+<!-- 本書は DDD モデリング合意記録（Phase 5 スライス案）であり、コードを含まない。要件の正典は docs/specs/04-client-playback-avsync.md（AC-01〜AC-10）、層構造と Port 契約の正典は docs/architecture.md §2 にあり、本書はそれらに優先しない。 -->
+
+## 1. コンテキスト定義とスコープ
+
+- 責任:
+  - 映像（AVCC/H.264 単一仕様・Annex-B フォールバックなし、`epoch-gate.ts` L67-73）と音声（Opus 48kHz ステレオ）の WebCodecs デコード、`<canvas>` 2D（`{ alpha: false, desynchronized: true }`、`video-decoder.ts` L503）へのゼロコピー描画と、デコード済みオブジェクト（`VideoFrameLike` / `AudioDataLike`）の全経路 100% `close()` 解放。
+  - `streamEpoch` 境界隔離（`StreamEpochGate`、デコーダ `decoderGen` / `probeGen` ゲート）とキーフレームゲート。
+  - `LiveVideoQueue` / `CatchupVideoQueue` の LIVE/CATCHUP キュー分離（GOP 単位破棄 `frame-queues.ts` L195-211、live-jump flush `liveJumpToLatestKeyframe()` L216-236）。
+  - 音声 Web Audio スケジューリング（初期クッション 160ms、underrun 判定 >40ms、デクリックフェード、8s 先走り保持、stale 1.5s 一括破棄）— 本書の機械化主対象。
+  - `MasterSyncClock` による単一マスタークロック同期の単一評価ループ（strict 1x 予定時刻保持、PLL マイクロ同期 45ms デッドバンド、±150ms DROP_LATE、1,500ms ライブエッジ再アンカー、音声アンカー 1.5s 外挿窓 / 10s 破棄）。
+  - `PlaybackController` による共有 `StreamingState` 単一遷移関数の実行シェル、`PLAYBACK_FEEDBACK` 送信、`PlaybackStatsSnapshot` 集計。
+- 振る舞いの正典（観測可能 AC）: `client/test/playback-avsync.test.ts` の describe — 「Spec 04 AC-01 ゼロコピー描画と 100% 解放」(L527)、「AC-02 streamEpoch 境界保護とキーフレームゲート」(L602)、「AC-03 LIVE/CATCHUP キュー分離」(L767; AC-07 の音声アンダーラン保護・Opus 再送冪等の it はこのブロック内 L768)、「AC-04 統一マスタークロック同期と 4 秒以内収束」(L1019)、「AC-05 真のドリフト観測」(L1218)、「AC-08 完了イベント起点の音声自己持続供給」(L1484)、「AC-06 strict 1x ペーシング」(L1525)、「AC-10 PLL マイクロ同期」(L1569)、「§2.1 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush」(L1588)、「§2.2 音声先走り保持と stale 一括破棄」(L1638)、「§2.3 音声アンカー外挿の窓制限」(L1701)、「AC-04 ライブエッジ再アンカー安全網」(L1717)、「AC-09 UI 全域ポインタ解禁」(L1770)、および「Spec 08 AC-01 メトリクス集計と WS 送信」(L1316)、「Spec 08 AC-02 テレメトリ audio/av_sync イベント送信」(L1373)。
+- スコープ外（明示的に他コンテキストへ委譲）:
+  - 視聴状態 `StreamingState` の遷移定義そのものとセレクタ（`shared/src/state/streaming-fsm` の `transitionStreamingState` / `selectQueueKind`。本書は client 内部の下位状態のみ）。
+  - WS 転送・再接続（`client/transport`）、入力注入（`client/input`）、HUD・設定表示（`client/ui`）、メトリクス集計・WS 送信側（`client/observability`、仕様 08）。
+  - Ogg demux・エンコード（`client/src/media/` に OggParser は存在しない。`ls` 検証済み。音声はサーバー側 OggOpus 分割済みの `MediaFrame` を消費）。
+- 対応ディレクトリ: `client/src/media/`（`audio-player.ts` 788 行 / `playback-controller.ts` 753 行 / `video-decoder.ts` 545 行 / `sync-clock.ts` 439 行 / `frame-queues.ts` 237 行 / `ports.ts` 185 行 / `epoch-gate.ts` 131 行 / `index.ts`）
+
+## 2. ユビキタス言語
+
+| 業務用語 | コード上の英語名（正典） | 定義 | 禁止別名 |
+| :--- | :--- | :--- | :--- |
+| ストリーム世代 ID | `streamEpoch` | 配信リセット等に単調増加する世代。全フレーム・キュー・デコーダ出力の遮断根拠 | `generationId`, `epochId` |
+| ストリーミング状態 | `StreamingState`（`STANDBY`/`INTERACTIVE`/`LIVE`/`CATCHUP`/`BUFFER_HOLD`） | 共有の排他的判別ユニオン（`playback-controller.ts` L106） | `isLive` 等 bool 群 |
+| 同期ポリシー | `SyncPolicy`（`NONE`/`DIRECT_LOW_LATENCY`/`MASTER_CLOCK`）、セレクタ `selectSyncPolicy`（L76-89） | `StreamingState` からの純粋射影 | 「低遅延モード」等の別概念 |
+| 音声マスタークロック | `MasterSyncClock` / `MasterClockSnapshot`（`source`: `LOCAL_AUDIO`/`PRIMARY_REF`/`NONE`） | プライマリ音声実再生時刻（セカンダリはプライマリ基準 PTS 追従）を唯一の時刻基準とする単一モデル | 「映像基準クロック」 |
+| strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L85-86） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L221-224） | 「次回描画時刻推定」 |
+| PLL マイクロ同期 | `pllDeadzoneMs`(45) / `pllMaxShiftMsPerFrame`(0.75) / `pllLargeMaxShiftMsPerFrame`(2.0)（L24-28） | デッドバンド外のみ毎フレーム速度微小補正。再評価時スキップ（L235）で非累積 | 「音ズレ補正パッチ」 |
+| ライブエッジ再アンカー | `reAnchorThresholdMs`（1,500ms、L31） | 前方大ズレ安全網。予定を破棄して即描画窓へ（L212-215） | 「タイムスタンプ再同期」 |
+| 音声アンダーラン | テレメトリイベント `underrun`（`audio-player.ts` L655） | 再生スケジュール gap > 40ms（`underrunGapMs` L27, L648）のみ発動 | `stall`, glitch |
+| アンダーラン復帰 | テレメトリイベント `resume`（L681） | 80ms 再バッファ（`underrunRebufferMs` L28）充足での再生再開 | `restart` |
+| stale 一括破棄 | テレメトリイベント `stale_drop`（L617）、`dropStaleChunks()`（L594-619） | 再生地点 >1.5s 遅れ時のみ、+60ms 地点まで一括再同期 | `trim`, `prune` |
+| 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（L694-702） | 「音声先読み」 |
+| 映像バッファリング保留 | `setHoldForVideoBuffering` / `holdForVideoBuffering` | `JitterState.isBuffering` 起点の音声一時保留。450ms（`stallCushionMaxMs`）で自動解除 | `pause`, `buffering` |
+| デクリックフェード | `needsDeclickFade` / `applyDeclickFadeIn`（1ms 線形） | 再生・復帰最初のチャンクのみの角取り | 「フェードインフラグ」 |
+| 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`sync-clock.ts` L12-16） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
+| キーフレームゲート | `waitingForKeyframe` / `EpochGateDecision`（`epoch-gate.ts`） | 新世代の最初キーフレームまでデルタ破棄 | 「コールドスタート状態」 |
+| デコーダ世代 | `decoderGen` / `probeGen` | 非同期デコーダ出力の世代遮断トークン（音声 L332/L554、映像 L306/L338） | 「リセット回数」 |
+| GOP キー対応表 | `pendingKeyFlags`（`video-decoder.ts` L266） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |
+| ライブジャンプ | `liveJumpToLatestKeyframe()`（`frame-queues.ts` L216） | LIVE 復帰時、蓄積内最新キー以降のみ残す明示 flush（evictedCount 非計上） | 「全破棄 flush」 |
+
+## 3. ドメインイベントとコマンド
+
+| 名称 | 種別（command / event） | トリガー元 | 主なペイロード | 対象集約 | 既存 FSM への集約可否 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `StreamingEvent`（`STREAM_RESET` 等） | command | `client/state` / `resetForNewEpoch`（`playback-controller.ts` L349-367） | `newStreamEpoch` | `StreamingState` | 済（`shared` `transitionStreamingState` のまま。変更禁止） |
+| `INTERACTION_TIMEOUT` | event | 操作タイマー（L703-709） | delayMs | `StreamingState` | 済（同上） |
+| `GESTURE_UNLOCK` | command | UI ポインタ解禁 → `unlockAudioOnGesture`（L341-346）→ `unlock()` | — | AudioPlayer（新） | 不可（視聴状態ではなく音声再生の下位状態。共有 FSM は経由しない） |
+| `MUTE_ON` / `MUTE_OFF` | command | `setAudioEnabled` → `setMuted`（L335-338） | — | AudioPlayer（新） | 不可（同上） |
+| `OPUS_CONFIG_ACK` / `OPUS_CONFIG_REJECT` | event | `configure()` の非同期プローブ結果（音声 L340-378） | `streamEpoch`, `decoderGen` | AudioPlayer（新） | 不可 |
+| `DECODER_ERROR` | event | デコーダ `onError`（音声 L362-366） | `decoderGen` | AudioPlayer（新） | 不可 |
+| `CHUNK_DECODED` | event | `handleDecodedAudioData`（L546） | PCM chunk（ptsUs/durationUs） | AudioPlayer（新） | 不可 |
+| `UNDERRUN_DETECTED` | event | `drainSchedule` の gap >40ms 判定（L648） | gapMs | AudioPlayer（新） | 不可 |
+| `CUSHION_REACHED` | event | クッション + 適応遅延充足（L667-679） | anchor PTS/ctxTime | AudioPlayer（新） | 不可 |
+| `VIDEO_HOLD_ON` / `VIDEO_HOLD_OFF` | command | `JitterState.isBuffering` → `setHoldForVideoBuffering`（L513） | — | AudioPlayer（新） | 上位の `BUFFER_HOLD` は済（`StreamingState` 側）。音声保留そのものは共有 FSM 集約不可 |
+| `HOLD_TIMEOUT` | event | `armHoldReleaseTimer`（450ms、L769-780） | — | AudioPlayer（新） | 不可 |
+| `EPOCH_RESET` | command | `resetForNewEpoch` / epoch gate 検知（L493-502, L271-274） | `newStreamEpoch` | AudioPlayer（新） | 不可（上位経路は `STREAM_RESET` として済） |
+| `DISPOSE` | command | `dispose()`（L505-518） | — | AudioPlayer（新） | 不可 |
+
+- 宣言的副作用（遷移関数が返し、薄いシェルだけが実行）: `RESUME_AUDIO_CONTEXT` / `SCHEDULE_CHUNK(whenSec, fadeIn)` / `STOP_ALL_SOURCES` / `CLEAR_PCM_QUEUE` / `DISCARD_STALE(resyncTargetUs)` / `ARM_HOLD_TIMER` / `CANCEL_HOLD_TIMER` / `REBUILD_DECODER` / `EMIT_TELEMETRY(underrun|resume|stale_drop)`。
+- `executeStreamingEffect` の既存 effects（`FLUSH_CATCHUP_QUEUE`, `ADVANCE_EPOCH_AND_RESET`, `ARM/CANCEL_INTERACTION_TIMER`, `BROADCAST_STATE` 等、`playback-controller.ts` L428-452）は変更しない。
+
+## 4. 集約と不変条件
+
+### 現状実証: `AudioPlayerPipeline` の無秩序なライフサイクル状態変数 7 個（`audio-player.ts`）
+
+| # | 変数 | 行 | 設定/解除箇所 | 問題 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `configured` | L260 | true: L372 / false: L364, L376, L397, L500 | デコーダ構成状態が再生状態と直交したまま独立 bool |
+| 2 | `disposed` | L261 | true: L506 | 全メソッドの頭で個別にガード散在（L297, L312, L384, L553 等） |
+| 3 | `muted` | L269 | L402-403 | `playing` と無関係に true を取り得る |
+| 4 | `holdForVideoBuffering` | L272 | true: L444 / false: L452, L641, L765, L776 | hold 状態が 2 変数（下表 #7 + `holdTimer` L274）へ分散 |
+| 5 | `playing` | L278 | L649, L676, L758 | アンカー 3 変数（`anchorCtxTimeSec` L282 / `anchorPtsUs` L283 / `lastScheduledEndPtsUs` L284）の存在条件を型が保証しない |
+| 6 | `needsDeclickFade` | L279 | L650, L711, L759 | underrun 遷移との結合が慣習（L649-650） |
+| 7 | `holdStartedAtMs: number \| null` | L273 | L445, L453, L635, L642, L766, L777 付近 | nullable が hold 状態の第 2 フラグを兼用（L633-643 の 450ms 判定） |
+
+- 明示 bool 6 個 + nullable フラグ 1 個（付随して `holdTimer` L274）で合計 7 のライフサイクル状態変数。`muted && playing`、`disposed && holdForVideoBuffering`、`playing && !configured` 等の不正組合せを型が表現していない。
+- 状態変更経路: 現状は `drainSchedule()`（L621-737）内の複合 if で場当たり的に同時更新。→ 単一純粋遷移関数 `transitionAudioPlayerState(state, event) => { nextState, effects }`（`assertNever` 完全網羅）へ集約し、`drainSchedule` は副作用実行シェルへ薄化する。
+
+### 集約: AudioPlayer（`AudioPlayerPipeline`、外部公開 API 不変）
+
+- 集約ルート: `AudioPlayerPipeline`（公開メソッド `unlock`/`configure`/`decode`/`setMuted`/`setGain`/`setAdaptiveDelayMs`/`setVideoProgressPtsUs`/`setHoldForVideoBuffering`/`getPlaybackPtsUs`/`getBufferedMs`/`getUnderrunCount`/`resetForNewEpoch`/`dispose` は変更禁止）
+- 内部メンバー: `pcmQueue`（`QueuedPcmChunk`）、`activeSources`、`ctx`/`gainNode`、デコーダアダプタ
+- 排他的判別ユニオン（案。粒度は §7 未決）: `CLOSED` ｜ `MUTED` ｜ `STOPPED { needsDeclickFade, rebufferThresholdMs }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, hold?: { startedAtMs, timerHandle } }`。デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル。
+- 純粋セレクタ: 出力受付可否（世代・mute・disposed 統合）、スケジュール可否、`getPlaybackPtsUs` 相当（アンカー + `ctx.currentTime` 線形 + `lastScheduledEndPtsUs` 天井）、`getBufferedMs` 相当
+- 不変条件（常に真でなければならない制約）:
+1. 音声再生速度は常に `playbackRate = 1.0`（L724）。ピッチ変更・タイムストレッチ禁止。
+2. アンカー 3 変数は `SCHEDULED` 状態の payload にのみ存在し、`STOPPED`/`MUTED`/`CLOSED` では構造上不存在（underrun 時 L652-653、clear 時 L762-764 と同等）。
+3. underrun 判定は gap > 40ms（`underrunGapMs` L27, L648）のみ。40ms 未満は anchor を gap 分だけ平行移動（L659-664）して再バッファしない（AC-07/エッジケース 4）。
+4. 同一 `streamEpoch` の Opus 設定再送は冪等（L317-324）。無音ギャップを作らない（AC-07）。
+5. 旧 `streamEpoch` / 旧 `decoderGen` の出力は例外なく `close()` 後破棄（L552-558, `safeCloseAudioData` L53-59）。
+6. 映像進行（`videoProgressPtsUs`）より 8s 超先行する chunk はスケジュールしない（L694-702、仕様 04 §2.2）。最大滞留 45s（`maxBufferedMs` L31）。
+7. stale 破棄は再生地点 >1.5s 遅れの chunk が 1 つでも存在する場合のみ、+60ms まで一括（L594-619）。1.5s 以内のジッタでは絶対に破棄しない。
+8. hold（`VIDEO_HOLD_ON`）中は 450ms（`stallCushionMaxMs`）タイムアウトまでスケジュール停止。hold 状態は単一 payload（`startedAtMs` + タイマーハンドル）で保持し、複数フラグへ分解しない。
+9. `onended` 起点の再スケジュールで自己持続供給し、無音窓を作らない（L727-731、AC-08）。
+10. 状態表現に新規の独立 boolean 状態フラグを設けない（AGENTS.md §3.1 No Boolean Soup）。
+- 状態変更経路: 遷移関数へのイベント投入のみ（bool フラグでの状態表現は不可）
+
+### 集約: PlaybackController（責務分割定義）
+
+- 集約ルート: `PlaybackController`（`PlaybackControllerPort` 実装、`ports.ts` L171-185。公開 API 変更禁止）
+- 内部メンバー（スライス案）:
+  - **シェル（コントローラ本体に残す）**: 構築結線、`dispatchStreamingEvent` + `executeStreamingEffect`（L174-227, L428-452）、`handleMediaFrame` ルーティング（epoch gate → CONFIG → decode、L230-288）、`resetForNewEpoch`、`dispose`。
+  - **同期ステップスライス**: `runSyncStep` / `stepDirectLowLatency` / `stepMasterClockSync` / `renderQueuedFrame` + 描画タイマー（L494-640）。`MasterSyncClock` 評価と canvas 描画実行のみ。視聴状態を持たない（`StreamingState` はシェルから読み取り専用で受け取る）。
+  - **フィードバックスライス**: `sendFeedbackIfDue` + feedback タイマー（L642-678, L733-751）。`transport` へ `PLAYBACK_FEEDBACK` を送る唯一経路。
+  - **統計スライス**: FPS ウィンドウ・ドロップ/エラー delta・`PlaybackStatsSnapshot` 組み立て（L369-393, L696-701）。仕様 08 AC-01 の観測点。
+  - 各スライス ≤400 行、スライス間の共有可変状態は不変 VO の受け渡しに限定（分割配置は §7 未決）。
+- 不変条件:
+1. `StreamingState` の遷移は `dispatchStreamingEvent` → `transitionStreamingState` の 1 経路のみ（L174-227）。QUEUE_KIND 分岐（L178/L186/L231/L455）は `selectQueueKind` セレクタ限定。
+2. 映像フレームは取得後全経路 100% `close()`: 描画時 `Canvas2DRenderer.renderFrame` finally（`video-decoder.ts` L521-527）、キュー退避（`frame-queues.ts` L93/L101/L127/L232）、旧世代出力（`video-decoder.ts` L338-344）、ゲート拒否（`playback-controller.ts` L474-476）。GPU リーク 0（AC-01）。
+3. canvas context は `getContext("2d", { alpha: false, desynchronized: true })` のみ（L503）。`<video>` はソース・生成物に 0 件。
+4. 同期目的で破棄した映像フレームは例外なく `droppedFramesDelta` / observer へ計上（L255-259, L486-490, L540-542, L600-605。AC-04）。
+5. `PLAYBACK_FEEDBACK` は `isPrimaryAuthority` のときのみ（L643-645。セカンダリからの送信・リセット要求禁止、仕様 02/04）。
+6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L203-277）の単一評価のみ。閾値特例パッチ（60ms ゲート等）の新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L221-235、AC-10）。
+7. 音声クロック参照は `getPlaybackPtsUs()` → `updateLocalAudioClock()` の受け渡し 1 経路のみ（L503-506）。
+8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
+- 状態変更経路: シェルのイベント投入のみ。スライスは状態変更 API を公開しない。
+
+## 5. 値オブジェクトと公開契約
+
+| VO 名 | 属性 | 不変性・等値性の根拠 |
+| :--- | :--- | :--- |
+| `QueuedVideoFrame`（frame-queues.ts L4-10） | `streamEpoch`, `ptsUs`, `isKeyframe`, `frame`, `receivedAtMs` | readonly レコード。世代+PTS で一意識別 |
+| `EpochGateDecision`（epoch-gate.ts L9-13） | `accept`, `epochChanged`, `waitingForKeyframe` | readonly。純粋評価結果 |
+| `FrameSyncEvaluation`（sync-clock.ts L6-10） | `action`（`RENDER_NOW`/`WAIT`/`DROP_LATE`）, `waitMs`, `signedDriftMs` | readonly。符号付き真のドリフトを隠蔽しない（AC-05） |
+| `JitterState`（sync-clock.ts L12-16） | `adaptiveDelayMs`, `stallCushionMs`, `isBuffering` | readonly 射影 |
+| `MasterClockSnapshot`（ports.ts L22-26） | `audioPlaybackPtsUs`, `source`, `valid` | readonly。外挿窓判定込み |
+| `PlaybackStatsSnapshot`（ports.ts L9-20） | `renderedFps` 等 10 項目 | readonly delta（取得でゼロクリアは集約側の観測仕様） |
+| `QueueBufferMetrics`（frame-queues.ts L12-16） | `count`, `bufferedMs`, `estimatedBytes` | readonly 集計 |
+| `ParsedAvccConfig`（video-decoder.ts L34-37） | `codec`, `description` | AVCC 単一仕様の解析結果 |
+| `QueuedPcmChunk`（audio-player.ts L46-51） | `ptsUs`, `durationUs`, `left`, `right` | PCM チャンク不変 |
+
+- 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
+  - `PlaybackControllerPort`（`ports.ts` L171-185）— `client/state` のみ経由で呼ぶ制御面。
+  - `PlaybackObserverPort`（L159-169）— 観測事象を observability へ橋渡しする狭い Port（仕様 08 §2.1）。
+  - ブラウザ境界 Port fake 面: `VideoDecoderFactory` / `AudioDecoderFactory` / `AudioContextFactory` / `ClientClock` — テストでの唯一の注入境界。
+  - `client/ui` へは直接公開なし（`client/state` 制御面経由のみ、architecture.md §2.1 依存マトリクス）。
+
+## 6. 他のコンテキストとの関係
+
+| 相手コンテキスト | 方向 | 契約（Port 名 / DTO / イベント） | architecture.md §2.3 対応行 |
+| :--- | :--- | :--- | :--- |
+| `client/transport` | 消費 | `ClientClock` / `ClientTimerHandle`、`WsTransportPort.sendBinary`（`playback-controller.ts` L21-26 import） | §2.3 に client 用 Port 行なし（§2.1 依存マトリクス「`client/media` … `transport` Port」行が根拠） |
+| `shared/src/state`・protocol | 消費 | `StreamingState` / `StreamingEvent` / `StreamingEffect`、`transitionStreamingState`、`selectQueueKind`、`MediaFrame`、`VIDEO_FLAG`/`AUDIO_FLAG`、`STREAM_BOUNDS`、`CATCHUP_FLOW_CONSTANTS` | §2.3 表外（§2.2 規則 3・7 が根拠） |
+| `client/state` | 提供 | `PlaybackControllerPort` 全メソッド、`onStateChange(streamingState)` コールバック（L52） | §2.1「`client/state` は media 制御面のみ」 |
+| `client/observability`（app 結線） | 提供 | `PlaybackObserverPort` の `emitTelemetry("audio", underrun|resume|stale_drop)`（音声 L617/L655/L681）と `recordThrottledSync("av_drift"|"video_long_wait")`（L594-614） | §2.1 行 + 仕様 08 §2.1/§2.2 |
+| サーバー配信系（間接・データ面のみ） | 消費/送出 | AVCC 単一入力（旧 Annex-B フォールバックなし、epoch-gate.ts L66-73）、Opus 設定再送冪等、`PrimarySyncMetadata`（セカンダリ、L291-299）、`encodeClientControlFrame` の `PLAYBACK_FEEDBACK` | 仕様 02 §2.4 / 03 / 04 §2.1 |
+
+## 7. 未決事項
+
+1. **AudioPlayer 状態ユニオンの粒度**: 単一ユニオン（`CLOSED`/`MUTED`/`STOPPED`/`SCHEDULED`）案は「`SCHEDULED` 中のミュート」等直交組合せを表現不能にしイベント順序を強制する。2 層分離（ライフサイクルユニオン × デコーダ構成サブモデル、ミュートをゲート射影へ）案が本命だが、分離境界を増やして再び bool 化リスクとどちらを採るかオーナー裁定。
+2. **音声クロックの所有権境界**: アンカー 3 変数は `AudioPlayerPipeline`（`getPlaybackPtsUs` L459-476）に、`MasterSyncClock` は `PlaybackController`（L100）に在り、`runSyncStep` L503-506 の受け渡しで橋渡ししている。1.5s 外挿窓 / 10s アンカー破棄（`sync-clock.ts` L288-298）の評価主体をクロック側へ寄せるか現状維持か。Phase 5 の振る舞い不変制約（AC-04 詳細 describe L1701 含む）を壊さない側で裁定が必要。
+3. **PlaybackController スライスの置き方**: 同期ステップ / フィードバック / 統計のどれを別モジュール（同ディレクトリ内スライス）へ移し、既存 `playback-avsync.test.ts` 全 describe の結線（`PlaybackController` 単一入口）を保ったまま本体を ≤400 行へ収めるか。移設先は private 結線限定で公開 API を増やさない方針の確認。
