@@ -4,6 +4,7 @@ import {
   CHANNEL_ID,
   decodeMediaFrame,
   decodeServerControlFrame,
+  LIVE_HYSTERESIS_BOUNDS,
   nextStreamEpoch,
   type ServerControlMessage,
   STREAM_EPOCH_INITIAL,
@@ -175,8 +176,11 @@ async function createStreamingHarness(options?: {
     return { transport, outcome };
   };
 
-  const connectSecondary = async (id = "s-1") => {
+  const connectSecondary = async (id = "s-1", options?: { autoGrowBuffered?: boolean }) => {
     const transport = new FakeSessionTransport(id);
+    if (options?.autoGrowBuffered === true) {
+      transport.autoGrowBuffered = true;
+    }
     const outcome = await session.authenticateSecondaryPin(transport, "1234");
     if (!outcome.ok) {
       throw new Error(`Expected secondary auth success, got ${outcome.reason}`);
@@ -477,6 +481,114 @@ describe("server/domains/streaming (Spec 03)", () => {
     expect(recoveredPts).toContain(2_000_000n);
     expect(recoveredPts).toContain(29_000_000n);
     expect(primary1.sentFrames.length).toBeGreaterThan(0);
+    harness.controller.dispose();
+  });
+
+  it("仕様 02 AC-03 拡張: プライマリがライブ端より 300 ms 以上後方を視聴中にセカンダリが参加した場合、プライマリ確認済み PTS 付近のキーフレームから追っかけ配送を開始する", async () => {
+    const harness = await createStreamingHarness({ maxSeconds: 60, maxBytes: 48 * 1024 * 1024 });
+    await harness.connectPrimary("p-1");
+
+    // 2s 間隔でキーフレーム、ライブ端 5s まで映像を蓄積し、プライマリは 2.0s 地点を再生確認済みとする。
+    for (let sec = 1; sec <= 5; sec += 1) {
+      harness.controller.ingestEncodedPacket({
+        mediaType: "video",
+        flags: (sec % 2 === 0 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+        streamEpoch: 1,
+        ptsUs: BigInt(sec) * 1_000_000n,
+        payload: new Uint8Array([sec]),
+      });
+    }
+    harness.controller.handlePrimaryFeedback("p-1", 1, 2_000_000, 100, 100);
+    expect(harness.session.getPrimaryConfirmedPtsUs(1)).toBe(2_000_000n);
+
+    const { transport: secondary } = await harness.connectSecondary("s-1");
+    const joinedPts = decodeMediaFrames(secondary).map((frame) => frame.ptsUs);
+
+    // 確認済み PTS 付近（2s のキーフレーム境界）から 5s までの GOP が届き、それより前は送らない。
+    expect(joinedPts).toContain(2_000_000n);
+    expect(joinedPts).toContain(5_000_000n);
+    expect(joinedPts).not.toContain(1_000_000n);
+
+    harness.controller.dispose();
+  });
+
+  it("仕様 02 AC-03 拡張: プライマリがライブ端付近（lag ≤ 300 ms）の参加では追っかけ配送せずライブエッジ配信のみとする", async () => {
+    const harness = await createStreamingHarness({ maxSeconds: 60, maxBytes: 48 * 1024 * 1024 });
+    await harness.connectPrimary("p-1");
+
+    for (let sec = 1; sec <= 5; sec += 1) {
+      harness.controller.ingestEncodedPacket({
+        mediaType: "video",
+        flags: (sec % 2 === 0 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+        streamEpoch: 1,
+        ptsUs: BigInt(sec) * 1_000_000n,
+        payload: new Uint8Array([sec]),
+      });
+    }
+    harness.controller.handlePrimaryFeedback("p-1", 1, 4_800_000, 100, 100);
+
+    const { transport: secondary } = await harness.connectSecondary("s-1");
+    expect(decodeMediaFrames(secondary).map((frame) => frame.ptsUs)).toEqual([]);
+
+    // 以降のライブ配信は従来通りセカンダリへ届く。
+    secondary.sentFrames.length = 0;
+    harness.controller.ingestEncodedPacket({
+      mediaType: "video",
+      flags: VIDEO_FLAG.AVCC,
+      streamEpoch: 1,
+      ptsUs: 5_100_000n,
+      payload: new Uint8Array([6]),
+    });
+    expect(decodeMediaFrames(secondary).map((frame) => frame.ptsUs)).toContain(5_100_000n);
+
+    harness.controller.dispose();
+  });
+
+  it("仕様 02 AC-03 拡張: 参加バックログの送出は WS ヒステリシス（High 水位）を迂回できず、超過停止後はライブ経路のヒステリシスで復帰する", async () => {
+    const harness = await createStreamingHarness({
+      maxSeconds: 60,
+      maxBytes: 48 * 1024 * 1024,
+      videoBitrate: 2_000_000,
+    });
+    await harness.connectPrimary("p-1");
+
+    // 100 ms 間隔・40 KB 級フレーム 40 本（約 1.6 MB, PTS 1〜4s）を蓄積。確認済み PTS 2.2s で lag 1.8s
+    // （BUFFER_HOLD 回避）ながら追っかけ対象バックログ ≈840 KB > highWaterBytes を成立させる。
+    const payload = new Uint8Array(40_000).fill(7);
+    for (let deci = 10; deci <= 40; deci += 1) {
+      harness.controller.ingestEncodedPacket({
+        mediaType: "video",
+        flags: (deci % 10 === 0 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+        streamEpoch: 1,
+        ptsUs: BigInt(deci) * 100_000n,
+        payload,
+      });
+    }
+    harness.controller.handlePrimaryFeedback("p-1", 1, 2_200_000, 100, 100);
+
+    // bufferedAmount が送出で成長するセカンダリ（同期ループで排水されない最悪条件）。
+    const { transport: secondary } = await harness.connectSecondary("s-1", {
+      autoGrowBuffered: true,
+    });
+
+    // highWaterBytes = 2 Mbps × 3 s / 8 = 750 KB。バックログ全量ではなく 1 フレーム超過上限で停止する。
+    const highWaterBytes = Math.round((2_000_000 / 8) * LIVE_HYSTERESIS_BOUNDS.windowSeconds);
+    const sentBytes = secondary.sentFrames.reduce((sum, frame) => sum + frame.byteLength, 0);
+    expect(secondary.sentFrames.length).toBeGreaterThan(1);
+    expect(sentBytes).toBeGreaterThan(highWaterBytes);
+    expect(sentBytes).toBeLessThanOrEqual(highWaterBytes + 45_000);
+
+    // 排水後（Low 水位以下 + キーフレーム）はライブ経路のヒステリシスが復帰し配信が続く。
+    secondary.setBufferedAmount(0);
+    harness.controller.ingestEncodedPacket({
+      mediaType: "video",
+      flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+      streamEpoch: 1,
+      ptsUs: 4_100_000n,
+      payload: new Uint8Array([41]),
+    });
+    expect(decodeMediaFrames(secondary).map((frame) => frame.ptsUs)).toContain(4_100_000n);
+
     harness.controller.dispose();
   });
 
