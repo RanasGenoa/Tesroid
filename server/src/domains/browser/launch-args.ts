@@ -14,7 +14,7 @@ const DISABLED_CHROME_FEATURES = [
   "MediaFoundationAV1Decoding",
   "Dav1dVideoDecoder",
   "Av1Decoder",
-  // コンテナ内 PulseAudio ソケットへ Chrome 音声サービスが到達するための無効化（V0.8.0 実測準拠）。
+  // コンテナ内 PulseAudio ソケットへ Chrome 音声サービスが到達するための無効化。
   "AudioServiceSandbox",
 ].join(",");
 
