@@ -614,6 +614,8 @@ export class FakeSessionTransport implements SessionTransportPort {
   readonly id: SessionConnectionId;
   readonly sentFrames: Uint8Array[] = [];
   bufferedAmount = 0;
+  // 送出分のバッファを自分の sendBinary で自動累積させる検証用スイッチ（既定は手動 setBufferedAmount 互換）。
+  autoGrowBuffered = false;
   closedCode: WsCloseCode | null = null;
   closedReason: string | undefined;
   isClosed = false;
@@ -625,6 +627,9 @@ export class FakeSessionTransport implements SessionTransportPort {
 
   // Spec: docs/architecture.md#4.2
   sendBinary(data: Uint8Array): void {
+    if (this.autoGrowBuffered) {
+      this.bufferedAmount += data.byteLength;
+    }
     this.sentFrames.push(new Uint8Array(data));
   }
 
