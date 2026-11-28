@@ -106,6 +106,8 @@ interface SyntheticDomHarness {
     lastVolume: number | null;
     unMute(): void;
     setVolume(v: number): void;
+    isMuted(): boolean;
+    getVolume(): number;
   };
   readonly ytpButton: {
     removedAttributes: string[];
@@ -121,6 +123,7 @@ interface SyntheticDomHarness {
 function createSyntheticDomHarness(options?: {
   hostname?: string;
   includeVideo?: boolean;
+  ytSelfRefires?: boolean;
 }): SyntheticDomHarness {
   const clock = new FakeClock();
   const docListeners = new Map<string, ((evt: unknown) => void)[]>();
@@ -157,14 +160,36 @@ function createSyntheticDomHarness(options?: {
       this.removedAttributes.push(attr);
     },
   });
+  const emitLocal = (eventName: string): void => {
+    for (const fn of docListeners.get(eventName) ?? []) {
+      fn(new FakeEvent(eventName));
+    }
+  };
   const ytPlayer = {
     unMuteCalls: 0,
     lastVolume: null as number | null,
+    internalVolume: 25,
+    internalMuted: true,
     unMute(): void {
       this.unMuteCalls += 1;
+      this.internalMuted = false;
+      if (options?.ytSelfRefires) {
+        emitLocal("volumechange");
+      }
     },
     setVolume(v: number): void {
       this.lastVolume = v;
+      this.internalVolume = v;
+      if (options?.ytSelfRefires) {
+        videoElement.volume = v / 100;
+        emitLocal("volumechange");
+      }
+    },
+    isMuted(): boolean {
+      return this.internalMuted;
+    },
+    getVolume(): number {
+      return this.internalVolume;
     },
   };
 
@@ -475,7 +500,7 @@ describe("server/domains/browser (Spec 06)", () => {
       "openbox",
       CHROME_BINARY_CANDIDATES[0],
     ]);
-    // 起動前自己修復（stale ソケット掃除と既存デーモン终止）が最先行で、その後に応答確認・シンク点検が続く。
+    // 起動前自己修復（stale ソケット掃除と既存デーモン停止）が最先行で、その後に応答確認・シンク点検が続く。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     expect(cdp.connectedPort).toBe(9222);
 
@@ -643,7 +668,7 @@ describe("server/domains/browser (Spec 06)", () => {
     });
 
     await service.start();
-    // 起動前自己修復: 既存デーモン终止が最先行し、stale ソケットは除去済み。
+    // 起動前自己修復: 既存デーモン停止が最先行し、stale ソケットは除去済み。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     await expect(fs.access(socketPath)).rejects.toThrow();
 
@@ -1144,6 +1169,20 @@ describe("server/domains/browser (Spec 06)", () => {
     ytHarness.advanceIntervals(2_000);
     expect(ytHarness.videoElement.muted).toBe(false);
     expect(ytHarness.videoElement.volume).toBe(1);
+
+    // イベントストーム回帰: unMute/setVolume が volumechange を再発火するプレイヤーでも
+    // 強制は収束する（再入ガードと条件付き呼び出しにより恒久ループが成立しない）。
+    const stormHarness = createSyntheticDomHarness({
+      hostname: "www.youtube.com",
+      includeVideo: true,
+      ytSelfRefires: true,
+    });
+    vm.runInContext(buildCombinedPageInitScript({ displayScale: 100 }), stormHarness.context);
+    stormHarness.triggerDocumentEvent("volumechange");
+    expect(stormHarness.ytPlayer.unMuteCalls).toBe(1);
+    expect(stormHarness.ytPlayer.lastVolume).toBe(100);
+    expect(stormHarness.videoElement.volume).toBe(1);
+    expect(stormHarness.videoElement.muted).toBe(false);
 
     // No-op when page has no video element.
     const emptyHarness = createSyntheticDomHarness({

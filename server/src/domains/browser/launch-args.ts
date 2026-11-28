@@ -105,7 +105,7 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
     "--disable-sync",
     // タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を明示有効化する（車載はタッチのみ）。
     "--touch-events=enabled",
-    // 車載眩低減のためダークテーマを Cookie に加え恒久化する。
+    // 車載の防眩のためダークテーマを Cookie に加え恒久化する。
     "--force-dark-mode",
     // GPU プロセスの /dev/dri アクセス担保（VAAPI デコードはコンテナ内サンドボックス外アクセスが必要）。
     "--disable-gpu-sandbox",
