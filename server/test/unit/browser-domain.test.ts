@@ -106,6 +106,8 @@ interface SyntheticDomHarness {
     lastVolume: number | null;
     unMute(): void;
     setVolume(v: number): void;
+    isMuted(): boolean;
+    getVolume(): number;
   };
   readonly ytpButton: {
     removedAttributes: string[];
@@ -121,6 +123,7 @@ interface SyntheticDomHarness {
 function createSyntheticDomHarness(options?: {
   hostname?: string;
   includeVideo?: boolean;
+  ytSelfRefires?: boolean;
 }): SyntheticDomHarness {
   const clock = new FakeClock();
   const docListeners = new Map<string, ((evt: unknown) => void)[]>();
@@ -157,14 +160,36 @@ function createSyntheticDomHarness(options?: {
       this.removedAttributes.push(attr);
     },
   });
+  const emitLocal = (eventName: string): void => {
+    for (const fn of docListeners.get(eventName) ?? []) {
+      fn(new FakeEvent(eventName));
+    }
+  };
   const ytPlayer = {
     unMuteCalls: 0,
     lastVolume: null as number | null,
+    internalVolume: 25,
+    internalMuted: true,
     unMute(): void {
       this.unMuteCalls += 1;
+      this.internalMuted = false;
+      if (options?.ytSelfRefires) {
+        emitLocal("volumechange");
+      }
     },
     setVolume(v: number): void {
       this.lastVolume = v;
+      this.internalVolume = v;
+      if (options?.ytSelfRefires) {
+        videoElement.volume = v / 100;
+        emitLocal("volumechange");
+      }
+    },
+    isMuted(): boolean {
+      return this.internalMuted;
+    },
+    getVolume(): number {
+      return this.internalVolume;
     },
   };
 
@@ -360,7 +385,11 @@ describe("server/domains/browser (Spec 06)", () => {
     }
     // レンダリングとコンポジティングの不一致は再生画面の描画破綻を起こすため、強制ソフトウェア化フラグは付与しない（v0.8.0 実績準拠）。
     expect(args).not.toContain("--disable-gpu-rasterization");
-    expect(args).toContain("--enable-accelerated-video-decode");
+    // 三点セット外の GPU 強制フラグは Xvfb 構成で Video Decode を Software へ退行させる（実機 chrome://gpu 実測）。
+    expect(args).not.toContain("--enable-accelerated-video-decode");
+    expect(args).not.toContain("--disable-dev-shm-usage");
+    // Chrome 音声サービスのコンテナ内 PulseAudio ソケット到達（V0.8.0 実測準拠）。
+    expect(args.some((arg) => arg.includes("AudioServiceSandbox"))).toBe(true);
     expect(args.some((arg) => arg.includes("Dav1dVideoDecoder"))).toBe(true);
     expect(() =>
       buildChromeLaunchArgs({
@@ -406,15 +435,28 @@ describe("server/domains/browser (Spec 06)", () => {
         PATH: "/usr/bin",
         GALLIUM_DRIVER: "d3d12",
         TUNNEL_TOKEN: "secret-token",
+        LIBVA_DRIVER_NAME: "host-leftover",
       },
       "",
       "",
       ":99",
       "/tmp/pulse-socket",
+      null,
     );
     expect(chromeEnv.GALLIUM_DRIVER).toBeUndefined();
     expect(chromeEnv.TUNNEL_TOKEN).toBeUndefined();
+    // 検出 null では既定値を注入しない（仕様 09 §2.4 の無条件既定値エクスポート禁止）。
     expect(chromeEnv.LIBVA_DRIVER_NAME).toBeUndefined();
+    // VAAPI 検出成功時は検出値のみを明示伝播し、Chrome の libva 自動探索に委ねない（仕様 06 §2.1）。
+    const detectedEnv = buildChromeProcessEnv(
+      { PATH: "/usr/bin" },
+      "",
+      "",
+      ":99",
+      "/tmp/pulse-socket",
+      "iHD",
+    );
+    expect(detectedEnv.LIBVA_DRIVER_NAME).toBe("iHD");
     expect(chromeEnv.PULSE_SERVER).toBe("unix:/tmp/pulse-socket");
     // 既定シンクへの暗黙依存を排除し、仮想シンクへ明示バインドする（仕様 06 AC-01）。
     expect(chromeEnv.PULSE_SINK).toBe(VIRTUAL_SINK_NAME);
@@ -458,7 +500,7 @@ describe("server/domains/browser (Spec 06)", () => {
       "openbox",
       CHROME_BINARY_CANDIDATES[0],
     ]);
-    // 起動前自己修復（stale ソケット掃除と既存デーモン终止）が最先行で、その後に応答確認・シンク点検が続く。
+    // 起動前自己修復（stale ソケット掃除と既存デーモン停止）が最先行で、その後に応答確認・シンク点検が続く。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     expect(cdp.connectedPort).toBe(9222);
 
@@ -626,7 +668,7 @@ describe("server/domains/browser (Spec 06)", () => {
     });
 
     await service.start();
-    // 起動前自己修復: 既存デーモン终止が最先行し、stale ソケットは除去済み。
+    // 起動前自己修復: 既存デーモン停止が最先行し、stale ソケットは除去済み。
     expect(processRunner.execCalls[0]).toMatchObject({ command: "pulseaudio", args: ["-k"] });
     await expect(fs.access(socketPath)).rejects.toThrow();
 
@@ -1127,6 +1169,20 @@ describe("server/domains/browser (Spec 06)", () => {
     ytHarness.advanceIntervals(2_000);
     expect(ytHarness.videoElement.muted).toBe(false);
     expect(ytHarness.videoElement.volume).toBe(1);
+
+    // イベントストーム回帰: unMute/setVolume が volumechange を再発火するプレイヤーでも
+    // 強制は収束する（再入ガードと条件付き呼び出しにより恒久ループが成立しない）。
+    const stormHarness = createSyntheticDomHarness({
+      hostname: "www.youtube.com",
+      includeVideo: true,
+      ytSelfRefires: true,
+    });
+    vm.runInContext(buildCombinedPageInitScript({ displayScale: 100 }), stormHarness.context);
+    stormHarness.triggerDocumentEvent("volumechange");
+    expect(stormHarness.ytPlayer.unMuteCalls).toBe(1);
+    expect(stormHarness.ytPlayer.lastVolume).toBe(100);
+    expect(stormHarness.videoElement.volume).toBe(1);
+    expect(stormHarness.videoElement.muted).toBe(false);
 
     // No-op when page has no video element.
     const emptyHarness = createSyntheticDomHarness({
