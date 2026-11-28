@@ -235,7 +235,7 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     await resize;
   });
 
-  it("AC-01 付則: setPageInitScript は登録と現文書への即時適用を行い、メインフレーム遷移で旧登録を除去して再適用し、子フレームでは再適用しない", async () => {
+  it("仕様 06 AC-13: setPageInitScript は登録と現文書への即時適用を行い、メインフレーム遷移で旧登録を除去して再適用し、子フレームでは再適用しない", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
 
@@ -299,7 +299,7 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     expect(events).toHaveLength(4);
   });
 
-  it("AC-01 付則: スクリプト更新時は旧 identifier を解除してから再登録し、Chrome 側登録は常に 1 件のまま", async () => {
+  it("仕様 06 AC-13: スクリプト更新時は旧 identifier を解除してから再登録し、Chrome 側登録は常に 1 件のまま", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
     const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -333,7 +333,7 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     expect(removes).toHaveLength(1);
   });
 
-  it("AC-01 付則: 適用中の変更・遷移重複では適用が直列化され、Page.enable 再送と旧登録リークが起こらない", async () => {
+  it("仕様 06 AC-13: 適用中の変更・遷移重複では適用が直列化され、Page.enable 再送と旧登録リークが起こらない", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
     const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -360,7 +360,7 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     expect(removes).toHaveLength(1);
   });
 
-  it("AC-01 付則: 再接続後も保持した初期化スクリプトを自動再登録する", async () => {
+  it("仕様 06 AC-13: 再接続後も保持した初期化スクリプトを自動再登録する", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
     const flush = () => new Promise((r) => setTimeout(r, 0));

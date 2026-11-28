@@ -299,7 +299,7 @@ export function nextAllowedFps(currentFps: number, allowedFps: readonly number[]
 }
 
 function defaultWsUrl(): string {
-  // 実ブラウザの location はアクセッサプロパティであり、値ディスクリプタ経由の読み出しでは必ず undefined になる（仕様 03 AC-07）
+  // 実ブラウザの location はアクセッサプロパティであり、値ディスクリプタ経由の読み出しでは必ず undefined になる（仕様 03 AC-15）
   const loc = (
     globalThis as { readonly location?: { readonly protocol?: string; readonly host?: string } }
   ).location;

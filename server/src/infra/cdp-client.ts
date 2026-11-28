@@ -198,7 +198,7 @@ export class NodeCdpClient {
     return response.result?.value as T;
   }
 
-  // 仕様 06 AC-01 付則: 初期化スクリプトの単一登録点。登録内容は保持し、
+  // 仕様 06 AC-13: 初期化スクリプトの単一登録点。登録内容は保持し、
   // 再接続・メインフレーム遷移後のいずれでも現在のドキュメントへ再適用する。
   async setPageInitScript(source: string): Promise<void> {
     this.pageInitScriptSource = source;
@@ -301,7 +301,7 @@ export class NodeCdpClient {
           return;
         }
         this.socket = socket;
-        // 再接続後も単一登録点の内容を現在のドキュメントへ再適用する（仕様 06 AC-01 付則）。
+        // 再接続後も単一登録点の内容を現在のドキュメントへ再適用する（仕様 06 AC-13）。
         void this.queueApplyPageInitScript();
         resolve();
       };
@@ -379,7 +379,7 @@ export class NodeCdpClient {
     } catch {
       return;
     }
-    // 仕様 06 AC-01 付則: メインフレームのドキュメント差し替えで初期化スクリプトは失われるため、
+    // 仕様 06 AC-13: メインフレームのドキュメント差し替えで初期化スクリプトは失われるため、
     // PageHandler の再生成を検知して単一登録点から再適用する。
     if (message.id === undefined && message.method === "Page.frameNavigated") {
       const frame = (message.params as { frame?: { parentId?: unknown } } | undefined)?.frame;

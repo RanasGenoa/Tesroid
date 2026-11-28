@@ -81,12 +81,10 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
 
 ## 5. 受け入れ条件（テスト観点）
 
-- **AC-01 (ハイブリッド描画・初期ホーム URL・PulseAudio 不変条件)**:
+- **AC-01 (ハイブリッド描画と初期ホーム URL)**:
   - **Given** お気に入りホーム URL が設定された仮想ブラウザ起動環境
   - **When** 起動引数を生成し、環境を初期化する
-  - **Then** `--enable-gpu-rasterization` や `--enable-zero-copy` が含まれず、`--app=<お気に入りホームURL>`、`LOCALE` 既定 `ja-JP` と一致する `--accept-lang` / Preferences `intl.accept_languages`、基本パスワードストア、VAAPI 動画デコード（`--render-node-override=<検出ノード>` および `--ignore-gpu-blocklist` の適用により chrome://gpu の Video Decode が Hardware accelerated であること）、専用 PulseAudio UNIX ソケット設定と `PULSE_SINK` 明示が確実に適用され、PulseAudio 起動引数はイメージ稼働バージョンで受理されない削除済みオプション（`--flat-volumes` 等）を含まない。またブラウザプロセス環境は VAAPI 検出と同一のドライバ名を `LIBVA_DRIVER_NAME` として含み（検出 null では注入しない）、三点セット外の GPU 強制フラグ（`--enable-accelerated-video-decode`、`--disable-dev-shm-usage` 等）を含まない。
-  - **And** 起動引数に `--touch-events=enabled`・`--force-dark-mode`・`--disable-gpu-sandbox`・`--hide-crash-restore-bubble` が含まれ、ブラウザバイナリは 4 候補（`google-chrome-stable` / `google-chrome` / `chromium-browser` / `chromium`）から実行時検出される。
-  - **And** 単一ページスクリプト注入は GPU 能力にかかわらず常に有効であり、`MediaSource.isTypeSupported` 上で vp9/av1 を拒否し h264 のみ受理するため、ページ側プレイヤーは常に H.264 配信を選択する。
+  - **Then** `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` が含まれず、`--app=<お気に入りホームURL>` が含まれ、`LOCALE` 既定 `ja-JP` と一致する `--accept-lang` / Preferences `intl.accept_languages` が適用され、基本パスワードストアが有効である。
 - **AC-02 (タッチ座標変換・上端ガード・CDP 注入と切断時安全破棄)**:
   - **Given** 映像キャンバス上のタッチ操作および CDP 接続/切断状態
   - **When** 上端 20px 以内へのタッチ、8px 以上のドラッグ、マルチタッチ、2.5 秒以上のスタックタッチ、および CDP 未接続・切断時のタッチ／文字／キー／ナビゲーション入力をテストする
@@ -107,14 +105,38 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - **Given** 稼働イメージのビルド定義
   - **When** `/etc/opt/chrome/policies/managed/` の policy ファイルと Chrome 起動引数を検査する
   - **Then** `CommandLineFlagSecurityWarningsEnabled: false` を含む JSON がイメージへ焼き込まれており、廃止済みで無効な `--disable-infobars` は起動引数に含まれない。
-- **AC-07 (フルスクリーン保護・SPA 解除・ページ即時同期)**:
+- **AC-07 (フルスクリーン保護と SPA 解除)**:
   - **Given** 単一ページスクリプトが注入された YouTube および一般動画ページ
-  - **When** 仮想フルスクリーン中にプレイヤーがフルスクリーンボタンを `disabled` 化する／`yt-navigate-start` の SPA 遷移が発生する／`Page.frameNavigated`・`navigatedWithinDocument` イベントが発火する
-  - **Then** ボタンは操作可能なまま（`disabled`/`aria-disabled` 除去・`pointer-events` 強制）で capture 位相タップが接続され、SPA 遷移で仮想フルスクリーン状態が自動解除されコメント欄等の装飾が残留せず、URL・タイトルは 3 秒ポーリングを待たずイベント即時で同期される。
+  - **When** 仮想フルスクリーン中にプレイヤーがフルスクリーンボタンを `disabled` 化する／`yt-navigate-start` の SPA 遷移が発生する
+  - **Then** ボタンは操作可能なまま（`disabled`/`aria-disabled` 除去・`pointer-events` 強制）で capture 位相タップが接続され、SPA 遷移で仮想フルスクリーン状態が自動解除されコメント欄等の装飾が残留しない。
 - **AC-08 (PulseAudio 起動前・起動後自己修復)**:
   - **Given** stale ソケットまたは仮想シンク欠落（設定再読込等）が残存する起動環境
   - **When** 仮想オーディオ環境の初期化を実行する
   - **Then** stale ソケットと既存デーモンの掃除、`pactl load-module` によるシンク再ロード、既定シンク・音量 100%・ミュート解除強制が試みられた上で応答が得られ、自己修復後も無応答の場合のみ起動失敗となる。
+- **AC-09 (VAAPI ハードウェアデコード紐付け)**:
+  - **Given** VAAPI レンダノード検出が成功した起動環境
+  - **When** Chrome 起動引数とブラウザプロセス環境を生成する
+  - **Then** `--render-node-override=<検出ノード>` と `--ignore-gpu-blocklist` が適用され chrome://gpu の Video Decode が Hardware accelerated であり、プロセス環境は VAAPI 検出と同一のドライバ名を `LIBVA_DRIVER_NAME` として含む（検出 null では注入しない）。
+- **AC-10 (PulseAudio 専用ソケット設定)**:
+  - **Given** 仮想オーディオ環境の初期化
+  - **When** PulseAudio 設定と起動引数を生成する
+  - **Then** 専用 UNIX ソケット設定と `PULSE_SINK` への明示バインドが適用され、PulseAudio 起動引数はイメージ稼働バージョンで受理されない削除済みオプション（`--flat-volumes` 等）を含まない。
+- **AC-11 (タッチ能力・起動耐性フラグセット)**:
+  - **Given** Chrome 起動引数の生成
+  - **When** 起動引数のフラグ群を検査する
+  - **Then** `--touch-events=enabled`・`--force-dark-mode`・`--disable-gpu-sandbox`・`--hide-crash-restore-bubble` が含まれ、三点セット外の GPU 強制フラグ（`--enable-accelerated-video-decode`、`--disable-dev-shm-usage` 等）を含まない。
+- **AC-12 (ブラウザバイナリ実行時検出)**:
+  - **Given** 候補バイナリの起動可否が環境ごとに異なる状態
+  - **When** ブラウザ起動がバイナリを解決する
+  - **Then** 4 候補（`google-chrome-stable` / `google-chrome` / `chromium-browser` / `chromium`）から実行可能な最初のものを選ぶ。
+- **AC-13 (単一スクリプト注入による常時 H.264 強制)**:
+  - **Given** GPU 能力にかかわらず単一ページスクリプトが注入されたページ
+  - **When** ページ側プレイヤーが `MediaSource.isTypeSupported` を呼び出す
+  - **Then** vp9/av1 を拒否し h264 のみ受理するためプレイヤーは常に H.264 配信を選択し、メインフレームのドキュメントが遷移で差し替わっても単一登録点から冪等に再適用される。
+- **AC-14 (CDP 遷移イベントによるページ即時同期)**:
+  - **Given** CDP 接続されたページ
+  - **When** `Page.frameNavigated`・`navigatedWithinDocument` イベントが発火する
+  - **Then** URL・タイトルは 3 秒ポーリングを待たずイベント即時で同期される。
 
 ---
 

@@ -85,3 +85,31 @@ describe("仕様 03 AC-07 WS URL の同一 origin 導出", () => {
     });
   });
 });
+
+describe("仕様 03 AC-15 WS URL 導出の location アクセッサ耐性", () => {
+  it("location を値ディスクリプタ経由で読み出すと undefined でも導出は機能する", () => {
+    const locationLike = { protocol: "https:", host: "tesroid.example.test" };
+    const original = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", {
+      configurable: true,
+      get: () => locationLike,
+    });
+    try {
+      expect(Object.getOwnPropertyDescriptor(globalThis, "location")?.value).toBeUndefined();
+      const transport = new RecordingTransport();
+      const store = createStoreWithoutWsUrl(transport);
+      try {
+        void store.loginPrimaryPin("0000");
+        expect(transport.connectUrls).toEqual(["wss://tesroid.example.test/ws"]);
+      } finally {
+        store.dispose();
+      }
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(globalThis, "location");
+      } else {
+        Object.defineProperty(globalThis, "location", original);
+      }
+    }
+  });
+});

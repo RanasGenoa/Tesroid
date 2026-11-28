@@ -1,4 +1,4 @@
-// 仕様 06 AC-01: PulseAudio ソケット経路の単一正典（サーバー設定と Dockerfile 焼き込み .pa の一致）
+// 仕様 06 AC-10: PulseAudio ソケット経路の単一正典（サーバー設定と Dockerfile 焼き込み .pa の一致）
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { buildNullSinkModuleArgs } from "../../src/domains/browser/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-describe("仕様 06 AC-01 PulseAudio ソケット経路の整合", () => {
+describe("仕様 06 AC-10 PulseAudio ソケット経路の整合", () => {
   it("サーバー設定のソケット経路は仕様 06 §2.1 の /tmp/pulse-socket である", () => {
     expect(PULSE_SOCKET_PATH).toBe("/tmp/pulse-socket");
   });

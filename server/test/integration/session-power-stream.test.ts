@@ -915,7 +915,7 @@ describe("Integration: Session, Power & Stream Reset (Spec 01, 02, 03, 10)", () 
     }
   });
 
-  it("Spec 03 AC-03 & AC-05: enters BUFFER_HOLD at >=85% ring buffer occupancy, keeps CATCHUP drain active on same-token reconnect until <=10%, and exits immediately on 4009 takeover", async () => {
+  it("Spec 03 AC-10 & AC-05: enters BUFFER_HOLD at >=85% ring buffer occupancy, keeps CATCHUP drain active on same-token reconnect until <=10%, and exits immediately on 4009 takeover", async () => {
     const harness = await startHarness();
     try {
       const primary = await harness.connectClient();
@@ -1019,7 +1019,7 @@ describe("Integration: Session, Power & Stream Reset (Spec 01, 02, 03, 10)", () 
     }
   });
 
-  it("Spec 03 AC-03 & AC-04: wires real EncoderService + StreamingController + PowerService + SessionService inside createAppContainer and resets confirmed PTS cleanly across epoch updates", async () => {
+  it("Spec 03 AC-09 & AC-04: wires real EncoderService + StreamingController + PowerService + SessionService inside createAppContainer and resets confirmed PTS cleanly across epoch updates", async () => {
     const dataDir = await makeTempDataDir();
     const clock = new FakeClock(1_700_000_000_000);
     const browserFake = createPhase3BrowserFake();
