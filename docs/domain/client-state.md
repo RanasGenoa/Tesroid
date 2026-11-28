@@ -159,9 +159,9 @@ Phase 4 スライス分割案。`AppStore` は公開 API（§5 のメソッド�
 | `shared` | 消費 | `streaming-fsm.ts` の状態・イベント・副作用型、protocol エンコード/デコード、settings 型、geometry の profile / home URL / YouTube 検証 | architecture.md §3.5 遷移契約 |
 | サーバー（`session` / `auth` / `power` / `settings` / `browser` / `streaming` 各ドメイン） | 遠隔（REST + WS） | `GET /api/status`・`POST /api/power/*`・`POST /api/stream/reset`・`PUT/GET /api/settings`・`GET /api/health`・`/api/metrics/summary`・`/api/telemetry/*` と WS 制御フレーム（`decodeServerControlFrame`）。共有 DTO 経由のみ | §3.3 クライアント状態管理、仕様 01 / 02 / 03 / 07 |
 
-## 7. 未決事項
+## 7. 確定済み裁定（旧・未決事項。PR #144 実装 + オーナー合意 2026-11-29）
 
-1. `AppRoute` の遷移集約: `SET_ROUTE` の dispatch が `bootstrap` / `handleWsClose` / `AUTH_REQUIRED` / `AUTH_FAILED` / `AUTH_OK` / `disconnectExplicit` 等に分散（10 箇所超）。スライス時に新しい純粋ルート遷移関数（route FSM）として client 内に新設するか、命令型 dispatch を維持したままスライスへ寄せるか。新 FSM 新設は既存 AC の範囲を超える設計判断のためオーナー裁定が必要。
-2. `pingTickerTimer` の所有スライス: `startPingTicker` は PING 制御フレーム送出（stream-control 側）と HUD 時刻更新 `syncPlaybackHudMetrics`（hud-presentation 側）の兼任。所有をどちらへ置くかでスライス間の参照方向と所有権表が変わる。
-3. `lastPongAtMs` / `lastVideoFrameAtMs` の単一情報源: `computeSignalQuality` の入力を transport 制御フレーム処理側で更新して HUD 側が読み取るのか、hud-presentation 集約が保持して PONG / メディアフレーム到着をイベントで受け取るのか。分割後のスライス間結線方式（読み取り専用参照 vs イベント経由）の裁定が必要。
-4. transport 自動再接続と再認証の境界: `reconnectTimer` は `client/transport`、再接続時の `onOpen → resolveReconnectAuthPayload → encodeAuthFrame` 判断は client-state（`authFrameSentOnCurrentConnection`）が持つ現行境界を維持するか、分割時に新しい Port 契約（例: 再接続通知イベント）として明示化するか。仕様 01 AC-08 の単一送信保証をどちら側で検証するかを含む。
+1. **`AppRoute` の遷移集約**: 新しい純粋ルート遷移関数（route FSM）は新設しない。命令型 `SET_ROUTE` dispatch を各スライス（auth-session / hud-presentation）へ寄せるに留める。FSM 新設は既存 AC の範囲を超える設計拡張となるため見送り。
+2. **`pingTickerTimer` の所有スライス**: hud-presentation が所有する。PING 制御フレーム送出は kernel 契約（`sendControl`）経由で stream-control 側を呼ぶ参照方向とし、スライス間直参照は持たない。
+3. **`lastPongAtMs` / `lastVideoFrameAtMs` の単一情報源**: hud-presentation が保持し、PONG 受信は `handlePong()`、メディアフレーム到着は `noteVideoFrameArrived()` の単一イベント経路でのみ更新する（読み取り専用参照の共有は禁止）。`computeSignalQuality` は hud 内セレクタとして同一モジュールに寄せる。
+4. **transport 自動再接続と再認証の境界**: 現行境界を維持する。`reconnectTimer` / backoff は `client/transport`、`onOpen → resolveReconnectAuthPayload → encodeAuthFrame` の判定と `authFrameSentOnCurrentConnection`（仕様 01 AC-08 の単一送信保証）は auth-session スライスが持つ。新しい再接続 Port 契約は新設せず、AC-08 の検証は `client/test/auth-frame-single-send.test.ts` の既存結線（`AppStore` 単一入口）のまま担保する。

@@ -83,7 +83,7 @@
 
 - 集約ルート: `AudioPlayerPipeline`（公開メソッド `unlock`/`configure`/`decode`/`setMuted`/`setGain`/`setAdaptiveDelayMs`/`setVideoProgressPtsUs`/`setHoldForVideoBuffering`/`getPlaybackPtsUs`/`getBufferedMs`/`getUnderrunCount`/`resetForNewEpoch`/`dispose` は変更禁止）
 - 内部メンバー: `pcmQueue`（`QueuedPcmChunk`）、`activeSources`、`ctx`/`gainNode`、デコーダアダプタ
-- 排他的判別ユニオン（案。粒度は §7 未決）: `CLOSED` ｜ `MUTED` ｜ `STOPPED { needsDeclickFade, rebufferThresholdMs }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, hold?: { startedAtMs, timerHandle } }`。デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル。
+- 排他的判別ユニオン（ライフサイクル。§7 裁定 1 で確定）: `CLOSED` ｜ `STOPPED { needsDeclickFade, rebufferThresholdMs }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, hold?: { startedAtMs, timerHandle } }`。ミュートは本ユニオンに含めず出力ゲートの射影とし、デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル。
 - 純粋セレクタ: 出力受付可否（世代・mute・disposed 統合）、スケジュール可否、`getPlaybackPtsUs` 相当（アンカー + `ctx.currentTime` 線形 + `lastScheduledEndPtsUs` 天井）、`getBufferedMs` 相当
 - 不変条件（常に真でなければならない制約）:
 1. 音声再生速度は常に `playbackRate = 1.0`（L724）。ピッチ変更・タイムストレッチ禁止。
@@ -106,7 +106,7 @@
   - **同期ステップスライス**: `runSyncStep` / `stepDirectLowLatency` / `stepMasterClockSync` / `renderQueuedFrame` + 描画タイマー（L494-640）。`MasterSyncClock` 評価と canvas 描画実行のみ。視聴状態を持たない（`StreamingState` はシェルから読み取り専用で受け取る）。
   - **フィードバックスライス**: `sendFeedbackIfDue` + feedback タイマー（L642-678, L733-751）。`transport` へ `PLAYBACK_FEEDBACK` を送る唯一経路。
   - **統計スライス**: FPS ウィンドウ・ドロップ/エラー delta・`PlaybackStatsSnapshot` 組み立て（L369-393, L696-701）。仕様 08 AC-01 の観測点。
-  - 各スライス ≤400 行、スライス間の共有可変状態は不変 VO の受け渡しに限定（分割配置は §7 未決）。
+  - 各スライス ≤400 行、スライス間の共有可変状態は不変 VO の受け渡しに限定（分割配置は §7 裁定 3 で確定）。
 - 不変条件:
 1. `StreamingState` の遷移は `dispatchStreamingEvent` → `transitionStreamingState` の 1 経路のみ（L174-227）。QUEUE_KIND 分岐（L178/L186/L231/L455）は `selectQueueKind` セレクタ限定。
 2. 映像フレームは取得後全経路 100% `close()`: 描画時 `Canvas2DRenderer.renderFrame` finally（`video-decoder.ts` L521-527）、キュー退避（`frame-queues.ts` L93/L101/L127/L232）、旧世代出力（`video-decoder.ts` L338-344）、ゲート拒否（`playback-controller.ts` L474-476）。GPU リーク 0（AC-01）。
@@ -148,8 +148,8 @@
 | `client/observability`（app 結線） | 提供 | `PlaybackObserverPort` の `emitTelemetry("audio", underrun|resume|stale_drop)`（音声 L617/L655/L681）と `recordThrottledSync("av_drift"|"video_long_wait")`（L594-614） | §2.1 行 + 仕様 08 §2.1/§2.2 |
 | サーバー配信系（間接・データ面のみ） | 消費/送出 | AVCC 単一入力（旧 Annex-B フォールバックなし、epoch-gate.ts L66-73）、Opus 設定再送冪等、`PrimarySyncMetadata`（セカンダリ、L291-299）、`encodeClientControlFrame` の `PLAYBACK_FEEDBACK` | 仕様 02 §2.4 / 03 / 04 §2.1 |
 
-## 7. 未決事項
+## 7. 確定済み裁定（旧・未決事項。オーナー合意 2026-11-29）
 
-1. **AudioPlayer 状態ユニオンの粒度**: 単一ユニオン（`CLOSED`/`MUTED`/`STOPPED`/`SCHEDULED`）案は「`SCHEDULED` 中のミュート」等直交組合せを表現不能にしイベント順序を強制する。2 層分離（ライフサイクルユニオン × デコーダ構成サブモデル、ミュートをゲート射影へ）案が本命だが、分離境界を増やして再び bool 化リスクとどちらを採るかオーナー裁定。
-2. **音声クロックの所有権境界**: アンカー 3 変数は `AudioPlayerPipeline`（`getPlaybackPtsUs` L459-476）に、`MasterSyncClock` は `PlaybackController`（L100）に在り、`runSyncStep` L503-506 の受け渡しで橋渡ししている。1.5s 外挿窓 / 10s アンカー破棄（`sync-clock.ts` L288-298）の評価主体をクロック側へ寄せるか現状維持か。Phase 5 の振る舞い不変制約（AC-04 詳細 describe L1701 含む）を壊さない側で裁定が必要。
-3. **PlaybackController スライスの置き方**: 同期ステップ / フィードバック / 統計のどれを別モジュール（同ディレクトリ内スライス）へ移し、既存 `playback-avsync.test.ts` 全 describe の結線（`PlaybackController` 単一入口）を保ったまま本体を ≤400 行へ収めるか。移設先は private 結線限定で公開 API を増やさない方針の確認。
+1. **AudioPlayer 状態ユニオンの粒度**: 2 層分離を採る。ライフサイクルは排他的判別ユニオン（`CLOSED` / `STOPPED { needsDeclickFade }` / `SCHEDULED { anchor, nextScheduleCtxTimeSec, hold? }`）で保持し、デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル、ミュートは出力可否のゲート射影として寿命と直交させる。直交組合せを単一ユニオンに押し込めてイベント順序を強制しない。ゲート射影は純粋セレクタのみで読み書きし、独立 boolean 状態フラグの新設は引き続き禁止（AGENTS.md §3.1）。
+2. **音声クロックの所有権境界**: 現状維持。アンカー 3 変数は `AudioPlayerPipeline` が保持し、1.5s 外挿窓 / 10s アンカー破棄（`sync-clock.ts`）の評価は `MasterSyncClock` 側が受け取り値に対して行う現行の受け渡し経路（`updateLocalAudioClock`）を維持する。Phase 5 の振る舞い不変制約（AC-04 詳細 describe 含む）を壊さない最小変更の側を選ぶ。
+3. **PlaybackController スライスの置き方**: 同期ステップスライス / フィードバックスライス / 統計スライスの 3 本を `client/src/media/` 同ディレクトリ内モジュールへ移設し、`PlaybackController` は単一入口（既存 `playback-avsync.test.ts` 全 describe の結線不変）として残す。移設モジュールは private 結線限定で公開 API を増やさない。
