@@ -22,7 +22,7 @@
 
 - ドメイン側（`domains/streaming` へ寄せる）: `StreamingState` を変更・参照する全判断（キュー選択、ヒステリシス、占有率評価、CATCHUP pacing、PONG 内容生成、`STREAM_STATE` / `BUFFER_HOLD` / `BROWSER_STATUS` / `SERVER_STATS` ブロードキャスト内容）と `MediaRingBuffer` / `CatchupPacer` / `SocketLiveHysteresis` の所有。
 - app 層として薄く残す（配線のみ）: WS open / binary message / close のハンドオーバ（`handleWsOpen` / `handleWsBinaryMessage` / `handleWsClose`）、フレーム decode とロール gating、REST/WS API 表面、複数ドメインを跨ぐ saga（`resetDualEncoderPipeline`）、リクエスト単一化（`inFlightHoldEnter` 等）、デバウンス（`scheduleResize` / `enqueueResize`）、統計窓（`recordEncodedPacket` / `startServerStatsTimer`）。
-- 判定基準: 「`StreamingState`・バッファ水位・世代選別を読む/書く判断なら domain、トランスポート・跨ドメイン実行順・API 表面なら app」。現状 coordinator に残存する灰色領域は §7 の未決事項として裁定を求める。
+- 判定基準: 「`StreamingState`・バッファ水位・世代選別を読む/書く判断なら domain、トランスポート・跨ドメイン実行順・API 表面なら app」。coordinator に残存する灰色領域の帰属は §7 の確定済み裁定（2026-11-29）に従う。
 
 ## 2. ユビキタス言語
 
@@ -109,16 +109,16 @@
 | 相手コンテキスト | 方向 | 契約（Port 名 / DTO / イベント） | architecture.md §2.3 対応行 |
 | :--- | :--- | :--- | :--- |
 | power（`domains/power`） | power → streaming（提供側として） | `PowerStreamingPort`: `clearBufferAndQueues()`, `broadcastPowerState(state, epoch)`, `onPowerActive(epoch)`, `onPowerSleep()`, `onPowerHoldEntered(atMs)`, `onPowerHoldExited(newEpoch, reason, atMs?)` | `PowerStreamingPort` 行（§2.3 行は 2 メソッドのみ記載。`onPower*` 4 メソッドの補記を本書で提案） |
-| power（via app） | streaming → power（利用側として） | `StreamingLifecyclePort.requestBufferHold()` / `requestExitBufferHold("DRAINED" \| "INTERACTION" \| "LIVE_FALLBACK", atMs?)` / `requestInteractiveEpochReset(atMs)` → `coordinator` 経由で `PowerControllerPort.enterBufferHold()` / `exitBufferHold(reason, atMs?)` | 未記載 → §2.3 行の新設提案（§7 未決 2 に関連） |
+| power（via app） | streaming → power（利用側として） | `StreamingLifecyclePort.requestBufferHold()` / `requestExitBufferHold("DRAINED" \| "INTERACTION" \| "LIVE_FALLBACK", atMs?)` / `requestInteractiveEpochReset(atMs)` → `coordinator` 経由で `PowerControllerPort.enterBufferHold()` / `exitBufferHold(reason, atMs?)` | 未記載 → §2.3 行の新設提案（§7 裁定 2 に関連） |
 | encoder（`domains/encoder`） | encoder → streaming（データのみ。app 配線） | `EncodedMediaPacket` を `container.ts` の `encoder.subscribePackets` で `streaming.ingestEncodedPacket` へ fan-out。世代採番は `encoder.advanceEpochAndResetClock()`（呼び出しは coordinator saga） | 未記載（`PowerEncoderPort` 行は power ↔ encoder の契約。encoder → streaming のデータ契約は §3.5・§2.2-3 が根拠） |
 | session（`domains/session`） | session → streaming | `SessionServicePort`: `getPrimaryAuthority()`, `getStreamingSecondaries()`, `getAllSessions()`, `getSession()`, `getPrimaryConfirmedPtsUs()`, `getPrimarySyncMetadata()`, `recordPrimaryFeedback(...)`, `clearPrimaryFeedback()`; 送出は `SessionTransportPort.sendBinary()` / `getBufferedAmount()` 経由 | 未記載 → §2.3 行の新設提案 |
 | settings（`domains/settings`） | settings → streaming | `SettingsRepository`: `getCurrent().stream.videoBitrate` / `.targetBufferMs`, `subscribe()`（bitrate 変更で全 `SocketLiveHysteresis.updateBitrate`） | `SettingsRepository` 行（利用者列に streaming の追記を提案） |
 | shared（状態・水位正典） | 参照のみ | `transitionStreamingState` + 純粋セレクタ（`architecture.md` §3.5 の遷移契約が正典）、`calculateLiveWatermarks` / `calculateBufferHoldOccupancy` / `calculateCatchupFlowProfile` / `calculateServerRemainingBufferMs` / `encodeMediaFrame` / `encodeServerControlFrame` / `isCurrentStreamEpoch` | §2.3 表外（§3.5・§2.2-3・§2.2-7 が対応） |
 | app/coordinator（`server/src/app`） | 双方向 | 入力: `StreamingControlPort` へ WS 由来コマンド。出力: `StreamingLifecyclePort` 実装 + `encoder.subscribePackets` fan-out 配線（`container.ts`）。coordinator は遷移条件を一切評価せず `isInputAllowed` / `getState()` のセレクタ照会のみ | §2.3 表外（app は配線層。§2.1 マトリクス `server/app` 行が根拠） |
 
-## 7. 未決事項
+## 7. 確定済み裁定（旧・未決事項。オーナー合意 2026-11-29）
 
-1. **`resetDualEncoderPipeline()`（coordinator.ts、`resetStream` / 認証時リセット / リサイズから共通呼出）の移管先**: 配信リセット単一経路（仕様 03 §2.5）の 6 手順（`encoder.stopAll` → `clearTimelineComp` → `streaming.clearBufferAndQueues` → `encoder.advanceEpochAndResetClock` → `session.clearPrimaryFeedback` → `encoder.ensureDualRunning`）は encoder / streaming / session を跨ぐ saga だが、「必ず V/A 両稼働で完了する」という手順そのものはドメイン規則。app の薄い saga として残すか、`domains/streaming` 側に `PowerEncoderPort` / `PowerSessionPort` 相当の狭い Port のみ消費する `StreamResetService` を起こして `handleStreamReset` に吸収するか。coordinator に残る `PowerActionResult` 組立と `broadcastPowerState` 通知の分離可能性次第で裁定が必要。
-2. **`StreamingLifecyclePort` 実装と single-flight（`inFlightHoldEnter` / `inFlightHoldExit` / `inFlightInteractiveReset`）の配置**: 重複 hold 進入・解除要求の単一化をドメイン不変条件と見るなら、`PowerService.enqueue()` が既に直列化する電源側へ寄せて coordinator の層を削除すべきか、app 配線固有の重複排除として残すか。二重の直列化は削除対象（旧資産同時削除規則）なので単一层の裁定が要る。
-3. **`handleWsAuthMessage` の `preserveBufferHold` / `PrimaryConnectMode = "RECONNECT" \| "NEW_SESSION"` 判定**: 「TOKEN 再接続 + 奪取なし + 両エンコーダリセット不要で Hold を維持し、確認済み PTS を `lastAckPtsUs` として復元する」はセッション/ストリーミング意味論そのもの。`SessionAuthOutcome` の情報で session 側または `power.onPrimaryConnected` 内部の裁定へ移せるか（coordinator は transport 配線のみ残す）。
-4. **`scheduleResize` / `enqueueResize` / `lastRawViewport` の分割**: リサイズ デバウンス・maxSize 変更時の再アライン（`alignLayoutDimensions` / `clampAlignedDimensions`）は寸法ポリシー、後段の `clearBufferAndQueues` + `advanceEpochAndResetClock` + `reconfigureDimensions` + `handleStreamReset` は配信リセット saga。前者（browser/settings 寄り）と後者（未決 1 と同一の reset 帰属）の境界をどちらの domain（または app 残り）へ置くかの裁定が未了。
+1. **`resetDualEncoderPipeline()` saga の移管先**: app（`server/src/app`）の薄い saga として残留させる。encoder / streaming / session を跨ぐ実行順は配線層の責務であり、`domains/streaming` への `StreamResetService` 新設は行わない。「必ず V/A 両稼働で完了する」手順不変条件の正典は仕様 03 §2.5 のまま。coordinator に残る `PowerActionResult` 組立と `broadcastPowerState` 通知は薄いハンドラへ寄せる。
+2. **single-flight（`inFlightHoldEnter` / `inFlightHoldExit` / `inFlightInteractiveReset`）の配置**: 電源側へ集約する。`PowerService.enqueue()` の直列化が重複 hold 進入・解除要求を単一化するため、coordinator 側の single-flight 層は削除する（二重直列化の廃止 = 旧資産同時削除規則に合致）。ドメイン不変条件は `PowerService` の単一遷移キューで担保する。
+3. **`handleWsAuthMessage` の `preserveBufferHold` / `PrimaryConnectMode` 判定**: 今回 coordinator に残留させる（transport 配線と密着するため）。ドメイン裁定への移管は別案件とし、対象仕様書 §6 要確認事項へ記録する。
+4. **`scheduleResize` / `enqueueResize` / `lastRawViewport` の分割**: 寸法ポリシー側（リサイズ デバウンス・maxSize 変更時の再アライン）は app（browser/settings 寄り）に残留、後段の clear + epoch advance + reconfigure + `handleStreamReset` は 1. と同一の app saga 経路へ集約する。`domains/streaming` 側へは新 Port を増やさない。
