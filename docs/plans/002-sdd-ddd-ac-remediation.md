@@ -37,8 +37,8 @@
 - [x] `AGENTS.md`（§1・§3.1・§3.3・§6.1・§6.4）へ AC 原子性・ファイル責務上限（400〜500 行）・`docs/domain/` ゲートを追記
 - [x] `.github/workflows/ai-review.yml` へ同観点をブロッカー基準として追記
 - [x] `docs/audits/2026-11-29-sdd-ddd-ac-granularity-audit.md` および本計画書を作成
-- [ ] `server/src/domains/browser/launch-args.ts:17` の禁止履歴コメント（`V0.8.0 実測準拠`）を削除し、「Why（PulseAudio ソケット到達に必要な不変条件）」のみへ書き換え
-- [ ] トピックブランチ `chore/sdd-ddd-ac-atomicity-guardrails` として PR 作成 → `npm run check && npm test && npm run build` 全 PASS 確認
+- [x] `server/src/domains/browser/launch-args.ts:17` の禁止履歴コメント（`V0.8.0 実測準拠`）を削除し、「Why（PulseAudio ソケット到達に必要な不変条件）」のみへ書き換え
+- [x] トピックブランチ `chore/sdd-ddd-ac-atomicity-guardrails` として PR 作成 → `npm run check && npm test && npm run build` 全 PASS 確認
 
 ### Phase 1: 仕様書 06・03 の肥大 AC 分解とテスト追跡性回復（振る舞い不変）
 **対象**:
@@ -56,9 +56,9 @@
 **採番方式（オーナー承認済み）**: 既存 AC 番号の意味は変更せず、分解で生じる新 AC は各仕様書の現行最大番号の後ろへ新採番する。旧 AC → 新 AC の対応表を PR 本文へ記載し要件保存を証明する。
 
 **チェックリスト**:
-- [ ] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと
-- [ ] `server/test/unit/browser-domain.test.ts`（1,434 行）および `server/test/unit/streaming-engine.test.ts`（745 行）の `describe` を 1 AC = 1 `describe` へ再編成し、必要に応じてドメイン観点別ファイルへ分割
-- [ ] 要件の欠落・追加がないことを PR 本文の「旧 AC → 新 AC 対応表」で証明
+- [x] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと
+- [x] `server/test/unit/browser-domain.test.ts`（1,434 行）および `server/test/unit/streaming-engine.test.ts`（745 行）の `describe` を 1 AC = 1 `describe` へ再編成し、必要に応じてドメイン観点別ファイルへ分割
+- [x] 要件の欠落・追加がないことを PR 本文の「旧 AC → 新 AC 対応表」で証明
 
 ### Phase 2: 仕様書 04・07 の肥大 AC 整理と UI / 再生テストの 1:1 化（振る舞い不変）
 **対象**:
@@ -70,8 +70,8 @@
 - `client/test/ui-hud.test.ts`・`ui-pin-auth.test.ts`・`ui-settings-modal.test.ts` に複製されている `describe("仕様 07 AC-07A〜C/08/09 ...")` を、各ファイルが実際に検証する単一 AC ごとの `describe` へ修正
 
 **チェックリスト**:
-- [ ] 全テストファイルで複数 AC 束ね `describe` が 0 件であること
-- [ ] `npm run check && npm test && npm run build` 全 PASS
+- [x] 全テストファイルで複数 AC 束ね `describe` が 0 件であること
+- [x] `npm run check && npm test && npm run build` 全 PASS
 
 ### Phase 2C: 仕様書 01・05・10 の肥大 AC 整理（振る舞い不変）
 
@@ -85,9 +85,9 @@
 - `docs/specs/10-power-lifecycle.md` **AC-03**（339 文字・Hold 中の手動停止・4009 奪取・操作/リセット・`LIVE` 転落時の安全遷移）
 
 **チェックリスト**:
-- [ ] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと（採番方式は Phase 1 と同一）
-- [ ] 対応テストの `describe` を 1 AC = 1 ブロックへ再編成し、旧→新対応表で要件保存を証明
-- [ ] `npm run check && npm test && npm run build` 全 PASS
+- [x] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと（採番方式は Phase 1 と同一）
+- [x] 対応テストの `describe` を 1 AC = 1 ブロックへ再編成し、旧→新対応表で要件保存を証明
+- [x] `npm run check && npm test && npm run build` 全 PASS
 
 ### Phase 3: フル DDD トラック `docs/domain/` 整備（コード分割の前提設計）
 `docs/domain/_template.md` に従い、肥大コンテキストのドメインモデル文書を先に作成しオーナー承認を得る。
