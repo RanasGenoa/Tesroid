@@ -83,7 +83,7 @@
 
 - 集約ルート: `AudioPlayerPipeline`（公開メソッド `unlock`/`configure`/`decode`/`setMuted`/`setGain`/`setAdaptiveDelayMs`/`setVideoProgressPtsUs`/`setHoldForVideoBuffering`/`getPlaybackPtsUs`/`getBufferedMs`/`getUnderrunCount`/`resetForNewEpoch`/`dispose` は変更禁止）
 - 内部メンバー: `pcmQueue`（`QueuedPcmChunk`）、`activeSources`、`ctx`/`gainNode`、デコーダアダプタ
-- 排他的判別ユニオン（案。粒度は §7 裁定 1 で 2 層分離に確定）: `CLOSED` ｜ `MUTED` ｜ `STOPPED { needsDeclickFade, rebufferThresholdMs }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, hold?: { startedAtMs, timerHandle } }`。デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル。
+- 排他的判別ユニオン（ライフサイクル。§7 裁定 1 で確定）: `CLOSED` ｜ `STOPPED { needsDeclickFade, rebufferThresholdMs }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, hold?: { startedAtMs, timerHandle } }`。ミュートは本ユニオンに含めず出力ゲートの射影とし、デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル。
 - 純粋セレクタ: 出力受付可否（世代・mute・disposed 統合）、スケジュール可否、`getPlaybackPtsUs` 相当（アンカー + `ctx.currentTime` 線形 + `lastScheduledEndPtsUs` 天井）、`getBufferedMs` 相当
 - 不変条件（常に真でなければならない制約）:
 1. 音声再生速度は常に `playbackRate = 1.0`（L724）。ピッチ変更・タイムストレッチ禁止。
