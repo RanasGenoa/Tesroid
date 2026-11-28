@@ -22,8 +22,9 @@
 | Phase | ブランチ例 | 種別 | 主な対象 | 完了条件（Definition of Done） |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | `chore/sdd-ddd-ac-atomicity-guardrails` | 規約・監査固定 | `AGENTS.md`, `ai-review.yml`, 本計画, `launch-args.ts:17` | 規約・AI レビュー更新済み、`launch-args.ts:17` の履歴コメント削除、CI 全 PASS |
-| **Phase 1** | `docs/decompose-bloated-acs-spec06-03` | 仕様・テスト整理 | `docs/specs/06`, `03`, 対応テスト `describe` | 肥大 AC（06 AC-01, 03 AC-03/06）を原子的 AC へ分解、全テスト `describe` が 1 AC = 1 ブロック |
-| **Phase 2** | `docs/decompose-bloated-acs-spec04-07` | 仕様・テスト整理 | `docs/specs/04`, `07`, `ui-*.test.ts`, `playback-avsync.test.ts` | 04 AC-03/06 と 07 AC-07A〜C の整理、UI テスト 3 ファイルの重複 `describe` 見出し解消 |
+| **Phase 1** | `docs/decompose-bloated-acs-spec06-03` | 仕様・テスト整理 | `docs/specs/06`, `03`, 対応テスト `describe` | 肥大 AC（06 AC-01/07, 03 AC-03/06/07）を原子的 AC へ分解、全テスト `describe` が 1 AC = 1 ブロック |
+| **Phase 2** | `docs/decompose-bloated-acs-spec04-07` | 仕様・テスト整理 | `docs/specs/04`, `07`, `ui-*.test.ts`, `playback-avsync.test.ts` | 04 AC-03/06 と 07 AC-06/07A〜C/09 の整理、UI テスト 3 ファイルの重複 `describe` 見出し解消 |
+| **Phase 2C** | `docs/decompose-bloated-acs-spec01-05-10` | 仕様・テスト整理 | `docs/specs/01`, `05`, `10`, 対応テスト `describe` | 01 AC-07/08、05 AC-01、10 AC-01/03 を原子的 AC へ分解（旧→新対応表で要件保存を証明） |
 | **Phase 3** | `docs/domain-models-client-and-media` | フル DDD 設計 | `docs/domain/client-state.md`, `client-media.md`, `streaming.md` | 肥大コンテキストの集約・不変条件・スライス分割設計を文書化し合意取得 |
 | **Phase 4** | `refactor/split-client-app-store` | コード分割 | `client/src/state/app-store.ts`（1,615 行） | 400 行以下の責務別スライス／コントローラへ分割（外部公開 API・全テスト不変） |
 | **Phase 5** | `refactor/split-audio-player-and-coordinator` | コード分割 | `client/src/media/audio-player.ts`（788 行）, `server/src/app/coordinator.ts`（821 行） | `audio-player` の boolean 7 個を明示状態ユニオン化＋責務分離、`coordinator` を薄い配線へ整理 |
@@ -50,6 +51,9 @@
 - `docs/specs/06-browser-input-cdp.md` **AC-07**（368 文字）→ 「YouTube フルスクリーン保護・SPA 解除」と「CDP イベント即時ページ同期」へ分離
 - `docs/specs/03-streaming-transport.md` **AC-03**（585 文字・6 要件）→ 「25〜30 秒無欠落復旧」「低排水リンク認識パラメータ切替」「確認済み PTS 基準の未消費占有率算出と `streamEpoch` リセット」「85% Hold 発動〜10% 排水再開」へ分離
 - `docs/specs/03-streaming-transport.md` **AC-06**（554 文字）→ 状態遷移の不変条件を関心単位（`LIVE` 輻輳非遷移・`INTERACTIVE` タイムアウト・`BUFFER_HOLD` 生成停止/送出継続・`STANDBY` 全抑止）へ整理
+- `docs/specs/03-streaming-transport.md` **AC-07**（332 文字）→ 「WS URL の同一 origin 導出」に限定し、`location` アクセッサプロパティ耐性条項を独立 AC へ分離
+
+**採番方式（オーナー承認済み）**: 既存 AC 番号の意味は変更せず、分解で生じる新 AC は各仕様書の現行最大番号の後ろへ新採番する。旧 AC → 新 AC の対応表を PR 本文へ記載し要件保存を証明する。
 
 **チェックリスト**:
 - [ ] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと
@@ -60,11 +64,29 @@
 **対象**:
 - `docs/specs/04-client-playback-avsync.md` **AC-03**（382 文字）→ 「LIVE/CATCHUP キュー分離」「音声アンダーラン保護・Opus 再送冪等・完了イベント自己持続供給」「UI 全域ポインタ解禁」へ分離
 - `docs/specs/04-client-playback-avsync.md` **AC-06** → 「strict 1x ペーシング（実 PTS 間隔維持）」と「PLL マイクロ同期（45ms デッドバンド・±0.75ms 追従）」へ分離
+- `docs/specs/07-ui-hud-settings.md` **AC-06**（400 文字）→ 選択肢コントロールのタッチ専用ピッカー統一を振る舞い単位へ分離
+- `docs/specs/07-ui-hud-settings.md` **AC-09**（315 文字）→ VAAPI custom 詳細編集の契約に限定し残りを独立 AC へ分離
 - `client/test/playback-avsync.test.ts`（1,786 行）を責務別テストファイル（例: `video-decode-epoch.test.ts`, `audio-jitter-unlock.test.ts`, `avsync-pll-pacing.test.ts`）へ分割し、各 `describe` を単一 AC へ紐付け
 - `client/test/ui-hud.test.ts`・`ui-pin-auth.test.ts`・`ui-settings-modal.test.ts` に複製されている `describe("仕様 07 AC-07A〜C/08/09 ...")` を、各ファイルが実際に検証する単一 AC ごとの `describe` へ修正
 
 **チェックリスト**:
 - [ ] 全テストファイルで複数 AC 束ね `describe` が 0 件であること
+- [ ] `npm run check && npm test && npm run build` 全 PASS
+
+### Phase 2C: 仕様書 01・05・10 の肥大 AC 整理（振る舞い不変）
+
+計画 002 策定後の再スキャンで検出された基準超 AC（オーナー裁定: 全量編入）を対象化する。
+
+**対象**:
+- `docs/specs/01-auth-security.md` **AC-07**（403 文字・静的フロントエンドの公開配信）
+- `docs/specs/01-auth-security.md` **AC-08**（378 文字・認証フレームの単一送信とサーバー側冪等）
+- `docs/specs/05-encoder-gpu.md` **AC-01**（307 文字・マルチ GPU 優先順位と固定モード）
+- `docs/specs/10-power-lifecycle.md` **AC-01**（333 文字・単一電源制御 API による状態一貫性）
+- `docs/specs/10-power-lifecycle.md` **AC-03**（339 文字・Hold 中の手動停止・4009 奪取・操作/リセット・`LIVE` 転落時の安全遷移）
+
+**チェックリスト**:
+- [ ] 分解後の全 AC が「1 Given / 1 When / 1 Then・目安 300 文字以内・独立シナリオ 2 件以内」を満たすこと（採番方式は Phase 1 と同一）
+- [ ] 対応テストの `describe` を 1 AC = 1 ブロックへ再編成し、旧→新対応表で要件保存を証明
 - [ ] `npm run check && npm test && npm run build` 全 PASS
 
 ### Phase 3: フル DDD トラック `docs/domain/` 整備（コード分割の前提設計）
