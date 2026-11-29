@@ -122,3 +122,9 @@
 2. **single-flight（`inFlightHoldEnter` / `inFlightHoldExit` / `inFlightInteractiveReset`）の配置**: hold 進入・解除の single-flight は削除し、重複要求の単一化は `PowerService.enqueue()` の直列化キューが唯一所有する（二重直列化の廃止 = 旧資産同時削除規則に合致）。ドメイン不変条件は `PowerService` の単一遷移キューで担保する。一方 `requestInteractiveEpochReset` は `PowerService` を経由しないため、当該経路の single-flight（`inFlightInteractiveReset`）は app 層の薄いハンドラに残留させる。このガードがないと同時呼び出しでエンコーダ停止/起動が並行インターリーブし `streamEpoch` が二重進行する（削除対象を hold 進入・解除のみに限定。2026-11-29、AI レビュー #147 の実測による裁定 2 前提の範囲訂正）。
 3. **`handleWsAuthMessage` の `preserveBufferHold` / `PrimaryConnectMode` 判定**: 今回 coordinator に残留させる（transport 配線と密着するため）。ドメイン裁定への移管は別案件とし、対象仕様書 §6 要確認事項へ記録する。
 4. **`scheduleResize` / `enqueueResize` / `lastRawViewport` の分割**: 寸法ポリシー側（リサイズ デバウンス・maxSize 変更時の再アライン）は app（browser/settings 寄り）に残留、後段の clear + epoch advance + reconfigure + `handleStreamReset` は 1. と同一の app saga 経路へ集約する。`domains/streaming` 側へは新 Port を増やさない。
+
+### Phase 5C（streaming-controller 分割）裁定（オーナー合意 2026-11-29）
+
+5. **`MediaRingBuffer` / `CatchupPacer` の配置**: 現状維持で移動しない。`container.ts` が構築し `StreamingControllerDeps` 経由で注入される §4 の集約内エンティティのままとし、5C 分割はオーケストレーションコードのみを域内スライスへ移す。集約境界と Port 表面は不変。
+6. **`socketHysteresis` Map と settings ビットレート購読の所有**: 域内内部モジュール `HysteresisRegistry` へ集約する。Map の所有、`settings.subscribe()` の登録・解除と `updateBitrate` fan-out は本モジュールのみが保持し、スライスへは `ControllerCore.hysteresisFor` 経由で `getOrCreate` を公開、`resetAll` / `remove` / `dispose` は facade が固定順序で呼ぶ。§4 の集約内メンバー帰属は変わらない。
+7. **`lastClientBuffers` の所有と読み口**: 域内 feedback スライス（`FeedbackTracker`。占有率評価 `evaluateBufferHoldOccupancy` も併せて担当）が唯一所有する。PONG 生成と CATCHUP 排水送出ゲートは epoch タグ付き単一スナップショット accessor（`ControllerCore.clientBufferSnapshot`）経由でのみ読み、クリアは facade による epoch 前進遷移・`clearBufferAndQueues`・`dispose` の固定順序経路に限定する。
