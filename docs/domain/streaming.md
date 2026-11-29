@@ -21,7 +21,7 @@
 ### `app/coordinator.ts` との責務境界（本書の中心論点）
 
 - ドメイン側（`domains/streaming` へ寄せる）: `StreamingState` を変更・参照する全判断（キュー選択、ヒステリシス、占有率評価、CATCHUP pacing、PONG 内容生成、`STREAM_STATE` / `BUFFER_HOLD` / `BROWSER_STATUS` / `SERVER_STATS` ブロードキャスト内容）と `MediaRingBuffer` / `CatchupPacer` / `SocketLiveHysteresis` の所有。
-- app 層として薄く残す（配線のみ）: WS open / binary message / close のハンドオーバ（`handleWsOpen` / `handleWsBinaryMessage` / `handleWsClose`）、フレーム decode とロール gating、REST/WS API 表面、複数ドメインを跨ぐ saga（`resetDualEncoderPipeline`）、リクエスト単一化（`inFlightHoldEnter` 等）、デバウンス（`scheduleResize` / `enqueueResize`）、統計窓（`recordEncodedPacket` / `startServerStatsTimer`）。
+- app 層として薄く残す（配線のみ）: WS open / binary message / close のハンドオーバ（`handleWsOpen` / `handleWsBinaryMessage` / `handleWsClose`）、フレーム decode とロール gating、REST/WS API 表面、複数ドメインを跨ぐ saga（`resetDualEncoderPipeline`）、リクエスト単一化（`inFlightInteractiveReset` のみ。hold 側の単一化は `PowerService.enqueue()` が唯一所有 = §7 裁定 2）、デバウンス（`scheduleResize` / `enqueueResize`）、統計窓（`recordEncodedPacket` / `startServerStatsTimer`）。
 - 判定基準: 「`StreamingState`・バッファ水位・世代選別を読む/書く判断なら domain、トランスポート・跨ドメイン実行順・API 表面なら app」。coordinator に残存する灰色領域の帰属は §7 の確定済み裁定（2026-11-29）に従う。
 
 ## 2. ユビキタス言語
@@ -119,6 +119,6 @@
 ## 7. 確定済み裁定（旧・未決事項。オーナー合意 2026-11-29）
 
 1. **`resetDualEncoderPipeline()` saga の移管先**: app（`server/src/app`）の薄い saga として残留させる。encoder / streaming / session を跨ぐ実行順は配線層の責務であり、`domains/streaming` への `StreamResetService` 新設は行わない。「必ず V/A 両稼働で完了する」手順不変条件の正典は仕様 03 §2.5 のまま。coordinator に残る `PowerActionResult` 組立と `broadcastPowerState` 通知は薄いハンドラへ寄せる。
-2. **single-flight（`inFlightHoldEnter` / `inFlightHoldExit` / `inFlightInteractiveReset`）の配置**: 電源側へ集約する。`PowerService.enqueue()` の直列化が重複 hold 進入・解除要求を単一化するため、coordinator 側の single-flight 層は削除する（二重直列化の廃止 = 旧資産同時削除規則に合致）。ドメイン不変条件は `PowerService` の単一遷移キューで担保する。
+2. **single-flight（`inFlightHoldEnter` / `inFlightHoldExit` / `inFlightInteractiveReset`）の配置**: hold 進入・解除の single-flight は削除し、重複要求の単一化は `PowerService.enqueue()` の直列化キューが唯一所有する（二重直列化の廃止 = 旧資産同時削除規則に合致）。ドメイン不変条件は `PowerService` の単一遷移キューで担保する。一方 `requestInteractiveEpochReset` は `PowerService` を経由しないため、当該経路の single-flight（`inFlightInteractiveReset`）は app 層の薄いハンドラに残留させる。このガードがないと同時呼び出しでエンコーダ停止/起動が並行インターリーブし `streamEpoch` が二重進行する（削除対象を hold 進入・解除のみに限定。2026-11-29、AI レビュー #147 の実測による裁定 2 前提の範囲訂正）。
 3. **`handleWsAuthMessage` の `preserveBufferHold` / `PrimaryConnectMode` 判定**: 今回 coordinator に残留させる（transport 配線と密着するため）。ドメイン裁定への移管は別案件とし、対象仕様書 §6 要確認事項へ記録する。
 4. **`scheduleResize` / `enqueueResize` / `lastRawViewport` の分割**: 寸法ポリシー側（リサイズ デバウンス・maxSize 変更時の再アライン）は app（browser/settings 寄り）に残留、後段の clear + epoch advance + reconfigure + `handleStreamReset` は 1. と同一の app saga 経路へ集約する。`domains/streaming` 側へは新 Port を増やさない。
