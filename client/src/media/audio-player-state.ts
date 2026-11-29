@@ -238,13 +238,14 @@ export function transitionAudioPlayerState(
       return { state: { kind: "CLOSED" }, effects: [] };
     case "EPOCH_RESET": {
       const open = state as AudioPlayerOpenState;
+      const hadHold = open.hold !== undefined;
+      // 旧実装 clearPlaybackSchedule と同一に hold も完全クリアする（タイマー不在の hold 残留を防ぐ）。
       return {
         state: {
           kind: "STOPPED",
           rebufferThresholdMs: AUDIO_PLAYER_CONSTANTS.initialCushionMs,
-          hold: open.hold,
         },
-        effects: [],
+        effects: hadHold ? [{ type: "CANCEL_HOLD_TIMER" }] : [],
       };
     }
     case "HOLD_ON":

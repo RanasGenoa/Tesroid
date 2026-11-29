@@ -106,6 +106,24 @@ export class AudioPlayerPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.2
   async configure(opusHeadBytes: Uint8Array, streamEpoch: number): Promise<boolean> {
+    if (this.scheduler.isClosed() || streamEpoch < this.decoder.currentEpoch()) {
+      return false;
+    }
+
+    // Same-epoch Opus CONFIG 再送は冪等（音声ギャップなく連続再生）。
+    if (this.decoder.isConfiguredFor(streamEpoch)) {
+      return true;
+    }
+
+    // epoch 前進時はファサード側でスケジューラも同時クリアする（旧 epoch の
+    // PCM キュー・再生中ソース・アンカー・videoProgressPtsUs を残留させない）。
+    if (streamEpoch > this.decoder.currentEpoch()) {
+      this.decoder.resetForNewEpoch(streamEpoch);
+      this.videoProgressPtsUs = null;
+      this.scheduler.clear();
+    }
+
+    this.ensureAudioContext();
     return this.decoder.configure(opusHeadBytes, streamEpoch);
   }
 

@@ -39,6 +39,16 @@ export class AudioDecoderSubsystem {
     return this.activeEpoch;
   }
 
+  /** 同一 epoch で稼働中のデコーダ（旧実装の same-epoch 冪等チェック相当）。 */
+  isConfiguredFor(streamEpoch: number): boolean {
+    return (
+      streamEpoch === this.activeEpoch &&
+      this.configured &&
+      this.decoder !== null &&
+      this.decoder.state === "configured"
+    );
+  }
+
   /** epoch 前進（後方 epoch では forward のみ。`resetForNewEpoch` と同一の前進規則）。 */
   resetForNewEpoch(newStreamEpoch: number): void {
     this.decoderGen += 1;

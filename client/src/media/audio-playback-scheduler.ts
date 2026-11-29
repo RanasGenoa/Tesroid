@@ -189,8 +189,11 @@ export class AudioPlaybackScheduler {
     const maxAheadSec =
       (AUDIO_PLAYER_CONSTANTS.maxScheduleLookaheadMs + this.adaptiveDelayGateMs()) / 1_000;
     const candidates: QueuedPcmChunk[] = [];
+    // 仮想カーソルで先読み上限を判定する（旧実装は nextScheduleCtxTimeSec を chunk 毎に進めながら
+    // 同一判定していたため、遷移確定前の候補収集では状態を進ませず投影する）。
+    let projectedNextSec = this.lifecycle.nextScheduleCtxTimeSec;
     while (this.pcmQueue.length > 0) {
-      if (this.lifecycle.nextScheduleCtxTimeSec - nowSec >= maxAheadSec) {
+      if (projectedNextSec - nowSec >= maxAheadSec) {
         break;
       }
       // 音声先走り保持: 映像進行より 8 s 超先行する音声は再生スケジュールしない（仕様 04 §2.2）。
@@ -209,6 +212,7 @@ export class AudioPlaybackScheduler {
       }
       this.queuedDurationUs = Math.max(0, this.queuedDurationUs - chunk.durationUs);
       candidates.push(chunk);
+      projectedNextSec += chunk.durationUs / 1_000_000;
     }
 
     const fadeInFirst = this.lifecycle.kind === "SCHEDULED" && this.lifecycle.needsDeclickFade;
