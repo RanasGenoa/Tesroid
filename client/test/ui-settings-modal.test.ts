@@ -201,7 +201,8 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
     rowFor("5000")?.click();
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
 
-    expect(h.rest.updatePatches.at(-1)?.stream?.targetBufferMs).toBe(5000);
+    // 混入検知を固めるため対象フィールド参照ではなく送信ペイロード全体を厳密比較する。
+    expect(h.rest.updatePatches.at(-1)).toEqual({ stream: { targetBufferMs: 5000 } });
     expect(h.store.getState().settings?.stream.targetBufferMs).toBe(5000);
     expect(h.doc.body.querySelector('[data-testid="picker-settings-target-buffer"]')).toBeNull();
 

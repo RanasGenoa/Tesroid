@@ -497,6 +497,8 @@ body {
   color: var(--text-primary);
   font-size: 15px;
   text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .picker-option--current {

@@ -2,7 +2,7 @@ import { type EncoderBackend, isValidPin, normalizeDisplayScaleForUi } from "@te
 import type { AppState, AppStore, SettingsTabId } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { showToast } from "../toast-view.js";
-import { TouchPickerHost, type TouchPickerOption } from "../touch-picker.js";
+import { type PickerValue, TouchPickerHost, type TouchPickerOption } from "../touch-picker.js";
 import {
   type BrowserTabState,
   createBrowserTabState,
@@ -187,8 +187,13 @@ export class SettingsModalView {
     };
     const generalTabContext: GeneralTabContext = {
       ...tabContext,
-      openOptionPicker: (doc, testid, title, options, selectedValue) =>
-        this.openOptionPicker(doc, testid, title, options, selectedValue),
+      openOptionPicker: <T extends PickerValue>(
+        doc: Document,
+        testid: string,
+        title: string,
+        options: readonly TouchPickerOption<T>[],
+        selectedValue: T,
+      ) => this.openOptionPicker(doc, testid, title, options, selectedValue),
     };
 
     switch (activeTab) {
@@ -329,13 +334,13 @@ export class SettingsModalView {
   }
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-06) — 開いているピッカーは host 側で常に単一。
-  private openOptionPicker(
+  private openOptionPicker<T extends PickerValue>(
     doc: Document,
     testid: string,
     title: string,
-    options: readonly TouchPickerOption[],
-    selectedValue: string,
-  ): Promise<string | null> {
+    options: readonly TouchPickerOption<T>[],
+    selectedValue: T,
+  ): Promise<T | null> {
     return this.pickerHost.open(doc, { title, testid, options, selectedValue });
   }
 }
