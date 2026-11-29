@@ -192,7 +192,7 @@ export class CatchupVideoQueue extends BaseVideoFrameQueue {
     this.entries.push({ item, bytes });
     this.estimatedBytes += bytes;
 
-    // 破棄は必ず次のキーフレーム境界までの GOP 単位。キーフレーム未着の超過は到達まで待機する（仕様 04 §2.1）。
+    // 破棄は必ず次のキーフレーム境界までの GOP 単位。キーフレーム未着の超過は到達まで待機する（仕様 04 AC-13）。
     while (this.entries.length > 0) {
       const overBytes = this.estimatedBytes > this.maxBytes;
       const overDuration =
@@ -212,7 +212,7 @@ export class CatchupVideoQueue extends BaseVideoFrameQueue {
   }
 
   // LIVE 復帰時の live-jump flush: 蓄積内最新キーフレームより前の GOP を破棄し、残りは保持する。
-  // 明示的なジャンプ破棄のため evictedCount には計上せず、破棄数を返す（仕様 04 §2.1）。
+  // 明示的なジャンプ破棄のため evictedCount には計上せず、破棄数を返す（仕様 04 AC-13）。
   liveJumpToLatestKeyframe(): number {
     let latestKeyIndex = -1;
     for (let i = this.entries.length - 1; i >= 0; i -= 1) {

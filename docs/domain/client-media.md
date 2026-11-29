@@ -11,7 +11,7 @@
   - 音声 Web Audio スケジューリング（初期クッション 160ms、underrun 判定 >40ms、デクリックフェード、8s 先走り保持、stale 1.5s 一括破棄）— 本書の機械化主対象。
   - `MasterSyncClock` による単一マスタークロック同期の単一評価ループ（strict 1x 予定時刻保持、PLL マイクロ同期 45ms デッドバンド、±150ms DROP_LATE、1,500ms ライブエッジ再アンカー、音声アンカー 1.5s 外挿窓 / 10s 破棄）。
   - `PlaybackController` による共有 `StreamingState` 単一遷移関数の実行シェル、`PLAYBACK_FEEDBACK` 送信、`PlaybackStatsSnapshot` 集計。
-- 振る舞いの正典（観測可能 AC）: `client/test/playback-avsync.test.ts` の describe — 「Spec 04 AC-01 ゼロコピー描画と 100% 解放」(L527)、「AC-02 streamEpoch 境界保護とキーフレームゲート」(L602)、「AC-03 LIVE/CATCHUP キュー分離」(L767; AC-07 の音声アンダーラン保護・Opus 再送冪等の it はこのブロック内 L768)、「AC-04 統一マスタークロック同期と 4 秒以内収束」(L1019)、「AC-05 真のドリフト観測」(L1218)、「AC-08 完了イベント起点の音声自己持続供給」(L1484)、「AC-06 strict 1x ペーシング」(L1525)、「AC-10 PLL マイクロ同期」(L1569)、「§2.1 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush」(L1588)、「§2.2 音声先走り保持と stale 一括破棄」(L1638)、「§2.3 音声アンカー外挿の窓制限」(L1701)、「AC-04 ライブエッジ再アンカー安全網」(L1717)、「AC-09 UI 全域ポインタ解禁」(L1770)、および「Spec 08 AC-01 メトリクス集計と WS 送信」(L1316)、「Spec 08 AC-02 テレメトリ audio/av_sync イベント送信」(L1373)。
+- 振る舞いの正典（観測可能 AC）: `client/test/playback-avsync.test.ts` の describe — 「Spec 04 AC-01 ゼロコピー描画と 100% 解放」(L527)、「AC-02 streamEpoch 境界保護とキーフレームゲート」(L602)、「AC-03 LIVE/CATCHUP キュー分離」(L767; AC-07 の音声アンダーラン保護・Opus 再送冪等の it はこのブロック内 L768)、「AC-04 統一マスタークロック同期と 4 秒以内収束」(L1019)、「AC-05 真のドリフト観測」(L1218)、「AC-08 完了イベント起点の音声自己持続供給」(L1484)、「AC-06 strict 1x ペーシング」(L1525)、「AC-10 PLL マイクロ同期」(L1569)、「AC-13 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush」(L1588)、「AC-14 音声先走り保持と stale 一括破棄」(L1638)、「§2.3 音声アンカー外挿の窓制限」(L1701)、「AC-04 ライブエッジ再アンカー安全網」(L1717)、「AC-09 UI 全域ポインタ解禁」(L1770)、および「Spec 08 AC-01 メトリクス集計と WS 送信」(L1316)、「Spec 08 AC-02 テレメトリ audio/av_sync イベント送信」(L1373)。
 - スコープ外（明示的に他コンテキストへ委譲）:
   - 視聴状態 `StreamingState` の遷移定義そのものとセレクタ（`shared/src/state/streaming-fsm` の `transitionStreamingState` / `selectQueueKind`。本書は client 内部の下位状態のみ）。
   - WS 転送・再接続（`client/transport`）、入力注入（`client/input`）、HUD・設定表示（`client/ui`）、メトリクス集計・WS 送信側（`client/observability`、仕様 08）。
@@ -91,7 +91,7 @@
 3. underrun 判定は gap > 40ms（`underrunGapMs` L27, L648）のみ。40ms 未満は anchor を gap 分だけ平行移動（L659-664）して再バッファしない（AC-07/エッジケース 4）。
 4. 同一 `streamEpoch` の Opus 設定再送は冪等（L317-324）。無音ギャップを作らない（AC-07）。
 5. 旧 `streamEpoch` / 旧 `decoderGen` の出力は例外なく `close()` 後破棄（L552-558, `safeCloseAudioData` L53-59）。
-6. 映像進行（`videoProgressPtsUs`）より 8s 超先行する chunk はスケジュールしない（L694-702、仕様 04 §2.2）。最大滞留 45s（`maxBufferedMs` L31）。
+6. 映像進行（`videoProgressPtsUs`）より 8s 超先行する chunk はスケジュールしない（L694-702、仕様 04 AC-14）。最大滞留 45s（`maxBufferedMs` L31）。
 7. stale 破棄は再生地点 >1.5s 遅れの chunk が 1 つでも存在する場合のみ、+60ms まで一括（L594-619）。1.5s 以内のジッタでは絶対に破棄しない。
 8. hold（`VIDEO_HOLD_ON`）中は 450ms（`stallCushionMaxMs`）タイムアウトまでスケジュール停止。hold 状態は単一 payload（`startedAtMs` + タイマーハンドル）で保持し、複数フラグへ分解しない。
 9. `onended` 起点の再スケジュールで自己持続供給し、無音窓を作らない（L727-731、AC-08）。

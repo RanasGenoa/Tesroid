@@ -40,7 +40,7 @@ export class AudioPlayerPipeline {
 
   private muted = false;
   private targetGain: number = AUDIO_PLAYER_CONSTANTS.defaultGain;
-  // 映像描画の進行 PTS。音声の先走り保持（仕様 04 §2.2）にのみ用いる。
+  // 映像描画の進行 PTS。音声の先走り保持（仕様 04 AC-14）にのみ用いる。
   private videoProgressPtsUs: number | null = null;
 
   // --- AudioContext / ゲインの所有（Port 生成失敗時は null のまま待機） ---

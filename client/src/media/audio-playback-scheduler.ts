@@ -75,7 +75,7 @@ export class AudioPlaybackScheduler {
     this.pcmQueue.push(chunk);
     this.queuedDurationUs += chunk.durationUs;
 
-    // stale 破棄は再生地点より 1.5 s 超遅れた場合のみ、≤60 ms 地点まで一括で再同期する（仕様 04 §2.2）。
+    // stale 破棄は再生地点より 1.5 s 超遅れた場合のみ、≤60 ms 地点まで一括で再同期する（仕様 04 AC-14）。
     this.dropStaleChunks();
 
     const maxBufferedUs = AUDIO_PLAYER_CONSTANTS.maxBufferedMs * 1_000;
@@ -196,7 +196,7 @@ export class AudioPlaybackScheduler {
       if (projectedNextSec - nowSec >= maxAheadSec) {
         break;
       }
-      // 音声先走り保持: 映像進行より 8 s 超先行する音声は再生スケジュールしない（仕様 04 §2.2）。
+      // 音声先走り保持: 映像進行より 8 s 超先行する音声は再生スケジュールしない（仕様 04 AC-14）。
       const head = this.pcmQueue[0];
       const videoProgressPtsUs = this.ctx.videoProgress();
       if (
@@ -264,7 +264,7 @@ export class AudioPlaybackScheduler {
       return;
     }
     const staleBoundaryUs = playbackPtsUs - AUDIO_PLAYER_CONSTANTS.staleDropBehindMs * 1_000;
-    // 1.5 s 以内のジッタでは絶対に破棄しない（仕様 04 §2.2）。
+    // 1.5 s 以内のジッタでは絶対に破棄しない（仕様 04 AC-14）。
     if (!this.pcmQueue.some((chunk) => chunk.ptsUs + chunk.durationUs < staleBoundaryUs)) {
       return;
     }
