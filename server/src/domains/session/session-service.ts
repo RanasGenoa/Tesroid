@@ -1,7 +1,6 @@
 import {
   encodeServerControlFrame,
   isCurrentStreamEpoch,
-  isValidPin,
   PROTOCOL_TIMING,
   type PrimaryPlaybackMode,
   type PrimarySyncMetadata,
@@ -20,8 +19,13 @@ import type {
   SessionServicePort,
   SessionTransportPort,
 } from "./ports.js";
+import type { SessionAuthKernel } from "./session-auth-kernel.js";
+import {
+  authenticatePrimaryPin,
+  authenticateSecondaryPin,
+  authenticateToken,
+} from "./session-authenticate.js";
 import type { SessionRegistry } from "./session-registry.js";
-
 export interface SessionServiceCallbacks {
   readonly getStreamEpoch?: () => number;
   readonly onActingPrimaryPromoted?: (session: ClientSessionRecord) => void;
@@ -41,313 +45,50 @@ export class SessionService implements SessionServicePort {
   private activePrimaryToken: string | null = null;
   private pendingGracePrimaryToken: string | null = null;
   private readonly tokenLastRole = new Map<string, SessionRole>();
+  private readonly kernel: SessionAuthKernel;
 
   // Spec: docs/specs/02-session-multidisplay.md#2.1
   constructor(deps: SessionServiceDeps) {
     this.deps = deps;
+    this.kernel = {
+      deps,
+      activePrimaryToken: () => this.activePrimaryToken,
+      setActivePrimaryToken: (value) => {
+        this.activePrimaryToken = value;
+      },
+      pendingGracePrimaryToken: () => this.pendingGracePrimaryToken,
+      setPendingGracePrimaryToken: (value) => {
+        this.pendingGracePrimaryToken = value;
+      },
+      setTokenLastRole: (token, role) => {
+        this.tokenLastRole.set(token, role);
+      },
+      lastRole: (token) => this.tokenLastRole.get(token),
+      revokeAndForgetToken: (token) => this.revokeAndForgetToken(token),
+    };
   }
 
-  // Spec: docs/specs/02-session-multidisplay.md#2.2
-  async authenticatePrimaryPin(
+  authenticatePrimaryPin(
     transport: SessionTransportPort,
     pin: string,
   ): Promise<SessionAuthOutcome> {
-    let token: string;
-    const currentSettings = this.deps.settings.getCurrent();
-    if (!currentSettings.isSetupCompleted) {
-      const lockoutStatus = this.deps.auth.getLockoutStatus();
-      if (lockoutStatus.isLocked) {
-        return {
-          ok: false,
-          closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-          reason: "LOCKED",
-          remainingAttempts: 0,
-        };
-      }
-      if (!isValidPin(pin)) {
-        return {
-          ok: false,
-          closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-          reason: "INVALID_PIN",
-          remainingAttempts: lockoutStatus.remainingAttempts,
-        };
-      }
-      const pinHash = await this.deps.auth.hashPin(pin);
-      await this.deps.settings.completeSetup({
-        pinHash,
-        timezone: currentSettings.timezone,
-      });
-      await this.deps.auth.resetLockout();
-      token = this.deps.auth.issueToken("PRIMARY").token;
-    } else {
-      const result = await this.deps.auth.verifyPin(pin, "PRIMARY");
-      if (!result.ok) {
-        return {
-          ok: false,
-          closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-          reason: result.reason,
-          remainingAttempts: result.remainingAttempts,
-        };
-      }
-      token = result.token;
-    }
-
-    this.deps.registry.cancelReloadGrace();
-    if (this.pendingGracePrimaryToken !== null) {
-      this.revokeAndForgetToken(this.pendingGracePrimaryToken);
-      this.pendingGracePrimaryToken = null;
-    }
-
-    let displacedSessionId: SessionConnectionId | undefined;
-    let demotedActingPrimaryId: SessionConnectionId | undefined;
-    let requiresDualEncoderReset = false;
-
-    const authority = this.deps.registry.getPrimaryAuthority();
-    if (authority !== null) {
-      if (authority.role === "PRIMARY") {
-        displacedSessionId = authority.id;
-        // Remove from registry before closing so async socket close does not trigger disconnect promotion.
-        this.deps.registry.remove(authority.id);
-        this.revokeAndForgetToken(authority.token);
-        authority.transport.sendBinary(
-          encodeServerControlFrame({
-            type: "SESSION_CONFLICT",
-            reason: "Replaced by new primary login",
-          }),
-        );
-        authority.transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Replaced by new primary login");
-      } else if (authority.role === "ACTING_PRIMARY") {
-        demotedActingPrimaryId = authority.id;
-        requiresDualEncoderReset = true;
-        this.deps.registry.updateRole(authority.id, "SECONDARY_STREAMING");
-        this.tokenLastRole.set(authority.token, "SECONDARY_STREAMING");
-      }
-    }
-
-    if (this.activePrimaryToken !== null && this.activePrimaryToken !== token) {
-      this.revokeAndForgetToken(this.activePrimaryToken);
-    }
-
-    const session: ClientSessionRecord = {
-      id: transport.id,
-      token,
-      role: "PRIMARY",
-      transport,
-      connectedAtMs: this.deps.clock.nowMs(),
-    };
-    this.deps.registry.register(session);
-    this.activePrimaryToken = token;
-    this.tokenLastRole.set(token, "PRIMARY");
-    this.deps.registry.clearPrimaryFeedback();
-
-    return {
-      ok: true,
-      session,
-      displacedSessionId,
-      demotedActingPrimaryId,
-      requiresDualEncoderReset,
-    };
+    return authenticatePrimaryPin(this.kernel, transport, pin);
   }
 
-  // Spec: docs/specs/02-session-multidisplay.md#2.2
-  async authenticateSecondaryPin(
+  authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,
     _preferStandby?: boolean,
   ): Promise<SessionAuthOutcome> {
-    const result = await this.deps.auth.verifyPin(pin, "SECONDARY_STREAMING");
-    if (!result.ok) {
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-        reason: result.reason,
-        remainingAttempts: result.remainingAttempts,
-      };
-    }
-
-    const authority = this.deps.registry.getPrimaryAuthority();
-    if (authority?.role === "ACTING_PRIMARY") {
-      this.deps.auth.revokeToken(result.token);
-      transport.sendBinary(
-        encodeServerControlFrame({
-          type: "SESSION_CONFLICT",
-          reason: "Acting primary is currently active",
-        }),
-      );
-      transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Acting primary is currently active");
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.SESSION_CONFLICT,
-        reason: "ACTING_PRIMARY_ACTIVE",
-      };
-    }
-
-    const role: SessionRole =
-      authority?.role === "PRIMARY" ? "SECONDARY_STREAMING" : "SECONDARY_STANDBY";
-    const session: ClientSessionRecord = {
-      id: transport.id,
-      token: result.token,
-      role,
-      transport,
-      connectedAtMs: this.deps.clock.nowMs(),
-    };
-    this.deps.registry.register(session);
-    this.tokenLastRole.set(result.token, role);
-
-    return {
-      ok: true,
-      session,
-      requiresDualEncoderReset: false,
-    };
+    return authenticateSecondaryPin(this.kernel, transport, pin, _preferStandby);
   }
 
-  // Spec: docs/specs/02-session-multidisplay.md#2.2
-  async authenticateToken(
+  authenticateToken(
     transport: SessionTransportPort,
     token: string,
     pipelineRunning: boolean,
   ): Promise<SessionAuthOutcome> {
-    const tokenRecord = this.deps.auth.verifyToken(token);
-    if (tokenRecord === null) {
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-        reason: "INVALID_TOKEN",
-      };
-    }
-
-    const sameTokenSessions = this.deps.registry.findByToken(token);
-    if (sameTokenSessions.length > 0) {
-      const inheritedRole = sameTokenSessions[0]?.role ?? tokenRecord.role;
-      const displacedSessionId = sameTokenSessions[0]?.id;
-      for (const oldSession of sameTokenSessions) {
-        this.deps.registry.remove(oldSession.id);
-        oldSession.transport.close(
-          WS_CLOSE_CODE.SESSION_SUPERSEDED,
-          "Replaced by reconnection with same token",
-        );
-      }
-      if (inheritedRole === "PRIMARY") {
-        this.deps.registry.cancelReloadGrace();
-        if (this.pendingGracePrimaryToken === token) {
-          this.pendingGracePrimaryToken = null;
-        }
-        this.activePrimaryToken = token;
-      }
-      const session: ClientSessionRecord = {
-        id: transport.id,
-        token,
-        role: inheritedRole,
-        transport,
-        connectedAtMs: this.deps.clock.nowMs(),
-      };
-      this.deps.registry.register(session);
-      this.tokenLastRole.set(token, inheritedRole);
-      return {
-        ok: true,
-        session,
-        displacedSessionId,
-        requiresDualEncoderReset: false,
-      };
-    }
-
-    const authority = this.deps.registry.getPrimaryAuthority();
-    if (tokenRecord.role === "PRIMARY") {
-      const hasDifferentAuthority = authority !== null && authority.token !== token;
-      const hasDifferentGraceToken =
-        this.deps.registry.isReloadGraceActive() &&
-        this.pendingGracePrimaryToken !== null &&
-        this.pendingGracePrimaryToken !== token;
-      const hasDifferentActiveSessionWithSecondaries =
-        this.activePrimaryToken !== null &&
-        this.activePrimaryToken !== token &&
-        this.deps.registry.getStreamingSecondaries().length > 0;
-
-      if (
-        hasDifferentAuthority ||
-        hasDifferentGraceToken ||
-        hasDifferentActiveSessionWithSecondaries
-      ) {
-        transport.sendBinary(
-          encodeServerControlFrame({
-            type: "SESSION_CONFLICT",
-            reason: "Another primary session is active",
-          }),
-        );
-        transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Another primary session is active");
-        return {
-          ok: false,
-          closeCode: WS_CLOSE_CODE.SESSION_CONFLICT,
-          reason: "SESSION_CONFLICT",
-        };
-      }
-
-      if (this.deps.registry.isReloadGraceActive() && this.pendingGracePrimaryToken === token) {
-        this.deps.registry.cancelReloadGrace();
-        this.pendingGracePrimaryToken = null;
-      }
-
-      const session: ClientSessionRecord = {
-        id: transport.id,
-        token,
-        role: "PRIMARY",
-        transport,
-        connectedAtMs: this.deps.clock.nowMs(),
-      };
-      this.deps.registry.register(session);
-      this.activePrimaryToken = token;
-      this.tokenLastRole.set(token, "PRIMARY");
-      return {
-        ok: true,
-        session,
-        requiresDualEncoderReset: false,
-      };
-    }
-
-    const lastRole = this.tokenLastRole.get(token);
-    let role: SessionRole;
-    if (authority?.role === "PRIMARY") {
-      role = "SECONDARY_STREAMING";
-    } else if (authority?.role === "ACTING_PRIMARY") {
-      if (lastRole === "SECONDARY_STREAMING" && pipelineRunning) {
-        role = "SECONDARY_STREAMING";
-      } else {
-        transport.sendBinary(
-          encodeServerControlFrame({
-            type: "SESSION_CONFLICT",
-            reason: "Acting primary is currently active",
-          }),
-        );
-        transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Acting primary is currently active");
-        return {
-          ok: false,
-          closeCode: WS_CLOSE_CODE.SESSION_CONFLICT,
-          reason: "ACTING_PRIMARY_ACTIVE",
-        };
-      }
-    } else if (lastRole === "ACTING_PRIMARY" && pipelineRunning) {
-      role = "ACTING_PRIMARY";
-    } else if (lastRole === "SECONDARY_STANDBY" || !pipelineRunning) {
-      role = "SECONDARY_STANDBY";
-    } else {
-      role = "SECONDARY_STREAMING";
-    }
-
-    const session: ClientSessionRecord = {
-      id: transport.id,
-      token,
-      role,
-      transport,
-      connectedAtMs: this.deps.clock.nowMs(),
-    };
-    this.deps.registry.register(session);
-    this.tokenLastRole.set(token, role);
-
-    return {
-      ok: true,
-      session,
-      requiresDualEncoderReset: false,
-    };
+    return authenticateToken(this.kernel, transport, token, pipelineRunning);
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.3
