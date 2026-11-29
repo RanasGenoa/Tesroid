@@ -32,6 +32,7 @@ import type {
   EncoderControlPort,
   EncoderPacketListener,
 } from "../../src/domains/encoder/ports.js";
+import type { SessionTransportPort } from "../../src/domains/session/ports.js";
 import { SERVER_ENV_DEFAULTS, type ServerEnvConfig } from "../../src/infra/env.js";
 import { createHttpServer } from "../../src/interfaces/http/server.js";
 import { FakeClock, FakeGpuHardwareProbe, FakeProcessRunner } from "../helpers/fakes.js";
@@ -481,6 +482,41 @@ describe("Integration: Session, Power & Stream Reset", () => {
           headers: { authorization: `Bearer ${authOk.token}` },
         });
         expect(settings.statusCode).toBe(200);
+      } finally {
+        await harness.cleanup();
+      }
+    });
+    it("Spec 01 AC-11: ignores a second auth frame dispatched concurrently before session registration (non-chained caller)", async () => {
+      const harness = await startHarness();
+      try {
+        // gateway の per-connection 直列化を迂回する呼び出し元（将来の再接続仕様・送信側バグ）を再現する。
+        const controlFrames: ServerControlMessage[] = [];
+        let closeCode: number | null = null;
+        const transport: SessionTransportPort = {
+          id: "race-conn",
+          sendBinary: (data) => {
+            if (data[0] === CHANNEL_ID.CONTROL_RESPONSE) {
+              controlFrames.push(decodeServerControlFrame(data));
+            }
+          },
+          getBufferedAmount: () => 0,
+          close: (code) => {
+            closeCode = code;
+          },
+        };
+
+        harness.container.coordinator.handleWsOpen(transport);
+        const authFrame = encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" });
+        // 同一接続へセッション確立前に認証フレームを 2 枚、連続投入する（await を挟まない二重到着）。
+        const first = harness.container.coordinator.handleWsBinaryMessage("race-conn", authFrame);
+        const second = harness.container.coordinator.handleWsBinaryMessage("race-conn", authFrame);
+        await Promise.all([first, second]);
+
+        const authOk = controlFrames.filter((msg) => msg.type === "AUTH_OK");
+        expect(authOk).toHaveLength(1);
+        // 2 枚目の認証による自己衝突（SESSION_CONFLICT + 4009）は発生しない。
+        expect(controlFrames.some((msg) => msg.type === "SESSION_CONFLICT")).toBe(false);
+        expect(closeCode).toBeNull();
       } finally {
         await harness.cleanup();
       }

@@ -52,6 +52,8 @@ export interface WsHandlersDeps {
 
 export class WsHandlers {
   private readonly pendingTransports = new Map<SessionConnectionId, SessionTransportPort>();
+  // 認証は await を伴うため、セッション登録完了前の同一接続 2 枚目フレームも遮断する（仕様 01 AC-11 の直列性保証）。
+  private readonly authInFlight = new Set<SessionConnectionId>();
 
   constructor(private readonly deps: WsHandlersDeps) {}
 
@@ -164,6 +166,7 @@ export class WsHandlers {
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   handleClose(connectionId: SessionConnectionId, closeCode: number): void {
     this.pendingTransports.delete(connectionId);
+    this.authInFlight.delete(connectionId);
     if (this.deps.session.getSession(connectionId) === null) {
       return;
     }
@@ -176,6 +179,7 @@ export class WsHandlers {
 
   clearPendingTransports(): void {
     this.pendingTransports.clear();
+    this.authInFlight.clear();
   }
 
   private async handleTelemetryPayload(payload: Uint8Array): Promise<void> {
@@ -221,6 +225,10 @@ export class WsHandlers {
     if (this.deps.session.getSession(connectionId) !== null) {
       return;
     }
+    // 認証処理中の同一接続フレームは、登録完了前でも同一ガードで遮断する（仕様 01 AC-11）。
+    if (this.authInFlight.has(connectionId)) {
+      return;
+    }
 
     const transport = this.pendingTransports.get(connectionId);
     if (transport === undefined) {
@@ -234,88 +242,93 @@ export class WsHandlers {
       return;
     }
 
-    const powerState = this.deps.power.getStatus().state;
-    const pipelineRunning =
-      powerState === "ACTIVE" || powerState === "BUFFER_HOLD" || powerState === "STARTING";
+    this.authInFlight.add(connectionId);
+    try {
+      const powerState = this.deps.power.getStatus().state;
+      const pipelineRunning =
+        powerState === "ACTIVE" || powerState === "BUFFER_HOLD" || powerState === "STARTING";
 
-    let outcome: SessionAuthOutcome;
-    switch (authPayload.kind) {
-      case "PRIMARY_PIN":
-        outcome = await this.deps.session.authenticatePrimaryPin(transport, authPayload.pin);
-        break;
-      case "SECONDARY_PIN":
-        outcome = await this.deps.session.authenticateSecondaryPin(transport, authPayload.pin);
-        break;
-      case "TOKEN":
-        outcome = await this.deps.session.authenticateToken(
-          transport,
-          authPayload.token,
-          pipelineRunning,
-        );
-    }
-
-    if (!outcome.ok) {
-      if (outcome.closeCode !== WS_CLOSE_CODE.SESSION_CONFLICT) {
-        transport.sendBinary(
-          encodeServerControlFrame({
-            type: "AUTH_FAILED",
-            reason: outcome.reason,
-            remainingAttempts: outcome.remainingAttempts ?? 0,
-          }),
-        );
+      let outcome: SessionAuthOutcome;
+      switch (authPayload.kind) {
+        case "PRIMARY_PIN":
+          outcome = await this.deps.session.authenticatePrimaryPin(transport, authPayload.pin);
+          break;
+        case "SECONDARY_PIN":
+          outcome = await this.deps.session.authenticateSecondaryPin(transport, authPayload.pin);
+          break;
+        case "TOKEN":
+          outcome = await this.deps.session.authenticateToken(
+            transport,
+            authPayload.token,
+            pipelineRunning,
+          );
       }
-      return;
-    }
 
-    this.pendingTransports.delete(connectionId);
-
-    if (outcome.requiresDualEncoderReset) {
-      const newEpoch = await this.deps.resetDualEncoderPipeline();
-      this.deps.streaming.handleStreamReset(newEpoch);
-      if (outcome.demotedActingPrimaryId !== undefined) {
-        const demoted = this.deps.session.getSession(outcome.demotedActingPrimaryId);
-        demoted?.transport.sendBinary(
-          encodeServerControlFrame({
-            type: "SESSION_ROLE_CHANGED",
-            role: "SECONDARY_STREAMING",
-            streamEpoch: newEpoch,
-          }),
-        );
+      if (!outcome.ok) {
+        if (outcome.closeCode !== WS_CLOSE_CODE.SESSION_CONFLICT) {
+          transport.sendBinary(
+            encodeServerControlFrame({
+              type: "AUTH_FAILED",
+              reason: outcome.reason,
+              remainingAttempts: outcome.remainingAttempts ?? 0,
+            }),
+          );
+        }
+        return;
       }
-    }
 
-    const isPrimaryAuthorityRole =
-      outcome.session.role === "PRIMARY" || outcome.session.role === "ACTING_PRIMARY";
-    // 裁定 3: preserveBufferHold / PrimaryConnectMode 判定は transport 配線と密着するため app に残留。
-    const preserveBufferHold =
-      authPayload.kind === "TOKEN" &&
-      isPrimaryAuthorityRole &&
-      !outcome.requiresDualEncoderReset &&
-      outcome.displacedSessionId === undefined;
-    const connectMode: PrimaryConnectMode = preserveBufferHold ? "RECONNECT" : "NEW_SESSION";
+      this.pendingTransports.delete(connectionId);
 
-    if (isPrimaryAuthorityRole) {
-      await this.deps.power.onPrimaryConnected(connectMode);
-    }
+      if (outcome.requiresDualEncoderReset) {
+        const newEpoch = await this.deps.resetDualEncoderPipeline();
+        this.deps.streaming.handleStreamReset(newEpoch);
+        if (outcome.demotedActingPrimaryId !== undefined) {
+          const demoted = this.deps.session.getSession(outcome.demotedActingPrimaryId);
+          demoted?.transport.sendBinary(
+            encodeServerControlFrame({
+              type: "SESSION_ROLE_CHANGED",
+              role: "SECONDARY_STREAMING",
+              streamEpoch: newEpoch,
+            }),
+          );
+        }
+      }
 
-    const activeEpoch = this.deps.getCurrentEpoch();
-    const currentPowerState = this.deps.power.getStatus().state;
-    outcome.session.transport.sendBinary(
-      encodeServerControlFrame({
-        type: "AUTH_OK",
-        role: outcome.session.role,
-        streamEpoch: activeEpoch,
-        token: outcome.session.token,
-        settings: toPublicSettings(this.deps.settings.getCurrent()),
-        powerState: currentPowerState,
-      }),
-    );
+      const isPrimaryAuthorityRole =
+        outcome.session.role === "PRIMARY" || outcome.session.role === "ACTING_PRIMARY";
+      // 裁定 3: preserveBufferHold / PrimaryConnectMode 判定は transport 配線と密着するため app に残留。
+      const preserveBufferHold =
+        authPayload.kind === "TOKEN" &&
+        isPrimaryAuthorityRole &&
+        !outcome.requiresDualEncoderReset &&
+        outcome.displacedSessionId === undefined;
+      const connectMode: PrimaryConnectMode = preserveBufferHold ? "RECONNECT" : "NEW_SESSION";
 
-    if (outcome.session.role !== "SECONDARY_STANDBY") {
-      const lastAckPtsUs = preserveBufferHold
-        ? this.deps.session.getPrimaryConfirmedPtsUs(activeEpoch)
-        : null;
-      this.deps.streaming.handleSessionActivated(outcome.session.id, activeEpoch, lastAckPtsUs);
+      if (isPrimaryAuthorityRole) {
+        await this.deps.power.onPrimaryConnected(connectMode);
+      }
+
+      const activeEpoch = this.deps.getCurrentEpoch();
+      const currentPowerState = this.deps.power.getStatus().state;
+      outcome.session.transport.sendBinary(
+        encodeServerControlFrame({
+          type: "AUTH_OK",
+          role: outcome.session.role,
+          streamEpoch: activeEpoch,
+          token: outcome.session.token,
+          settings: toPublicSettings(this.deps.settings.getCurrent()),
+          powerState: currentPowerState,
+        }),
+      );
+
+      if (outcome.session.role !== "SECONDARY_STANDBY") {
+        const lastAckPtsUs = preserveBufferHold
+          ? this.deps.session.getPrimaryConfirmedPtsUs(activeEpoch)
+          : null;
+        this.deps.streaming.handleSessionActivated(outcome.session.id, activeEpoch, lastAckPtsUs);
+      }
+    } finally {
+      this.authInFlight.delete(connectionId);
     }
   }
 
