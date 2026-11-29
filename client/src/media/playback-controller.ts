@@ -187,7 +187,7 @@ export class PlaybackController implements PlaybackControllerPort {
         this.lastRenderedAtMs = nowMs;
         this.lastRenderedPtsUs = ptsUs;
         this.syncClock.recordFrameRendered(ptsUs, nowMs);
-        // 音声先走り保持の基準を毎描画で更新する（仕様 04 §2.2）。
+        // 音声先走り保持の基準を毎描画で更新する（仕様 04 AC-14）。
         this.audioPlayer.setVideoProgressPtsUs(ptsUs);
         this.renderedTimestampsMs.push(nowMs);
         pruneFpsWindow(this.renderedTimestampsMs, nowMs);

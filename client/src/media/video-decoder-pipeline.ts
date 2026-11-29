@@ -101,7 +101,7 @@ export class VideoDecoderPipeline {
   private resetSequence = 0;
   private decoder: VideoDecoderAdapter | null = null;
   private configured = false;
-  // 入力 PTS → key フラグの対応。デコーダ出力の GOP 境界判定にのみ用いる（仕様 04 §2.1）。
+  // 入力 PTS → key フラグの対応。デコーダ出力の GOP 境界判定にのみ用いる（仕様 04 AC-13）。
   private readonly pendingKeyFlags = new Map<number, boolean>();
   private disposed = false;
   private lastConfigBytes: Uint8Array | null = null;

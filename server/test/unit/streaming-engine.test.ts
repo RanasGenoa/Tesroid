@@ -328,8 +328,8 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.dispose();
     });
   });
-  describe("Spec 03 §2.1 リングバッファ保持と退避", () => {
-    it("Spec 03 §2.1: retains 60s / 48 MiB in ring buffer with separate CONFIG slots and evicts oldest complete GOP + preceding audio while protecting active GOP", () => {
+  describe("Spec 03 AC-16 リングバッファ保持と GOP 単位退避", () => {
+    it("Spec 03 AC-16: retains 60s / 48 MiB in ring buffer with separate CONFIG slots and evicts oldest complete GOP + preceding audio while protecting active GOP", () => {
       const rb = new MediaRingBuffer({ maxSeconds: 60, maxBytes: 1_000 });
 
       const vConfig = {

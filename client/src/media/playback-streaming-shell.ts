@@ -31,7 +31,7 @@ export function dispatchStreamingEvent(k: PlaybackRuntimeKernel, event: Streamin
       break;
     case "LIVE":
       if (prevQueueKind !== "LIVE") {
-        // 仕様 04 §2.1: LIVE 復帰は蓄積内最新キーフレームへの live-jump flush。以降の GOP は LIVE キューへ継承する。
+        // 仕様 04 AC-13: LIVE 復帰は蓄積内最新キーフレームへの live-jump flush。以降の GOP は LIVE キューへ継承する。
         const flushed = k.catchupQueue().liveJumpToLatestKeyframe();
         if (flushed > 0) {
           k.noteDroppedFrames(flushed);

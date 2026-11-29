@@ -1585,8 +1585,8 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       expect(e3.waitMs).toBeLessThan(e2.waitMs);
     });
   });
-  describe("Spec 04 §2.1 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush", () => {
-    it("仕様 04 §2.1: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
+  describe("Spec 04 AC-13 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush", () => {
+    it("仕様 04 AC-13: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
       const pushFrame = (q: CatchupVideoQueue, ptsUs: number, isKeyframe: boolean) => {
         q.push({
           streamEpoch: 1,
@@ -1635,8 +1635,8 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       expect(noKey.getMetrics().count).toBe(0);
     });
   });
-  describe("Spec 04 §2.2 音声先走り保持と stale 一括破棄", () => {
-    it("仕様 04 §2.2: 音声は映像進行より 8 s 超先行して再生スケジュールされず、stale 破棄は再生地点より 1.5 s 超遅れた断片を起点に再生地点+60 ms まで一括で起きる（≤1.5 s では絶対に破棄しない）", async () => {
+  describe("Spec 04 AC-14 音声先走り保持と stale 一括破棄", () => {
+    it("仕様 04 AC-14: 音声は映像進行より 8 s 超先行して再生スケジュールされず、stale 破棄は再生地点より 1.5 s 超遅れた断片を起点に再生地点+60 ms まで一括で起きる（≤1.5 s では絶対に破棄しない）", async () => {
       const clock = new FakeClock(0);
       const harness = new FakeAudioContextHarness();
       const factory = new FakeAudioDecoderFactory();
