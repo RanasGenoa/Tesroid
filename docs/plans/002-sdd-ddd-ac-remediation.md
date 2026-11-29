@@ -28,6 +28,7 @@
 | **Phase 3** | `docs/domain-models-client-and-media` | フル DDD 設計 | `docs/domain/client-state.md`, `client-media.md`, `streaming.md` | 肥大コンテキストの集約・不変条件・スライス分割設計を文書化し合意取得 |
 | **Phase 4** | `refactor/split-client-app-store` | コード分割 | `client/src/state/app-store.ts`（1,615 行） | 400 行以下の責務別スライス／コントローラへ分割（外部公開 API・全テスト不変） |
 | **Phase 5** | `refactor/split-audio-player-and-coordinator` | コード分割 | `client/src/media/audio-player.ts`（788 行）, `server/src/app/coordinator.ts`（821 行） | `audio-player` の boolean 7 個を明示状態ユニオン化＋責務分離、`coordinator` を薄い配線へ整理 |
+| **Phase 5C** | `refactor/split-streaming-controller-5c` | コード分割 | `server/src/domains/streaming/streaming-controller.ts`（723 行） | 集約ルートを facade 400 行以下＋域内スライスへ分割（公開 API・バレル・全テスト不変） |
 | **Phase 6** | `refactor/split-validation-and-encoder-service` | コード分割 | `shared/src/settings/validation.ts`（788 行）, `server/src/domains/encoder/encoder-service.ts`（741 行） | §4 進捗確認で検出された計画外 500 行超 2 ファイルを 500 行以下へ分割（オーナー指示: 都合の良いタイミングで実施） |
 
 ---
@@ -117,8 +118,24 @@ Phase 3 の `docs/domain/client-state.md` に基づき、外部公開インタ�
 ### Phase 5: `audio-player.ts` の状態明確化と `coordinator.ts` の薄型化（振る舞い不変）
 Phase 3 の設計に基づき、以下を個別に実施する（規模が大きければ 5A / 5B に PR 分割）。
 
-- [ ] **5A (`client/src/media/audio-player.ts`)**: 7 個の独立 boolean フィールドを排他的ライフサイクル状態（例: `UNCONFIGURED | READY | PLAYING | HOLDING_FOR_VIDEO | MUTED | DISPOSED`）と最小限の設定値へ整理し、スケジューリング純粋計算を分離
-- [ ] **5B (`server/src/app/coordinator.ts`)**: 821 行のうちドメイン判断（Hold 遷移条件・WS バイナリ種別ごとの処理等）を該当ドメイン／薄いハンドラモジュールへ委譲し、配線層を 400 行以下へスリム化
+- [x] **5A (`client/src/media/audio-player.ts`)**: 7 個の独立 boolean フィールドを排他的ライフサイクル状態（例: `UNCONFIGURED | READY | PLAYING | HOLDING_FOR_VIDEO | MUTED | DISPOSED`）と最小限の設定値へ整理し、スケジューリング純粋計算を分離
+- [x] **5B (`server/src/app/coordinator.ts`)**: 821 行のうちドメイン判断（Hold 遷移条件・WS バイナリ種別ごとの処理等）を該当ドメイン／薄いハンドラモジュールへ委譲し、配線層を 400 行以下へスリム化
+
+### Phase 5C: `server/src/domains/streaming/streaming-controller.ts`（723 行）の責務分割（振る舞い不変）
+Phase 3 `docs/domain/streaming.md` §1/§4 に基づき、集約ルートを薄い facade + 域内スライスへ整理する（裁定 5〜7 は 2026-11-29 追記・§7 確定済み）。`StreamingControlPort` 公開 API、`domains/streaming/index.ts` バレル、全テストは無変更。
+
+**分割案（オーナー承認済み 2026-11-29）**:
+- `streaming-controller.ts`: 集約ルート（`StreamingState` 唯一保持、単一遷移関数 effects 実行シェル、`interactionTimer`、`dispose` / `clearBufferAndQueues` の固定順序 fan-out、スライス配線）
+- `streaming-kernel.ts`: スライス間狭い中介契約 `ControllerCore` + `ClientBufferSnapshot` / `toPrimaryPlaybackMode`
+- `slice-ingest.ts`: メディア投入とキュー選択・LIVE GOP ドロップ分岐
+- `slice-feedback.ts`: PRIMARY フィードバックと占有率評価。`lastClientBuffers` 唯一所有（裁定 7）
+- `slice-join-catchup.ts`: セッション参加配送と CATCHUP 排水
+- `slice-control-frames.ts`: 制御フレーム生成と配信セッション fan-out
+- `hysteresis-registry.ts`: `socketHysteresis` Map と settings 購読の唯一所有（裁定 6）
+
+**チェックリスト**:
+- [x] 整形後に facade 400 行以下・全ファイル 450 行以下
+- [x] テスト件数ベースライン一致（30 files / 197 tests）で全 PASS
 
 ### Phase 6: 計画外 500 行超 2 ファイルの分割（振る舞い不変・オーナー指示 2026-11-29）
 §4 進捗確認（2026-11-29）で検出された、監査レポート列挙に漏れていた 2 ファイル。オーナー指示は「都合の良いタイミングで修正（忘却禁止）」。Phase 5 と同様にドメイン設計先行（必要なら `docs/domain/` 追記）で実施する。
