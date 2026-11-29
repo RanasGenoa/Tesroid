@@ -1,38 +1,44 @@
 import { el } from "./dom.js";
 
-export interface TouchPickerOption {
+// 選択肢の値は文字列・数値（固定段階の数値設定を含む）を型で直結する（AGENTS.md §3.1 の TS 規律）。
+export type PickerValue = string | number;
+
+export interface TouchPickerOption<T extends PickerValue = string> {
   readonly label: string;
-  readonly value: string;
+  readonly value: T;
 }
 
-export interface TouchPickerRequest {
+export interface TouchPickerRequest<T extends PickerValue = string> {
   readonly title: string;
   // data-testid プレフィックス。ピッカー自体は `picker-<testid>` で検索可能になる。
   readonly testid: string;
-  readonly options: readonly TouchPickerOption[];
-  readonly selectedValue: string;
+  readonly options: readonly TouchPickerOption<T>[];
+  readonly selectedValue: T;
 }
 
-export interface TouchPickerHandle {
-  readonly closed: Promise<string | null>;
+export interface TouchPickerHandle<T extends PickerValue = string> {
+  readonly closed: Promise<T | null>;
   dismiss(): void;
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.4 / #3
 // ネイティブ select のポップアップは車載タッチで即閉じとなり操作不能なため、
 // 選択肢一覧は document.body に固定配置する（モーダルの再描画でも消えない）。
-export function openTouchPicker(doc: Document, request: TouchPickerRequest): TouchPickerHandle {
+export function openTouchPicker<T extends PickerValue = string>(
+  doc: Document,
+  request: TouchPickerRequest<T>,
+): TouchPickerHandle<T> {
   const backdrop = el(doc, "div", {
     className: "picker-backdrop",
     attrs: { "data-testid": `picker-${request.testid}` },
   });
 
-  let settle: (value: string | null) => void = () => {};
-  const closed = new Promise<string | null>((resolve) => {
+  let settle: (value: T | null) => void = () => {};
+  const closed = new Promise<T | null>((resolve) => {
     settle = resolve;
   });
   let settled = false;
-  const finish = (value: string | null): void => {
+  const finish = (value: T | null): void => {
     if (settled) {
       return;
     }
@@ -57,7 +63,7 @@ export function openTouchPicker(doc: Document, request: TouchPickerRequest): Tou
           ? "picker-option picker-option--current"
           : "picker-option",
       text: option.label,
-      attrs: { type: "button", "data-option-value": option.value },
+      attrs: { type: "button", "data-option-value": String(option.value) },
     });
     row.addEventListener("click", () => finish(option.value));
     panel.appendChild(row);
@@ -71,9 +77,9 @@ export function openTouchPicker(doc: Document, request: TouchPickerRequest): Tou
 // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-06) — 開いてもよいピッカーは常に単一。
 // view の unmount・ルート離脱時に dismiss() で body 残留を構造的に防ぐ。
 export class TouchPickerHost {
-  private active: TouchPickerHandle | null = null;
+  private active: TouchPickerHandle<PickerValue> | null = null;
 
-  open(doc: Document, request: TouchPickerRequest): Promise<string | null> {
+  open<T extends PickerValue>(doc: Document, request: TouchPickerRequest<T>): Promise<T | null> {
     this.dismiss();
     const handle = openTouchPicker(doc, request);
     this.active = handle;

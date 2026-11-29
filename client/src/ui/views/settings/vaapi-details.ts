@@ -24,15 +24,15 @@ export function renderVaapiDetails(
           doc,
           "settings-vaapi-compression",
           "VAAPI 圧縮優先度 (1=高速〜7=高圧縮)",
-          [1, 2, 3, 4, 5, 6, 7].map((level) => ({ label: String(level), value: String(level) })),
-          String(draft.vaapiCompressionLevel),
+          [1, 2, 3, 4, 5, 6, 7].map((level) => ({ label: String(level), value: level })),
+          draft.vaapiCompressionLevel,
         )
         .then((value) => {
           if (value === null) {
             return;
           }
-          draft.vaapiCompressionLevel = Number(value);
-          compressionControl.textContent = value;
+          draft.vaapiCompressionLevel = value;
+          compressionControl.textContent = String(value);
         });
     },
   );

@@ -132,16 +132,16 @@ export function renderGeneralTab(
           "ブラウザ表示拡大率",
           DISPLAY_SCALE_UI_OPTIONS.map((scale) => ({
             label: displayScaleLabel(scale),
-            value: String(scale),
+            value: scale,
           })),
-          String(draft.displayScale),
+          draft.displayScale,
         )
         .then((value) => {
           if (value === null) {
             return;
           }
-          draft.displayScale = Number(value);
-          void ctx.store.saveSettings({ stream: { displayScale: Number(value) } });
+          draft.displayScale = value;
+          void ctx.store.saveSettings({ stream: { displayScale: value } });
         });
     },
   );
@@ -164,16 +164,16 @@ export function renderGeneralTab(
           "先行バッファ深度",
           TARGET_BUFFER_MS_OPTIONS.map((ms) => ({
             label: targetBufferLabel(ms),
-            value: String(ms),
+            value: ms,
           })),
-          String(draft.targetBufferMs),
+          draft.targetBufferMs,
         )
         .then((value) => {
           if (value === null) {
             return;
           }
-          draft.targetBufferMs = Number(value);
-          void ctx.store.saveSettings({ stream: { targetBufferMs: Number(value) } });
+          draft.targetBufferMs = value;
+          void ctx.store.saveSettings({ stream: { targetBufferMs: value } });
         });
     },
   );
@@ -196,16 +196,16 @@ export function renderGeneralTab(
           "音声ビットレート",
           AUDIO_BITRATE_OPTIONS.map((bps) => ({
             label: audioBitrateLabel(bps),
-            value: String(bps),
+            value: bps,
           })),
-          String(draft.audioBitrate),
+          draft.audioBitrate,
         )
         .then((value) => {
           if (value === null) {
             return;
           }
-          draft.audioBitrate = Number(value);
-          void ctx.store.saveSettings({ stream: { audioBitrate: Number(value) } });
+          draft.audioBitrate = value;
+          void ctx.store.saveSettings({ stream: { audioBitrate: value } });
         });
     },
   );
@@ -265,8 +265,8 @@ export function renderGeneralTab(
           if (value === null) {
             return;
           }
-          draft.preset = value as VideoPerformancePreset;
-          void ctx.store.saveSettings({ stream: { preset: value as VideoPerformancePreset } });
+          draft.preset = value;
+          void ctx.store.saveSettings({ stream: { preset: value } });
           ctx.rerender();
         });
     },
@@ -330,9 +330,9 @@ export function renderGeneralTab(
           if (value === null) {
             return;
           }
-          draft.clientProfileActive = value as ClientProfileName;
+          draft.clientProfileActive = value;
           void ctx.store.saveSettings({
-            stream: { clientProfile: { active: value as ClientProfileName } },
+            stream: { clientProfile: { active: value } },
           });
           ctx.rerender();
         });
