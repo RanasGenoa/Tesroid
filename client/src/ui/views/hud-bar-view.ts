@@ -1,46 +1,19 @@
-import {
-  addFavorite,
-  DEFAULT_STREAM_SETTINGS,
-  type FavoriteItem,
-  type SpecialKey,
-} from "@tesroid/shared";
+import { addFavorite, DEFAULT_STREAM_SETTINGS, type FavoriteItem } from "@tesroid/shared";
 import {
   type AppState,
   type AppStore,
-  buildYouTubeSearchUrl,
   formatBitrateLabel,
   formatHudModeLabel,
   type HudDrawerState,
   isPrimaryAuthorityRole,
-  type SignalQualityLevel,
 } from "../../state/index.js";
 import { el, getDoc, iconButton, touchButton } from "../dom.js";
-import { escapeHtml } from "../escape.js";
 import { showToast } from "../toast-view.js";
-
-function signalBarsActiveCount(level: SignalQualityLevel): number {
-  switch (level) {
-    case "good":
-      return 4;
-    case "degraded":
-      return 2;
-    case "stall":
-    case "reconnecting":
-      return 1;
-    case "disconnected":
-      return 0;
-  }
-}
-
-function formatSignalText(state: AppState): string {
-  if (state.wsStatus === "DISCONNECTED" || state.wsStatus === "TERMINAL_CLOSED") {
-    return "切断";
-  }
-  if (state.wsStatus === "CONNECTING" || state.hud.rttMs === null) {
-    return "接続中";
-  }
-  return `${Math.round(state.hud.rttMs)}ms`;
-}
+import type { HudBarKernel } from "./hud-bar-kernel.js";
+import { buildFavoritesDrawer } from "./hud-favorites-drawer.js";
+import { buildKeyboardDrawer } from "./hud-keyboard-drawer.js";
+import { buildSignalBadge } from "./hud-signal-badge.js";
+import { buildYouTubeSearchForm } from "./hud-youtube-form.js";
 
 export class HudBarView {
   private readonly store: AppStore;
@@ -50,10 +23,25 @@ export class HudBarView {
   private youtubeQueryDraft = "";
   private favoriteError: string | null = null;
   private shouldFocusKeyboard = false;
+  private readonly kernel: HudBarKernel;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
   constructor(store: AppStore) {
     this.store = store;
+    this.kernel = {
+      store,
+      keyboardDraft: () => this.keyboardDraft,
+      setKeyboardDraft: (value) => {
+        this.keyboardDraft = value;
+      },
+      youtubeQueryDraft: () => this.youtubeQueryDraft,
+      setYoutubeQueryDraft: (value) => {
+        this.youtubeQueryDraft = value;
+      },
+      favoriteError: () => this.favoriteError,
+      rerender: () => this.render(this.store.getState()),
+      addCurrentPage: (state, favorites) => this.handleAddCurrentPage(state, favorites),
+    };
   }
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
@@ -129,7 +117,7 @@ export class HudBarView {
       ),
     );
 
-    leftGroup.appendChild(this.buildSignalBadge(doc, state));
+    leftGroup.appendChild(buildSignalBadge(doc, state));
 
     leftGroup.appendChild(
       touchButton(
@@ -261,7 +249,7 @@ export class HudBarView {
     );
 
     if (state.hud.isYouTubePage) {
-      rightGroup.appendChild(this.buildYouTubeSearchForm(doc, isStandby));
+      rightGroup.appendChild(buildYouTubeSearchForm(this.kernel, doc, isStandby));
     }
 
     rightGroup.appendChild(
@@ -284,9 +272,9 @@ export class HudBarView {
 
     const nodes: HTMLElement[] = [barInner];
     if (state.hud.drawer === "keyboard") {
-      nodes.push(this.buildKeyboardDrawer(doc, isStandby));
+      nodes.push(buildKeyboardDrawer(this.kernel, doc, isStandby));
     } else if (state.hud.drawer === "favorites") {
-      nodes.push(this.buildFavoritesDrawer(doc, state));
+      nodes.push(buildFavoritesDrawer(this.kernel, doc, state));
     }
 
     this.container.replaceChildren(...nodes);
@@ -298,230 +286,6 @@ export class HudBarView {
       ) as HTMLInputElement | null;
       kbInput?.focus();
     }
-  }
-
-  private buildSignalBadge(doc: Document, state: AppState): HTMLElement {
-    const activeBars = signalBarsActiveCount(state.hud.signalLevel);
-    const bars = el(doc, "span", { className: "signal-bars" });
-    for (let i = 1; i <= 4; i += 1) {
-      bars.appendChild(
-        el(doc, "span", {
-          className:
-            i <= activeBars
-              ? `signal-bar signal-bar--${i} is-active`
-              : `signal-bar signal-bar--${i}`,
-        }),
-      );
-    }
-
-    return el(
-      doc,
-      "span",
-      {
-        className: `hud-badge signal--${state.hud.signalLevel}`,
-        attrs: { "data-testid": "hud-rtt-badge", "data-signal": state.hud.signalLevel },
-      },
-      [
-        bars,
-        el(doc, "span", { className: "status-dot" }),
-        el(doc, "span", {
-          text: formatSignalText(state),
-          attrs: { "data-testid": "hud-rtt-text" },
-        }),
-      ],
-    );
-  }
-
-  private buildYouTubeSearchForm(doc: Document, disabled: boolean): HTMLElement {
-    const form = el(doc, "div", {
-      className: "youtube-search-form",
-      attrs: { "data-testid": "hud-youtube-search" },
-    });
-    const input = el(doc, "input", {
-      className: "youtube-search-input",
-      attrs: {
-        type: "search",
-        placeholder: "YouTube 検索 / URL",
-        "data-testid": "hud-youtube-input",
-      },
-    });
-    input.value = this.youtubeQueryDraft;
-    input.disabled = disabled;
-    input.addEventListener("input", () => {
-      this.youtubeQueryDraft = input.value;
-    });
-
-    const submitBtn = touchButton(
-      doc,
-      "検索",
-      () => {
-        const targetUrl = buildYouTubeSearchUrl(this.youtubeQueryDraft);
-        if (targetUrl !== null) {
-          this.store.navigateToUrl(targetUrl);
-        }
-      },
-      {
-        className: "hud-btn",
-        disabled,
-        attrs: { "data-action": "youtube-search-submit" },
-      },
-    );
-
-    form.appendChild(input);
-    form.appendChild(submitBtn);
-    return form;
-  }
-
-  private buildKeyboardDrawer(doc: Document, disabled: boolean): HTMLElement {
-    const drawer = el(doc, "div", {
-      className: "hud-drawer",
-      attrs: { "data-testid": "drawer-keyboard" },
-    });
-
-    const input = el(doc, "input", {
-      className: "virtual-keyboard-input",
-      attrs: {
-        type: "text",
-        placeholder: "車載キーボードで文字を入力...",
-        "data-testid": "virtual-keyboard-input",
-      },
-    });
-    input.style.userSelect = "text";
-    input.value = this.keyboardDraft;
-    input.disabled = disabled;
-    input.addEventListener("input", () => {
-      this.keyboardDraft = input.value;
-    });
-
-    const sendKey = (key: SpecialKey) => {
-      this.store.sendInputKey(key);
-    };
-
-    const row = el(doc, "div", { className: "keyboard-drawer-row" }, [
-      input,
-      touchButton(
-        doc,
-        "送信",
-        () => {
-          if (this.keyboardDraft.length > 0) {
-            this.store.sendInputText(this.keyboardDraft);
-            this.keyboardDraft = "";
-            showToast(doc, "テキストを仮想ブラウザへ送信しました", "success");
-            this.render(this.store.getState());
-          }
-        },
-        {
-          className: "btn btn--primary",
-          disabled,
-          attrs: { "data-action": "keyboard-send" },
-        },
-      ),
-      touchButton(doc, "Enter ⏎", () => sendKey("Enter"), {
-        className: "btn",
-        disabled,
-        attrs: { "data-action": "keyboard-enter" },
-      }),
-      touchButton(doc, "⌫", () => sendKey("Backspace"), {
-        className: "btn",
-        disabled,
-        attrs: { "data-action": "keyboard-backspace" },
-      }),
-      touchButton(doc, "Tab ⇥", () => sendKey("Tab"), {
-        className: "btn",
-        disabled,
-        attrs: { "data-action": "keyboard-tab" },
-      }),
-      touchButton(
-        doc,
-        "閉じる",
-        () => {
-          this.store.closeDrawer();
-        },
-        { className: "btn", attrs: { "data-action": "drawer-close" } },
-      ),
-    ]);
-
-    drawer.appendChild(row);
-    return drawer;
-  }
-
-  private buildFavoritesDrawer(doc: Document, state: AppState): HTMLElement {
-    const drawer = el(doc, "div", {
-      className: "hud-drawer",
-      attrs: { "data-testid": "drawer-favorites" },
-    });
-
-    const isStandby = state.role === "SECONDARY_STANDBY";
-    const favorites = state.settings?.favorites ?? [];
-
-    const actions = el(doc, "div", { className: "favorites-drawer-actions" }, [
-      touchButton(
-        doc,
-        "＋ 現在のページを追加",
-        () => {
-          void this.handleAddCurrentPage(state, favorites);
-        },
-        {
-          className: "btn btn--primary",
-          disabled: isStandby || state.settings === null,
-          attrs: { "data-action": "favorites-add-current" },
-        },
-      ),
-      touchButton(
-        doc,
-        "編集 / 管理",
-        () => {
-          this.store.closeDrawer();
-          this.store.openSettingsWithAuthCheck();
-        },
-        { className: "btn", attrs: { "data-action": "favorites-manage" } },
-      ),
-      touchButton(
-        doc,
-        "閉じる",
-        () => {
-          this.store.closeDrawer();
-        },
-        { className: "btn", attrs: { "data-action": "drawer-close" } },
-      ),
-    ]);
-
-    drawer.appendChild(actions);
-
-    if (this.favoriteError !== null) {
-      drawer.appendChild(
-        el(doc, "div", {
-          className: "error-banner",
-          text: this.favoriteError,
-          attrs: { "data-testid": "favorites-drawer-error" },
-        }),
-      );
-    }
-
-    const list = el(doc, "div", { className: "favorites-drawer-list" });
-    for (const fav of favorites) {
-      const btn = touchButton(
-        doc,
-        "",
-        () => {
-          this.store.navigateToUrl(fav.url);
-          this.store.closeDrawer();
-        },
-        {
-          className: "btn",
-          disabled: isStandby,
-          attrs: { "data-testid": `hud-favorite-${fav.id}` },
-        },
-      );
-      const safeTitle = escapeHtml(fav.title);
-      btn.innerHTML = fav.isHome
-        ? `${safeTitle} <span class="home-badge">ホーム</span>`
-        : safeTitle;
-      list.appendChild(btn);
-    }
-    drawer.appendChild(list);
-
-    return drawer;
   }
 
   private async handleAddCurrentPage(
