@@ -30,6 +30,7 @@
 | **Phase 5** | `refactor/split-audio-player-and-coordinator` | コード分割 | `client/src/media/audio-player.ts`（788 行）, `server/src/app/coordinator.ts`（821 行） | `audio-player` の boolean 7 個を明示状態ユニオン化＋責務分離、`coordinator` を薄い配線へ整理 |
 | **Phase 5C** | `refactor/split-streaming-controller-5c` | コード分割 | `server/src/domains/streaming/streaming-controller.ts`（723 行） | 集約ルートを facade 400 行以下＋域内スライスへ分割（公開 API・バレル・全テスト不変） |
 | **Phase 6** | `refactor/split-validation-and-encoder-service` | コード分割 | `shared/src/settings/validation.ts`（788 行）, `server/src/domains/encoder/encoder-service.ts`（741 行） | §4 進捗確認で検出された計画外 500 行超 2 ファイルを 500 行以下へ分割（オーナー指示: 都合の良いタイミングで実施） |
+| **Phase 7** | `refactor/split-control-codec-7a` … `refactor/split-streaming-fsm-7h`（1 対象 = 1 PR の 8 本） | コード分割（7G のみ docs 先行付き） | §4 進捗確認（2026-11-29・8ccfa53）で wc -l 実測した残存 500 行超 8 ファイル | 整形後 facade ≤400・全ファイル ≤450、テスト 30/197 件数一致（7G は裁定 P7-2 の例外として仕様 04 AC 先行更新付き） |
 
 ---
 
@@ -161,6 +162,73 @@ Phase 3 `docs/domain/streaming.md` §1/§4 に基づき、集約ルートを薄�
 - [x] **6B (`server/src/domains/encoder/encoder-service.ts`、741 行)**: エンコーダ起動・タイムライン・プローブ等の責務単位へ分割（`PowerEncoderPort` 公開契約不変）
 - [x] 整形後に facade 400 行以下・全ファイル 450 行以下（自主目標。計画基準の 500 行以下を内包。実測最大 341 行）
 - [x] テスト件数ベースライン一致（30 files / 197 tests）で全 PASS
+
+### Phase 7: §4 進捗確認（2026-11-29・8ccfa53）で検出された残存 500 行超 8 ファイルの分割
+
+行数は 8ccfa53 で wc -l 再実測した値を正典とする（テストベースライン 30 files / 197 tests PASS 実測済み）。Phase 6 と同一手順: Plan-First → 対象別トラック判定 → 1 対象 = 1 PR（7A〜7H、純粋度順）→ biome 整形後 facade ≤400・全ファイル ≤450（計画基準 500 を内包）→ テスト無変更・30/197 件数一致。
+
+**オーナー裁定（2026-11-29）**:
+- **裁定 P7-1（7H）**: `shared/src/state/streaming-fsm.ts`（567 行）は案 A のファイル分割を採用。単一入口 `transitionStreamingState` と状態別遷移ヘルパー全てを同一ファイル（`streaming-fsm-transition.ts`）へ集約したまま、型とセレクタを分離し、re-export ファサードで元 import 経路を維持する。AGENTS.md §3.1 の単一純粋遷移関数不変は関数レベルの不変でありファイルレベルではないため、本分割は不変条件と両立する。
+- **裁定 P7-2（7G）**: `client/src/media/playback-controller.ts` の `isPrimaryAuthority` boolean を排他的ユニオンへ統合する作業を 7G の範囲に含める。本裁定は §1「振る舞い不変」に対するオーナー裁定による例外（7G のみ）であり、仕様 04 の AC 先行更新（docs 先行）を必須とする。設計裁定の正典は `docs/domain/client-media.md` §7 に記録する。
+
+**7A 分割案**: 純粋 encode/decode のみ・可変状態 0（6A と同一の機械分割、軽量トラック）。barrel `protocol/index.ts` と全テストは無変更。
+- `control-codec.ts`: 公開 API の re-export ファサード（〜15 行）
+- `codec-guards.ts`: 型ガード・検証 Set・テキスト符号化ヘルパー（〜140 行）
+- `codec-asserts.ts`: 制御メッセージ・メトリクス・テレメトリの assertValid\*（〜260 行）
+- `codec-frames.ts`: frame 12 種の encode/decode + terminal close code / reconnect delay（〜150 行）
+
+**7B 分割案**: 純粋関数分離 + engine スライス化（軽量・機械）。
+- `touch-mapping.ts`: 純粋 `mapCanvasPointToStream` と clamp / encodePressure + 純粋型（〜135 行）
+- `touch-input-engine.ts`: `TouchInputEngine`（状態 4 フィールド単一所有のまま）（〜240 行）
+- `touch-processor.ts`: DOM 付着シェル `TouchInputProcessor` + 元経路の re-export（〜160 行）。`input-touch.test.ts` 無変更
+
+**7C 分割案**: 純粋解析と描画の分離（軽量）。`<video>` 禁止・`desynchronized` 不変条件は guardrail テストがスライス先でも検査する。
+- `avcc-parse.ts`: `parseAvccConfigRecord`・codec 文字列生成・probe 候補生成・`VIDEO_DECODER_CONSTANTS`（〜230 行）
+- `video-decoder-pipeline.ts`: `VideoDecoderPipeline`（復旧タイマー含む、〜290 行）
+- `canvas-renderer.ts`: `Canvas2DRenderer`（〜55 行）
+- `video-decoder.ts`: 元経路の re-export ファサード（参照元 playback-controller・barrel 無変更）
+
+**7D 分割案**: HUD 表示領域別スライス（軽量）。HudBarView シェルが 6 可変フィールドを単一所有。タッチオンリー制約（hover / keydown 新設禁止）厳守。テストは ui-harness 経由で無変更。
+- keyboard drawer（〜90 行）/ favorites drawer + 追加処理（〜120 行）/ youtube form + signal badge（〜90 行）
+- `hud-bar-view.ts`: シェル + 共有 toast / ドロワー開閉（〜300 行）
+
+**7E 分割案**: 認証スライス分離（軽量。読了後に再判定可）。サービス本体が可変 2 フィールドと `tokenLastRole` Map を単一所有し、仕様 02 のロール不変（配信権威排他）は統合テストで担保する。
+- `session-authenticate.ts`: authenticatePrimaryPin / authenticateSecondaryPin / authenticateToken（〜290 行、ロール判定はサービス側セレクタ経由）
+- `session-service.ts`: grace・昇格・epoch・ロール制御（〜250 行）
+
+**7F 分割案**: フル DDD（`docs/domain/browser.md` §7 裁定先行）。Phase 6B の kernel 狭契約 + 単一停止経路パターンを準用する。Xvfb 起動引数保護が launch-args 側へ集約済みであることは確認済み。
+- `browser-kernel.ts`: スライス間狭い中介契約 + 単一プロセス停止経路
+- `browser-processes.ts`: pulse / xvfb / openbox / chrome プロセス寿命の単一所有 + Chrome バイナリ解決
+- `browser-cdp.ts`: CDP 接続・再接続・クラッシュ再起動スライス
+- `browser-page-monitor.ts`: ページ監視タイマー・pageInfo ポーリングスライス
+- `browser-service.ts`: facade（started / stopping / restarting と全タイマーの単一所有、〜350 行）
+
+**7G 分割案**: フル DDD（`docs/domain/client-media.md` §7 + 仕様 04 AC 先行更新）。裁定 P7-2 に従い `isPrimaryAuthority` の排他的ユニオン統合を含む。構造分割は facade + sync-step + feedback の 3 分割とし、await 段数不変（有限 microtask 窓の罠）を厳守する。
+- `playback-controller.ts`: 集約ルート facade（可変状態の単一所有、〜400 行）
+- `playback-sync-step.ts`: runSyncStep / stepDirectLowLatency / stepMasterClockSync / renderQueuedFrame（〜210 行）
+- `playback-feedback.ts`: sendFeedbackIfDue + feedback タイマー管理（〜110 行）
+
+**7H 分割案**: 裁定 P7-1 確定済みの機械分割（軽量）。`shared/test/streaming-fsm.test.ts` と barrel・import 元は無変更。
+- `streaming-fsm-types.ts`: 状態・イベント・副作用の型 + 定数（〜105 行）
+- `streaming-fsm-transition.ts`: activateSessionState + 状態別遷移ヘルパー 6 個 + assertNever + createInitial + 単一入口 `transitionStreamingState`（〜355 行）
+- `streaming-fsm-selectors.ts`: セレクタ 6 個 + HUD プロジェクション（〜95 行）
+- `streaming-fsm.ts`: 元経路の re-export ファサード（〜10 行）
+
+**共通 DoD**: biome 整形後 facade ≤400・全ファイル ≤450、テスト無変更・30/197 件数一致（7G は裁定 P7-2 により件数が増え得るため仕様 04 の AC 番号で追跡）、文字列・数値リテラル multiset 突合、await 段数不変、秘匿・簡体字 HARD scan 0。
+
+**観測事項（対象外）**: `server/src/domains/browser/page-scripts.ts`（454 行）は計画基準 500 以下だが自主目標 450 を僅少超過。次回の §4 確認時に自動捕捉されるため個別追記しない。
+
+**チェックリスト**:
+- [ ] **7A（`shared/src/protocol/control-codec.ts`、536 行）**: guards / asserts / frames スライスへ分割（re-export ファサード・barrel 不変）
+- [ ] **7B（`client/src/input/touch-processor.ts`、532 行）**: mapping 純粋分離 + engine / DOM シェル分割
+- [ ] **7C（`client/src/media/video-decoder.ts`、545 行）**: avcc 解析 / pipeline / renderer 分割（車載不変条件は guardrail で担保）
+- [ ] **7D（`client/src/ui/views/hud-bar-view.ts`、558 行）**: HUD 表示領域別スライス（タッチオンリー制約厳守）
+- [ ] **7E（`server/src/domains/session/session-service.ts`、613 行）**: 認証スライス分離（ロール不変は統合テストで担保）
+- [ ] **7F（`server/src/domains/browser/browser-service.ts`、651 行）**: docs/domain/browser.md §7 先行 → プロセス寿命 / CDP / ページ監視へ分割
+- [ ] **7G（`client/src/media/playback-controller.ts`、753 行）**: docs/domain/client-media.md §7 + 仕様 04 AC 先行 → boolean→ユニオン統合 + facade / sync-step / feedback 分割
+- [ ] **7H（`shared/src/state/streaming-fsm.ts`、567 行）**: 裁定 P7-1 に従い types / transition / selectors へ分割（単一入口不変）
+- [ ] 整形後に facade 400 行以下・全ファイル 450 行以下
+- [ ] テスト件数ベースライン一致（30 files / 197 tests。7G は追加 AC の分だけ増加を許容）で全 PASS
 
 ---
 
