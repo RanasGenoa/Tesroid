@@ -140,8 +140,27 @@ Phase 3 `docs/domain/streaming.md` §1/§4 に基づき、集約ルートを薄�
 ### Phase 6: 計画外 500 行超 2 ファイルの分割（振る舞い不変・オーナー指示 2026-11-29）
 §4 進捗確認（2026-11-29）で検出された、監査レポート列挙に漏れていた 2 ファイル。オーナー指示は「都合の良いタイミングで修正（忘却禁止）」。Phase 5 と同様にドメイン設計先行（必要なら `docs/domain/` 追記）で実施する。
 
-- [ ] **6A (`shared/src/settings/validation.ts`、788 行)**: 設定項目群ごとの検証スライスへ分割（純粋検証のため `shared/test/` で振る舞い不変を検証）
-- [ ] **6B (`server/src/domains/encoder/encoder-service.ts`、741 行)**: エンコーダ起動・タイムライン・プローブ等の責務単位へ分割（`PowerEncoderPort` 公開契約不変）
+**6A 分割案（オーナー承認済み 2026-11-29・PR #149）**: 純粋検証のため `docs/domain/` 不要（軽量トラックの機械分割）。barrel `shared/src/settings/index.ts` の re-export 経路は無変更。
+- `validation.ts`: 公開 API の re-export ファサード（9 行）
+- `validation-helpers.ts`: 型ガード・レンジ検証ヘルパー
+- `validation-scalars.ts`: 単項目スカラー検証
+- `validation-stream-update.ts`: `validateStreamUpdate` 本体（部分更新マージ検証）
+- `validation-request.ts`: リクエスト検証と権限別マージ
+- `settings-sanitize.ts`: 保存時サニタイズ
+
+**6B 分割案（オーナー承認済み 2026-11-29・docs 先行 #150→実装 #151）**: 設計正典は `docs/domain/encoder.md` §7 裁定 1〜6。`EncoderControlPort` 公開 API、`domains/encoder/index.ts` バレル、`app/container.ts` 結線、全テストは無変更。
+- `encoder-service.ts`: 集約ルート facade（ゲート 2 状態と寸法結果の単一所有、fan-out）
+- `encoder-kernel.ts`: スライス間狭い中介契約 + `terminateEncoderProcess` 単一停止経路
+- `encoder-plan.ts`: 寸法・fps 計画の純粋関数
+- `encoder-timeline.ts`: `streamEpoch`・マスタークロック・`timelineCompMs` 単一所有（裁定 2）
+- `encoder-backend-state.ts`: フォールバック梯子状態・プロブキャッシュ単一所有（裁定 3）
+- `video-encoder-process.ts` / `audio-encoder-process.ts`: V/A プロセス寿命の単一所有（裁定 4）
+
+**チェックリスト**:
+- [x] **6A (`shared/src/settings/validation.ts`、788 行)**: 設定項目群ごとの検証スライスへ分割（純粋検証のため `shared/test/` で振る舞い不変を検証）
+- [x] **6B (`server/src/domains/encoder/encoder-service.ts`、741 行)**: エンコーダ起動・タイムライン・プローブ等の責務単位へ分割（`PowerEncoderPort` 公開契約不変）
+- [x] 整形後に facade 400 行以下・全ファイル 450 行以下（自主目標。計画基準の 500 行以下を内包。実測最大 341 行）
+- [x] テスト件数ベースライン一致（30 files / 197 tests）で全 PASS
 
 ---
 
