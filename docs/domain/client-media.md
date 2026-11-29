@@ -1,6 +1,6 @@
 # ドメインモデル: クライアント再生エンジン（client-media）
 
-<!-- 本書は DDD モデリング合意記録（Phase 5 スライス案）であり、コードを含まない。要件の正典は docs/specs/04-client-playback-avsync.md（AC-01〜AC-10）、層構造と Port 契約の正典は docs/architecture.md §2 にあり、本書はそれらに優先しない。 -->
+<!-- 本書は DDD モデリング合意記録（Phase 5 スライス案）であり、コードを含まない。要件の正典は docs/specs/04-client-playback-avsync.md（AC-01〜AC-12）、層構造と Port 契約の正典は docs/architecture.md §2 にあり、本書はそれらに優先しない。 -->
 
 ## 1. コンテキスト定義とスコープ
 
@@ -112,7 +112,7 @@
 2. 映像フレームは取得後全経路 100% `close()`: 描画時 `Canvas2DRenderer.renderFrame` finally（`video-decoder.ts` L521-527）、キュー退避（`frame-queues.ts` L93/L101/L127/L232）、旧世代出力（`video-decoder.ts` L338-344）、ゲート拒否（`playback-controller.ts` L474-476）。GPU リーク 0（AC-01）。
 3. canvas context は `getContext("2d", { alpha: false, desynchronized: true })` のみ（L503）。`<video>` はソース・生成物に 0 件。
 4. 同期目的で破棄した映像フレームは例外なく `droppedFramesDelta` / observer へ計上（L255-259, L486-490, L540-542, L600-605。AC-04）。
-5. `PLAYBACK_FEEDBACK` は `isPrimaryAuthority` のときのみ（L643-645。セカンダリからの送信・リセット要求禁止、仕様 02/04）。
+5. `PLAYBACK_FEEDBACK` は `ACTIVE` かつ `PRIMARY` 権威のときのみ（§7 裁定 5 の `ControllerLifecycle` ユニオンに対する純粋セレクタ 1 経路。セカンダリからの送信・リセット要求禁止、仕様 02/04 AC-11）。
 6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L203-277）の単一評価のみ。閾値特例パッチ（60ms ゲート等）の新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L221-235、AC-10）。
 7. 音声クロック参照は `getPlaybackPtsUs()` → `updateLocalAudioClock()` の受け渡し 1 経路のみ（L503-506）。
 8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
@@ -153,3 +153,10 @@
 1. **AudioPlayer 状態ユニオンの粒度**: 2 層分離を採る。ライフサイクルは排他的判別ユニオン（`CLOSED` / `STOPPED { needsDeclickFade }` / `SCHEDULED { anchor, nextScheduleCtxTimeSec, hold? }`）で保持し、デコーダ構成（`configured` + `decoderGen` + `decoder.state`）は独立サブモデル、ミュートは出力可否のゲート射影として寿命と直交させる。直交組合せを単一ユニオンに押し込めてイベント順序を強制しない。ゲート射影は純粋セレクタのみで読み書きし、独立 boolean 状態フラグの新設は引き続き禁止（AGENTS.md §3.1）。
 2. **音声クロックの所有権境界**: 現状維持。アンカー 3 変数は `AudioPlayerPipeline` が保持し、1.5s 外挿窓 / 10s アンカー破棄（`sync-clock.ts`）の評価は `MasterSyncClock` 側が受け取り値に対して行う現行の受け渡し経路（`updateLocalAudioClock`）を維持する。Phase 5 の振る舞い不変制約（AC-04 詳細 describe 含む）を壊さない最小変更の側を選ぶ。
 3. **PlaybackController スライスの置き方**: 同期ステップスライス / フィードバックスライス / 統計スライスの 3 本を `client/src/media/` 同ディレクトリ内モジュールへ移設し、`PlaybackController` は単一入口（既存 `playback-avsync.test.ts` 全 describe の結線不変）として残す。移設モジュールは private 結線限定で公開 API を増やさない。
+
+### Phase 7G 追加裁定（playback-controller.ts 753 行分割 + 権威ユニオン統合。オーナー合意 2026-11-30、Plan-First 承認）
+
+4. **トラック判定**: 構造分割（facade + sync-step / feedback の 2 本）に裁定 5 のユニオン統合を含むため、本 PR は純機械分割ではなく「振る舞い不変の例外」とする。外部観測挙動は同一に保つが、新規型・純粋セレクタと新規 AC テスト（仕様 04 AC-11 / AC-12）を伴うため、DoD のテスト件数一致は適用せず、PR 本文に AC↔テスト対応表を記載して追跡する。共有 FSM `StreamingState` と `transitionStreamingState` は不変。
+5. **`ControllerLifecycle` ユニオン統合（P7-2 実行）**: 独立 boolean 2 個（`isPrimaryAuthority` / `disposed`）を廃し、域内 private の排他的判別ユニオン `{ kind: "ACTIVE"; authority: "PRIMARY" | "SECONDARY" } | { kind: "DISPOSED" }` へ統合する。全処ガードは `kind === "DISPOSED"` 判定へ集約し、配信リセット要求と `PLAYBACK_FEEDBACK` の権威判定は純粋セレクタ（`ACTIVE` かつ `PRIMARY` でのみ true）1 経路のみが担う。`setPrimaryAuthority` は `DISPOSED` 状態で何もしない（AC-12）。`audioEnabled` は出力ゲート射影のまま寿命軸と直交なので統合対象外（裁定 1 のミュート扱いと同様）。
+6. **スライス配置の更新（裁定 3 の置換）**: 実装は facade + `playback-kernel.ts`（狭い中介契約）+ `playback-sync-step.ts`（`runSyncStep` / `stepDirectLowLatency` / `stepMasterClockSync` / `renderQueuedFrame`）+ `playback-feedback.ts`（`sendFeedbackIfDue` と feedback タイマーのスケジュールロジック）の構成とする。統計系（FPS ウィンドウ・ドロップ/エラー delta・`PlaybackStatsSnapshot` 組み立て）は観測点の所在を明確化するため facade に残す（裁定 3 の統計スライス本は取り下げ）。全可変フィールド・3 タイマー・サブシステム所有は facade がインスタンス単位で単一所有し、スライスは状態レス関数として kernel 経由でのみ触れる。`selectSyncPolicy` / `SyncPolicy` は sync-step モジュールへ移設し、元経路から re-export して barrel・`client/state` の import 経路を不変とする。
+7. **DoD**: biome 整形後 facade ≤400 行・全ファイル ≤450 行。既存テストは無変更で PASS（件数ベースライン 30 files / 197 tests に新規ファイルの分だけ増加し、増加分は AC-11 / AC-12 の describe のみ）。リテラル multiset 突合はユニオン統合に伴う型・セレクタ名の追加のみ許容し、その他（閾値・文字列）は差分ゼロ。await 段数不変（同期経路は全て同期呼び出し、`unlockAudioOnGesture` の async は現状同一）。車載不変条件（`<video>` ゼロ・`desynchronized`・100% `close()`）は guardrail と AC-01 テストで担保。

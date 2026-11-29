@@ -39,6 +39,9 @@
   - クライアントの視聴状態（`STANDBY` / `INTERACTIVE` [旧 `ACTIVE_INTERACTION`・`DIRECT LIVE`] / `LIVE` [旧 `PASSIVE_STREAMING`] / `CATCHUP` / `BUFFER_HOLD`）は、サーバーと共通の排他判別ユニオンおよび **単一純粋遷移関数** にカプセル化する（[03-streaming-transport.md](03-streaming-transport.md) §2.2）。
   - キュー選択（`LIVE` vs `CATCHUP`）、A/V 同期ポリシー、HUD 状態表示（`HOLD` / `DIRECT LIVE` / `WAIT` / `BUF` / `LIVE`）は、複数 boolean の組み合わせ分岐を散在させず、すべて単一状態からの純粋射影（セレクタ）として導出する。
   - タッチ操作時は操作イベント投入により即座に `INTERACTIVE` へ遷移し、最終タッチから **4,000 ms** 経過イベントで `LIVE` へ自動復帰する。
+- **配信権威・処分の排他表現（コントローラ内部ユニオン）**:
+  - 再生コントローラはセッション権威（`PRIMARY` / `SECONDARY`）と処分状態を単一の排他的判別ユニオン（`ControllerLifecycle`: `ACTIVE { authority }` ｜ `DISPOSED`）で表現し、視聴状態 `StreamingState` とは直交する独立軸としてカプセル化する。処分済みのコントローラへの権威設定など、不正な組合せを型レベルで表現不能とする。
+  - デコーダエラー回復に伴う配信リセット要求（`onRequestStreamReset`）と `PLAYBACK_FEEDBACK` の送出は、`ACTIVE` 状態の `PRIMARY` 権威のみが許可される（配信権威の排他は [02-session-multidisplay.md](02-session-multidisplay.md) §2.4 に従い、セカンダリからのリセット要求・feedback 送出は不可）。`dispose()` 後は送出・デコード投入・タイマー発火のいずれも発生しない。
 - **適応ジッタバッファ**:
   - 映像到着間隔（`850 ms` 超の瞬断除外）および有効 RTT のばらつき（95%値 − 中央値 `>= 90 ms`）に基づき、目標追加遅延を `60〜240 ms` の範囲で算出し、映像と音声双方へ対称に増減（立ち上がり最大 `20 ms/フレーム`、減衰 `20 ms/秒`）適用する。
 - **停滞バッファリング & strict 1x ペース維持**:
@@ -121,6 +124,14 @@
   - **Given** 音声マスタークロックに同期中の再生パイプライン
   - **When** `45〜150 ms` の持続ドリフトが発生する／`45 ms` 以内の微小ドリフトが発生する
   - **Then** 持続ドリフトは毎フレーム `±0.75 ms` 以下の速度補正のみでフレーム破棄・音声再バッファなしに収束し、`45 ms` 以内では一切の補正操作（ハンチング）が発生しない。待機中の同一フレーム再評価では予定時刻が保持され、PLL シフトが再評価ごとに累積しない。
+- **AC-11 (配信権威の排他送出)**:
+  - **Given** `ACTIVE` 状態の再生コントローラ（セカンダリセッションとして起動したもの）
+  - **When** セカンダリ権威のままデコーダエラー回復要求が発生する／feedback 送信条件が充足する
+  - **Then** 配信リセット要求（`onRequestStreamReset`）も `PLAYBACK_FEEDBACK` も送出されず、同一条件で `PRIMARY` 権威のコントローラのみが送出する。
+- **AC-12 (処分後の静寂)**:
+  - **Given** `dispose()` を呼び出した再生コントローラ
+  - **When** その後 `setPrimaryAuthority(true)` を経由して権威を戻そうとした上で、メディアフレーム到着・デコーダエラー回復要求・feedback 期限到来のいずれかを実行する
+  - **Then** 送出・デコード投入・タイマー発火はいずれも 0 件であり、処分状態からの権威復活は発生しない（`ControllerLifecycle` ユニオンにより型レベルでも表現不能）。
 
 ---
 
