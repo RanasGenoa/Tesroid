@@ -46,6 +46,9 @@ export interface CoordinatorDeps {
 export class ServerCoordinator implements StreamingLifecyclePort {
   private readonly deps: CoordinatorDeps;
   private readonly startedAtMonotonicMs: number;
+  // この経路は PowerService の直列化キューを介さないため、単一実行ガードがなければ
+  // エンコーダ停止/起動が並行インターリーブし streamEpoch が二重進行する。
+  private inFlightInteractiveReset: Promise<void> | null = null;
 
   private readonly stats: StatsWindow;
   private readonly resize: ResizeController;
@@ -137,10 +140,19 @@ export class ServerCoordinator implements StreamingLifecyclePort {
 
   // Spec: docs/specs/03-streaming-transport.md#2.2
   requestInteractiveEpochReset(atMs: number): Promise<void> {
-    return (async () => {
+    if (this.inFlightInteractiveReset !== null) {
+      return this.inFlightInteractiveReset;
+    }
+    const run = (async () => {
       const newEpoch = await this.saga.resetDualEncoderPipeline();
       this.deps.streaming.completeInteractiveEpochReset(atMs, newEpoch);
-    })();
+    })().finally(() => {
+      if (this.inFlightInteractiveReset === run) {
+        this.inFlightInteractiveReset = null;
+      }
+    });
+    this.inFlightInteractiveReset = run;
+    return run;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.5
