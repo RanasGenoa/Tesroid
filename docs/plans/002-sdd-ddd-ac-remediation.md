@@ -219,16 +219,18 @@ Phase 3 `docs/domain/streaming.md` §1/§4 に基づき、集約ルートを薄�
 **観測事項（対象外）**: `server/src/domains/browser/page-scripts.ts`（454 行）は計画基準 500 以下だが自主目標 450 を僅少超過。次回の §4 確認時に自動捕捉されるため個別追記しない。
 
 **チェックリスト**:
-- [ ] **7A（`shared/src/protocol/control-codec.ts`、536 行）**: guards / asserts / frames スライスへ分割（re-export ファサード・barrel 不変）
-- [ ] **7B（`client/src/input/touch-processor.ts`、532 行）**: mapping 純粋分離 + engine / DOM シェル分割
-- [ ] **7C（`client/src/media/video-decoder.ts`、545 行）**: avcc 解析 / pipeline / renderer 分割（車載不変条件は guardrail で担保）
-- [ ] **7D（`client/src/ui/views/hud-bar-view.ts`、558 行）**: HUD 表示領域別スライス（タッチオンリー制約厳守）
-- [ ] **7E（`server/src/domains/session/session-service.ts`、613 行）**: 認証スライス分離（ロール不変は統合テストで担保）
-- [ ] **7F（`server/src/domains/browser/browser-service.ts`、651 行）**: docs/domain/browser.md §7 先行 → プロセス寿命 / CDP / ページ監視へ分割
-- [ ] **7G（`client/src/media/playback-controller.ts`、753 行）**: docs/domain/client-media.md §7 + 仕様 04 AC 先行 → boolean→ユニオン統合 + facade / sync-step / feedback 分割
-- [ ] **7H（`shared/src/state/streaming-fsm.ts`、567 行）**: 裁定 P7-1 に従い types / transition / selectors へ分割（単一入口不変）
-- [ ] 整形後に facade 400 行以下・全ファイル 450 行以下
-- [ ] テスト件数ベースライン一致（30 files / 197 tests。7G は追加 AC の分だけ増加を許容）で全 PASS
+- [x] **7A（`shared/src/protocol/control-codec.ts`、536 行）**: guards / asserts / frames スライスへ分割（re-export ファサード・barrel 不変）→ PR #153
+- [x] **7B（`client/src/input/touch-processor.ts`、532 行）**: mapping 純粋分離 + engine / DOM シェル分割 → PR #154
+- [x] **7C（`client/src/media/video-decoder.ts`、545 行）**: avcc 解析 / pipeline / renderer 分割（車載不変条件は guardrail で担保）→ PR #155
+- [x] **7D（`client/src/ui/views/hud-bar-view.ts`、558 行）**: HUD 表示領域別スライス（タッチオンリー制約厳守）→ PR #156
+- [x] **7E（`server/src/domains/session/session-service.ts`、613 行）**: 認証スライス分離（ロール不変は統合テストで担保）→ PR #157
+- [x] **7F（`server/src/domains/browser/browser-service.ts`、651 行）**: docs/domain/browser.md §7 先行（docs PR #158）→ プロセス寿命 / CDP / ページ監視へ分割（実装 PR #159）
+- [x] **7G（`client/src/media/playback-controller.ts`、753 行）**: docs/domain/client-media.md §7 + 仕様 04 AC-11/AC-12 先行（docs PR #160）→ boolean→ユニオン統合 + facade / sync-step / feedback / frame-intake / streaming-shell / stats の 7 スライス分割（実装 PR #161、追加スライスは裁定 8）
+- [x] **7H（`shared/src/state/streaming-fsm.ts`、567 行）**: 裁定 P7-1 に従い types / transition / selectors へ分割（単一入口不変）→ PR #162
+- [x] 整形後に facade 400 行以下・全ファイル 450 行以下（分割対象の実測最大: facade 396 行 = 7G、スライス 379 行 = 7H-transition）
+- [x] テスト件数ベースライン一致で全 PASS（7A〜7F・7H は 30 files / 197 tests の無変更一致。7G のみ裁定 P7-2 により 31 files / 199 tests へ増加し、増分は仕様 04 AC-11 / AC-12 の 2 describe に限定される）
+
+**Phase 7 完了記録（2026-11-30、09aebad で機械検証）**: 8 対象すべてマージ済み。`restart/v2` の `09aebad` で `npm run check` / `npm test`（31 files / 199 tests）/ `npm run build` 全 exit 0、500 行超ファイルゼロ（実測最大は対象外の `page-scripts.ts` 454 行で計画基準内）、追加行の秘匿・簡体字 HARD scan 0 を実測。各 PR でリテラル multiset 突合と公開 export 集合一致を機械検証した。
 
 ---
 
