@@ -1,0 +1,132 @@
+import {
+  assertNever,
+  MAX_UINT32,
+  STREAM_EPOCH_INITIAL,
+  type StreamingEffect,
+  type StreamingEvent,
+  selectQueueKind,
+  transitionStreamingState,
+} from "@tesroid/shared";
+import { cancelFeedbackTimer, ensureFeedbackTimer } from "./playback-feedback.js";
+import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.3
+export function dispatchStreamingEvent(k: PlaybackRuntimeKernel, event: StreamingEvent): void {
+  if (k.isDisposed()) {
+    return;
+  }
+  const prevQueueKind = selectQueueKind(k.currentStreamingState());
+  const { nextState, effects } = transitionStreamingState(k.currentStreamingState(), event);
+  k.setStreamingState(nextState);
+
+  for (const effect of effects) {
+    executeStreamingEffect(k, effect);
+  }
+
+  const nextQueueKind = selectQueueKind(nextState);
+  switch (nextQueueKind) {
+    case "NONE":
+      k.resetPipelinesForEpoch(nextState.streamEpoch);
+      cancelFeedbackTimer(k);
+      break;
+    case "LIVE":
+      if (prevQueueKind !== "LIVE") {
+        // 仕様 04 §2.1: LIVE 復帰は蓄積内最新キーフレームへの live-jump flush。以降の GOP は LIVE キューへ継承する。
+        const flushed = k.catchupQueue().liveJumpToLatestKeyframe();
+        if (flushed > 0) {
+          k.noteDroppedFrames(flushed);
+        }
+        for (
+          let carried = k.catchupQueue().shift();
+          carried !== null;
+          carried = k.catchupQueue().shift()
+        ) {
+          k.liveQueue().push(carried);
+        }
+      }
+      ensureFeedbackTimer(k);
+      break;
+    case "CATCHUP":
+      if (prevQueueKind !== "CATCHUP") {
+        k.liveQueue().clearAndCloseAll();
+      }
+      ensureFeedbackTimer(k);
+      break;
+    default:
+      assertNever(nextQueueKind);
+  }
+
+  if (nextState.streamEpoch > k.epochGate().getActiveEpoch()) {
+    k.applyEpochReset(nextState.streamEpoch);
+  }
+
+  if (nextQueueKind !== "NONE") {
+    k.runSyncStep();
+  }
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export function resetForNewEpoch(k: PlaybackRuntimeKernel, newStreamEpoch: number): void {
+  if (
+    k.isDisposed() ||
+    !Number.isInteger(newStreamEpoch) ||
+    newStreamEpoch < STREAM_EPOCH_INITIAL ||
+    newStreamEpoch > MAX_UINT32 ||
+    newStreamEpoch < k.epochGate().getActiveEpoch()
+  ) {
+    return;
+  }
+
+  if (k.currentStreamingState().kind === "STANDBY") {
+    k.syncStreamingStateEpoch(newStreamEpoch);
+    k.applyEpochReset(newStreamEpoch);
+    return;
+  }
+
+  dispatchStreamingEvent(k, { type: "STREAM_RESET", newStreamEpoch });
+}
+
+function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffect): void {
+  switch (effect.type) {
+    case "FLUSH_CATCHUP_QUEUE":
+      k.catchupQueue().clearAndCloseAll();
+      break;
+    case "ADVANCE_EPOCH_AND_RESET":
+      k.applyEpochReset(effect.streamEpoch);
+      break;
+    case "ARM_INTERACTION_TIMER":
+      armInteractionTimer(k, effect.delayMs);
+      break;
+    case "CANCEL_INTERACTION_TIMER":
+      cancelInteractionTimer(k);
+      break;
+    case "REQUEST_POWER_HOLD":
+    case "REQUEST_POWER_RESUME":
+    case "ENTER_LIVE_HYSTERESIS":
+      break;
+    case "BROADCAST_STATE":
+      k.deps.onStateChange?.(k.currentStreamingState());
+      break;
+    default:
+      assertNever(effect);
+  }
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.3（最終タッチから 4,000 ms 経過で LIVE 復帰）。
+export function armInteractionTimer(k: PlaybackRuntimeKernel, delayMs: number): void {
+  cancelInteractionTimer(k);
+  k.setInteractionTimerHandle(
+    k.clock().setTimeout(() => {
+      k.setInteractionTimerHandle(null);
+      dispatchStreamingEvent(k, { type: "INTERACTION_TIMEOUT" });
+    }, delayMs),
+  );
+}
+
+export function cancelInteractionTimer(k: PlaybackRuntimeKernel): void {
+  const handle = k.interactionTimerHandle();
+  if (handle !== null) {
+    k.clock().clearTimeout(handle);
+    k.setInteractionTimerHandle(null);
+  }
+}
