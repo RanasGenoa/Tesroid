@@ -1,4 +1,4 @@
-// Phase 5A 分割回帰ガード（AIレビュー #146 ブロッカー 3 件の実測点）。
+// 音声再生分割回帰ガード: 先読み上限・epoch 切替時の hold クリア・Opus CONFIG の再生スケジュール解除の実測点。
 // (1) maxScheduleLookaheadMs の先読み上限が chunk 毎に効くこと
 // (2) epoch 切替で hold が完全クリアされ再発動できること
 // (3) Opus CONFIG が AudioContext を生成し、epoch 前進で旧 epoch の再生スケジュールをクリアすること
@@ -198,7 +198,7 @@ describe("Phase 5A 音声再生分割回帰ガード (audio-player split)", () =
     const { audioHarness, player } = buildPipeline();
 
     await expect(player.configure(new Uint8Array([0x4f]), EPOCH_0)).resolves.toBe(true);
-    // configure() 内で ensureAudioContext が呼ばれる（旧実装と同位置。unlock 経由に限定しない）。
+    // configure() 内で ensureAudioContext が呼ばれる（unlock 経由に限定しない）。
     expect(audioHarness.createdOptions.length).toBe(1);
 
     await player.unlock();
@@ -228,7 +228,7 @@ describe("Phase 5A 音声再生分割回帰ガード (audio-player split)", () =
     player.resetForNewEpoch(EPOCH_1);
     expect(clock.pendingTimerCount()).toBe(0);
 
-    // hold 残留なら armHold は無視され再武装されない（AIレビュー指摘時の回帰）。
+    // hold 残留なら armHold は無視され再武装されない（回帰ガード）。
     player.setHoldForVideoBuffering(true);
     expect(clock.pendingTimerCount()).toBe(1);
   });

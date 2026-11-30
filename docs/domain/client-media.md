@@ -9,7 +9,7 @@
   - `streamEpoch` 境界隔離（`StreamEpochGate`、デコーダ `decoderGen` / `probeGen` ゲート）とキーフレームゲート。
   - `LiveVideoQueue` / `CatchupVideoQueue` の LIVE/CATCHUP キュー分離（GOP 単位破棄 `frame-queues.ts` L195-211、live-jump flush `liveJumpToLatestKeyframe()` L216-236）。
   - 音声 Web Audio スケジューリング（初期クッション 160ms、underrun 判定 >40ms、デクリックフェード、8s 先走り保持、stale 1.5s 一括破棄）— 本書の機械化主対象。
-  - `MasterSyncClock` による単一マスタークロック同期の単一評価ループ（strict 1x 予定時刻保持、PLL マイクロ同期 45ms デッドバンド、±150ms DROP_LATE、1,500ms ライブエッジ再アンカー、音声アンカー 1.5s 外挿窓 / 10s 破棄）。
+  - `MasterSyncClock` による単一マスタークロック同期の単一評価ループ（strict 1x 予定時刻保持、PLL マイクロ同期 45ms デッドバンド、±150ms DROP_LATE、1,500ms ライブエッジ再アンカー、音声アンカーの外挿窓 1.5s / 音声アンカーの 10s での破棄）。
   - `PlaybackController` による共有 `StreamingState` 単一遷移関数の実行シェル、`PLAYBACK_FEEDBACK` 送信、`PlaybackStatsSnapshot` 集計。
 - 振る舞いの正典（観測可能 AC）: `client/test/playback-avsync.test.ts` の describe — 「Spec 04 AC-01 ゼロコピー描画と 100% 解放」(L527)、「AC-02 streamEpoch 境界保護とキーフレームゲート」(L602)、「AC-03 LIVE/CATCHUP キュー分離」(L767; AC-07 の音声アンダーラン保護・Opus 再送冪等の it はこのブロック内 L768)、「AC-04 統一マスタークロック同期と 4 秒以内収束」(L1019)、「AC-05 真のドリフト観測」(L1218)、「AC-08 完了イベント起点の音声自己持続供給」(L1484)、「AC-06 strict 1x ペーシング」(L1525)、「AC-10 PLL マイクロ同期」(L1569)、「§2.1 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush」(L1588)、「§2.2 音声先走り保持と stale 一括破棄」(L1638)、「§2.3 音声アンカー外挿の窓制限」(L1701)、「AC-04 ライブエッジ再アンカー安全網」(L1717)、「AC-09 UI 全域ポインタ解禁」(L1770)、および「Spec 08 AC-01 メトリクス集計と WS 送信」(L1316)、「Spec 08 AC-02 テレメトリ audio/av_sync イベント送信」(L1373)。
 - スコープ外（明示的に他コンテキストへ委譲）:
@@ -142,7 +142,7 @@
 
 | 相手コンテキスト | 方向 | 契約（Port 名 / DTO / イベント） | architecture.md §2.3 対応行 |
 | :--- | :--- | :--- | :--- |
-| `client/transport` | 消費 | `ClientClock` / `ClientTimerHandle`、`WsTransportPort.sendBinary`（`playback-controller.ts` L21-26 import） | §2.3 に client 用 Port 行なし（§2.1 依存マトリクス「`client/media` … `transport` Port」行が根拠） |
+| `client/transport` | 消費 | `ClientClock` / `ClientTimerHandle`（`playback-controller.ts` L21-26 import）、`WsTransportPort.sendBinary` | §2.3 に client 用 Port 行なし（§2.1 依存マトリクス「`client/media` … `transport` Port」行が根拠） |
 | `shared/src/state`・protocol | 消費 | `StreamingState` / `StreamingEvent` / `StreamingEffect`、`transitionStreamingState`、`selectQueueKind`、`MediaFrame`、`VIDEO_FLAG`/`AUDIO_FLAG`、`STREAM_BOUNDS`、`CATCHUP_FLOW_CONSTANTS` | §2.3 表外（§2.2 規則 3・7 が根拠） |
 | `client/state` | 提供 | `PlaybackControllerPort` 全メソッド、`onStateChange(streamingState)` コールバック（L52） | §2.1「`client/state` は media 制御面のみ」 |
 | `client/observability`（app 結線） | 提供 | `PlaybackObserverPort` の `emitTelemetry("audio", underrun|resume|stale_drop)`（音声 L617/L655/L681）と `recordThrottledSync("av_drift"|"video_long_wait")`（L594-614） | §2.1 行 + 仕様 08 §2.1/§2.2 |

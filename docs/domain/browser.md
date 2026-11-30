@@ -46,7 +46,7 @@
 ### 集約: BrowserService（仮想ブラウザ集約）
 
 - 集約ルート: `BrowserService`（`server/src/domains/browser/browser-service.ts`、`BrowserControlPort extends PowerBrowserPort` を実装）
-- 内部メンバー（Phase 7F 分割後の所有帰属は §7 裁定に服う）:
+- 内部メンバー（Phase 7F 分割後の所有帰属は §7 裁定に従う）:
   - プロセスハンドル群: `pulseProc`, `xvfbProc`, `openboxProc`, `chromeProc`, バイナリ解決キャッシュ `chromeBinary`
   - 表示状態: `viewport: AlignedDimensions`, `displayScale`, ページ情報 `currentPageInfo`
   - ライフサイクルゲート: `started`, `stopping`, `restarting`, `monitoringPaused`

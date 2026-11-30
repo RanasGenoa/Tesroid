@@ -532,7 +532,7 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
-  describe("Spec 02 AC-02 同一 token 再再接続の 4000 クローズ", () => {
+  describe("Spec 02 AC-02 同一 token 再接続の 4000 クローズ", () => {
     it("Spec 02 AC-02: closes superseded socket with WS 4000 (not 4009) when new socket authenticates with identical token", async () => {
       const harness = await startHarness();
       try {

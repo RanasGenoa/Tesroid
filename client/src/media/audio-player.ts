@@ -1,5 +1,5 @@
 // AudioPlayerPipeline — 音声再生集約のファサード（docs/domain/client-media.md §4/§7 裁定 1 準拠）。
-// 公開 API のシグネチャは Phase 5A 分割前后で不変。内部は 3 モジュールへ分離する:
+// 公開 API のシグネチャは不変。内部は 3 モジュールへ分離する:
 //   - audio-player-state.ts      : ライフサイクル排他的判別ユニオン + 純粋遷移関数 + 純粋セレクタ
 //   - audio-playback-scheduler.ts: PCM キュー / Web Audio スケジューリング / hold タイマーの所有スライス
 //   - audio-decoder-subsystem.ts : デコーダ構成サブモデル（configured / decoderGen / activeEpoch）

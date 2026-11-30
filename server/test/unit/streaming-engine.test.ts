@@ -638,7 +638,7 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.dispose();
     });
   });
-  describe("Spec 03 AC-06 単一遷移関数排他と資源解放", () => {
+  describe("Spec 03 AC-06 単一遷移関数排他とリソース解放", () => {
     it("AC-04 & AC-06: drives all transitions exclusively through transitionStreamingState, clears confirmed PTS across STREAM_RESET/CATCHUP interaction, and cleans up resources on dispose", async () => {
       let releaseResetGate!: () => void;
       const harness = await createStreamingHarness({

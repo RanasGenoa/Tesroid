@@ -1,7 +1,7 @@
 import type { FavoriteItem } from "@tesroid/shared";
 import type { AppState, AppStore } from "../../state/index.js";
 
-// スライスへ渡す狭い契約。可変ドラフト状態の単一所有は HudBarView シェル側（7D 分割設計）。
+// スライスへ渡す狭い契約。可変ドラフト状態の単一所有は HudBarView シェル側。
 export interface HudBarKernel {
   readonly store: AppStore;
   keyboardDraft(): string;

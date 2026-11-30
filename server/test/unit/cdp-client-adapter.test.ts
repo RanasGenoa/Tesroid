@@ -485,7 +485,7 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: 切断時の安全
     });
     const client = new NodeCdpClient({
       openSocket: () => {
-        // onopen を手動発火させることで disconnect 後の後着 onopen 競合順序をテスト側で支配する。
+        // onopen を手動発火させることで disconnect 後の後着 onopen 競合順序をテスト側で制御する。
         const socket = new FakeCdpSocket();
         sockets.push(socket);
         return socket;

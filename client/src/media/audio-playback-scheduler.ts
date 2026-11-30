@@ -106,7 +106,7 @@ export class AudioPlaybackScheduler {
     }
   }
 
-  // --- 再生停止・キュークリア（epoch reset / dispose / ミュート時の clearPlaybackSchedule 相当） ---
+  // --- 再生停止・キュークリア（epoch reset / dispose / ミュート時に呼ぶ） ---
 
   clear(): void {
     this.cancelHoldTimer();
@@ -130,7 +130,7 @@ export class AudioPlaybackScheduler {
     this.transition({ type: "EPOCH_RESET" });
   }
 
-  // --- スケジューリング本体（旧 drainSchedule。判定は遷移関数、本メソッドは実行シェル） ---
+  // --- スケジューリング本体（判定は遷移関数、本メソッドは実行シェル） ---
 
   drain(): void {
     if (this.isClosed() || this.ctx.isMuted()) {
@@ -189,8 +189,7 @@ export class AudioPlaybackScheduler {
     const maxAheadSec =
       (AUDIO_PLAYER_CONSTANTS.maxScheduleLookaheadMs + this.adaptiveDelayGateMs()) / 1_000;
     const candidates: QueuedPcmChunk[] = [];
-    // 仮想カーソルで先読み上限を判定する（旧実装は nextScheduleCtxTimeSec を chunk 毎に進めながら
-    // 同一判定していたため、遷移確定前の候補収集では状態を進ませず投影する）。
+    // 仮想カーソルで先読み上限を判定する（遷移確定前の候補収集では状態を進ませず投影のみ行う）。
     let projectedNextSec = this.lifecycle.nextScheduleCtxTimeSec;
     while (this.pcmQueue.length > 0) {
       if (projectedNextSec - nowSec >= maxAheadSec) {

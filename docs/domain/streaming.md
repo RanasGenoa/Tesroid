@@ -76,7 +76,7 @@
   - `lastClientBuffers: ClientBufferSnapshot | null`（世代タグ付きクライアント滞留スナップショット）、`lastInteractionAtMs`, `disposed`
 - 不変条件（常に真でなければならない制約）:
 1. 状態は `StreamingState` 排他的判別ユニオンただ 1 つで保持し、独立 boolean フラグ（`isLive` 等）での状態表現を禁止する。書き込みは `commitTransition` → `transitionStreamingState` のみで、返却 `effects` は `assertNever` 網羅のシェルで実行する（仕様 03 §2.2 / AC-06）。
-2. 世代隔離: メディア投入・プライマリ反馈は `isCurrentStreamEpoch(packetEpoch, state.streamEpoch)` 不一致で即時破棄する。`streamEpoch` が変わった遷移では `lastClientBuffers = null` と `session.clearPrimaryFeedback()` で基準点を即 `null` へリセットする（仕様 03 AC-01 / AC-09）。
+2. 世代隔離: メディア投入・プライマリフィードバックは `isCurrentStreamEpoch(packetEpoch, state.streamEpoch)` 不一致で即時破棄する。`streamEpoch` が変わった遷移では `lastClientBuffers = null` と `session.clearPrimaryFeedback()` で基準点を即 `null` へリセットする（仕様 03 AC-01 / AC-09）。
 3. `LIVE` 配信中のソケット輻輳で `CATCHUP` へ遷移しない。`SOCKET_CONGESTED` は `LIVE` / `INTERACTIVE` で `nextState = state`・`ENTER_LIVE_HYSTERESIS` 宣言のみ（仕様 03 §2.3 / AC-11）。
 4. バックプレッシャーは接続単位で完全独立: `SessionConnectionId` ごとに `SocketLiveHysteresis` を保持し、セカンダリの輻輳・遅延・切断はプライマリ送出とエンコーダ稼働へ波及しない。`SECONDARY_STREAMING` へは映像（CONFIG 含む）のみ送り、音声パケットは送らない（`ingestEncodedPacket` の二次配信ループは `mediaType === "video"` のときのみ実行。仕様 03 AC-02、architecture §2.2-2）。
 5. LIVE ヒステリシス水位はビットレート連動式の唯一正典: 高水位 = `clamp(round(bps / 8 × 3.0), 512 KiB, 1536 KiB)`、低水位 = `max(96 KiB, round(高水位 × 0.2))`（`calculateLiveWatermarks`）。復帰は残量が低水位以下 **かつ** 新 IDR キーフレーム到達時のみ。音声は GOP ドロップ対象外で `bufferedAmount <= 2 MiB`（`LIVE_HYSTERESIS_BOUNDS.audioMaxBufferedBytes`）で送信。注記: 現行正典（仕様 03 §2.3・`shared/src/geometry/watermarks.ts`）に「固定 768 KiB / 128 KiB」は存在せず、`healthySocketGuardBytes = 128 KiB` は CATCHUP リンク認識の別ガードであり混用しない。
@@ -126,5 +126,5 @@
 ### Phase 5C（streaming-controller 分割）裁定（オーナー合意 2026-11-29）
 
 5. **`MediaRingBuffer` / `CatchupPacer` の配置**: 現状維持で移動しない。`container.ts` が構築し `StreamingControllerDeps` 経由で注入される §4 の集約内エンティティのままとし、5C 分割はオーケストレーションコードのみを域内スライスへ移す。集約境界と Port 表面は不変。
-6. **`socketHysteresis` Map と settings ビットレート購読の所有**: 域内内部モジュール `HysteresisRegistry` へ集約する。Map の所有、`settings.subscribe()` の登録・解除と `updateBitrate` fan-out は本モジュールのみが保持し、スライスへは `ControllerCore.hysteresisFor` 経由で `getOrCreate` を公開、`resetAll` / `remove` / `dispose` は facade が固定順序で呼ぶ。§4 の集約内メンバー帰属は変わらない。
+6. **`socketHysteresis` Map と settings ビットレート購読の所有**: 域内内部モジュール `HysteresisRegistry` へ集約する。Map の所有、`settings.subscribe()` の登録・解除と `updateBitrate` fan-out は本モジュールのみが保持し、スライスは `ControllerCore.hysteresisFor` が公開する `getOrCreate` 経由でのみアクセスし、`resetAll` / `remove` / `dispose` は facade が固定順序で呼ぶ。§4 の集約内メンバー帰属は変わらない。
 7. **`lastClientBuffers` の所有と読み口**: 域内 feedback スライス（`FeedbackTracker`。占有率評価 `evaluateBufferHoldOccupancy` も併せて担当）が唯一所有する。PONG 生成と CATCHUP 排水送出ゲートは epoch タグ付き単一スナップショット accessor（`ControllerCore.clientBufferSnapshot`）経由でのみ読み、クリアは facade による epoch 前進遷移・`clearBufferAndQueues`・`dispose` の固定順序経路に限定する。
