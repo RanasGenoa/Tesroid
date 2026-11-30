@@ -2,7 +2,7 @@
 // 時刻・キュー内容・Port 戻り値などシェルが観測した事実のみをイベントとして受け取り、
 // 次の状態と宣言的副作用を返す。副作用の実際の執行は薄いシェル（scheduler / facade）だけが行う。
 //
-// 実装上の payload 配置（Phase 5A 明示点、オーナー承認済み）:
+// 実装上の payload 配置:
 // - `needsDeclickFade` は SCHEDULED 進入時に true 初期化とし、消費は SCHEDULED 内
 //   （進入後初回 chunk）のみで起こるため SCHEDULED payload にのみ置く。STOPPED は設定値
 //   `rebufferThresholdMs` のみを持つ。
@@ -89,7 +89,7 @@ const unchanged = (state: AudioPlayerState): AudioPlayerTransitionResult => ({
   effects: [],
 });
 
-/** hold payload の解放。OPEN 状態から单一 payload のみを除去し、タイマー取消副作用を添える。 */
+/** hold payload の解放。OPEN 状態から単一 payload のみを除去し、タイマー取消副作用を添える。 */
 const releaseHold = (state: AudioPlayerOpenState): AudioPlayerTransitionResult => {
   const { hold: _removed, ...rest } = state;
   return {
@@ -230,7 +230,7 @@ export function transitionAudioPlayerState(
   observed: { bufferedMs: number } = { bufferedMs: 0 },
 ): AudioPlayerTransitionResult {
   if (event.type !== "CLOSED" && state.kind === "CLOSED") {
-    // CLOSED は終端状態。音声出力・スケジュール関連イベントは全て no-op（旧 disposed ガード相当）。
+    // CLOSED は終端状態。音声出力・スケジュール関連イベントは全て no-op。
     return unchanged(state);
   }
   switch (event.type) {
@@ -239,7 +239,7 @@ export function transitionAudioPlayerState(
     case "EPOCH_RESET": {
       const open = state as AudioPlayerOpenState;
       const hadHold = open.hold !== undefined;
-      // 旧実装 clearPlaybackSchedule と同一に hold も完全クリアする（タイマー不在の hold 残留を防ぐ）。
+      // 再生停止時は hold も完全クリアする（タイマー不在の hold 残留を防ぐ）。
       return {
         state: {
           kind: "STOPPED",

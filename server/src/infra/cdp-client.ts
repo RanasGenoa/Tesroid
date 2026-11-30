@@ -62,7 +62,7 @@ const PAGE_INFO_EXPRESSION =
   "({ url: String(location.href ?? ''), title: String(document.title ?? '') })";
 
 function openGlobalWebSocket(url: string): CdpSocketLike {
-  // Node グローバル WebSocket の DOM イベント型ハンドラに対し、open/close/message のみを使う境界適配。
+  // Node グローバル WebSocket の DOM イベント型ハンドラに対し、open/close/message のみへ絞り込む境界アダプタ（型変換）。
   return new WebSocket(url) as unknown as CdpSocketLike;
 }
 
@@ -97,7 +97,7 @@ export class NodeCdpClient {
 
   private socket: CdpSocketLike | null = null;
   private connecting: Promise<void> | null = null;
-  // disconnect() の直後に onopen が届く競合を構造的に退避させるための接続世代（仕様 06 §2.2 の切断後残留防止）。
+  // disconnect() の直後に onopen が届く競合を構造的に排除するための接続世代（仕様 06 §2.2 の切断後残留防止）。
   private connectGeneration = 0;
   private pageInitScriptSource: string | null = null;
   private pageDomainEnabled = false;
@@ -177,7 +177,7 @@ export class NodeCdpClient {
   }
 
   async setViewportSize(dimensions: AlignedDimensions): Promise<void> {
-    // deviceScaleFactor 0 は既存の縮尺を上書きしない（Xvfb 環境は 1 固定だが環境依存に依存しない）。
+    // deviceScaleFactor 0 は既存の縮尺を上書きしない（Xvfb 環境は 1 固定だが、この挙動自体は環境に依存しない）。
     await this.command("Emulation.setDeviceMetricsOverride", {
       width: dimensions.width,
       height: dimensions.height,

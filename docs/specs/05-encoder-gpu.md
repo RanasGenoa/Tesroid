@@ -46,7 +46,7 @@
 - **サーバー映像パフォーマンスプリセット（6 種）**:
   - GPU 稼働時（NVENC / VAAPI）: `high`（`maxSize=1920`, VAAPI 圧縮 `4`, GPU 色変換 ON）, `balanced`（既定: `maxSize=1280`, VAAPI 圧縮 `7`, GPU 色変換 ON）, `low_power`（`maxSize=960`, VAAPI 圧縮 `7`, GPU 色変換 ON）, `custom`。
   - CPU 稼働時（`software`）: `cpu_balanced`（`maxSize=1280`, `x264Preset=veryfast`）, `cpu_low_power`（`maxSize=960`, `x264Preset=ultrafast`）, `custom`。許可 x264 プリセットは `ultrafast / superfast / veryfast / faster / fast / medium`。
-  - 非対応バックエンドのプリセット変更や未知プリセット名は HTTP `400` で拒否する。VAAPI 固有項目（圧縮優先度・VDEnc・GPU 色変換）は VAAPI 稼働時のみ有効とし、`nvenc` および `software` では無効化する（`low_power` プリセット名称は VDEnc `-low_power 1` ではなく軽量解像度設定であることを UI 上で明確に表現する）。
+  - 非対応バックエンドのプリセット変更や未知プリセット名は HTTP `400` で拒否する。VAAPI 固有項目（圧縮優先度・VDEnc・GPU 色変換）は VAAPI 稼働時のみ有効とし、`nvenc` および `software` では無効化する（`low_power` プリセット名称が VDEnc `-low_power 1` ではなく軽量解像度設定を指すものであることを UI 上で明確に表現する）。
 
 ### 2.4 クライアント負荷プロファイル（Issue #11 確定仕様 / Issue #99 整理）
 - **エンコード出力寸法計算と原子的状態更新**:
@@ -99,7 +99,7 @@
 - **AC-05 (`ENCODER_MODE` 固定モードの非上書き)**:
   - **Given** `ENCODER_MODE=nvenc` / `vaapi` が設定された起動環境
   - **When** 起動スクリプトおよびエンコーダが起動する
-  - **Then** 固定モードは起動スクリプトを含め上書きされず、固定動作する。
+  - **Then** 固定モードは起動スクリプトを含め上書きされず、指定されたバックエンドで起動する。
 - **AC-06 (起動失敗時の指数バックオフ段階フォールバック)**:
   - **Given** エンコーダ起動失敗（0 フレーム終了等）が発生したフォールバック梯子
   - **When** 次段バックエンドへ降格する

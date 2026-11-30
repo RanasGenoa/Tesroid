@@ -20,8 +20,8 @@
 | エンコーダバックエンド | `activeBackend: EncoderBackend`（`"vaapi"` / `"nvenc"` / `"software"`） | 検出・フォールバックで確定した現行の映像エンコードバックエンド。`ENCODER_MODE` 固定時は降格しない | codec, encoder種別 |
 | フォールバック梯子状態 | `fallbackState: FallbackLadderState`（`gpu-detector.ts`） | `mode` / `backend` / `vaapiLowPower` / `gpuColorConvert` / `retryAttempt` の排他的スナップショット。降格・再試行の進行はこれ単一のみが保持する | isDowngraded 等の bool 群, retryFlag |
 | 単一マスタークロック | `masterClockStartMs` / `computeMasterPtsUs()` | 映像 PTS の唯一の時間基準。音声 PTS はその基準点上に 20ms 離散ステップを積む（仕様 05 §2.1） | システム時刻, wall clock |
-| ライフサイクルゲート | `intentionallyStopped` / `pausedForHold` | 意図的停止・Buffer-Hold 暂停を示す排他的でない動作ゲート。ウォッチドッグ・異常終了再起動・音声再試行の発火を止める（仕様 05 §2.1） | isStopped（電源状態との混同） |
-| タイムライン補償 | `timelineCompMs` / `pauseWithTimelineComp()` | Hold 暂停中に経過した実時間を PTS から差し引く累計（仕様 10 §2.3 復帰時の連続 PTS） | drift |
+| ライフサイクルゲート | `intentionallyStopped` / `pausedForHold` | 意図的停止・Buffer-Hold 中の一時停止を示す排他的でない動作ゲート。ウォッチドッグ・異常終了再起動・音声再試行の発火を止める（仕様 05 §2.1） | isStopped（電源状態との混同） |
+| タイムライン補償 | `timelineCompMs` / `pauseWithTimelineComp()` | Hold 一時停止中に経過した実時間を PTS から差し引く累計（仕様 10 §2.3 復帰時の連続 PTS） | drift |
 
 ## 3. ドメインイベントとコマンド
 
@@ -43,7 +43,7 @@
 ### 集約: EncoderService（デュアルエンコーダ集約）
 
 - 集約ルート: `EncoderService`（`server/src/domains/encoder/encoder-service.ts`、`EncoderControlPort extends PowerEncoderPort` を実装）
-- 内部メンバー（Phase 6B 分割後の所有帰属は §7 裁定に服う）:
+- 内部メンバー（Phase 6B 分割後の所有帰属は §7 裁定に従う）:
   - タイムライン群: `streamEpoch`, `masterClockStartMs`, `timelineCompMs`, `holdPausedAtMs`, `lastVideoPtsUs`
   - バックエンド・梯子群: `backendDetected`, `activeBackend`, `vaapiDevice`, `vaapiDriver`, `vaapiFallbackCache`, `fallbackState`, `lastFallbackReason`, `lastFallbackAt`
   - 映像プロセス群: `videoProc`, `restartingVideo`, `videoStartedAtMs`, `videoReceivedFrame`, `videoWatchdogTimer`, `videoRetryTimer`, `H264AvccParser`
@@ -51,7 +51,7 @@
   - ゲート・寸法: `intentionallyStopped`, `pausedForHold`, `baseLayoutDimensions`, `activeCaptureDimensions`, `activeEncodeDimensions`
 - 不変条件（常に真でなければならない制約）:
 1. **V/A 両稼働保証**: `ensureDualRunning()` の完了時点で映像・音声両プロセスが起動している（片肺防止。architecture §2.3 `PowerEncoderPort` 行、仕様 10 §2.3）。`ACTIVE` 復帰時は必ず双方のエンコーダ稼働を保証する（AGENTS.md §4-8）。
-2. **単一マスタークロックと世代単調増加**: 映像 PTS は `computeMasterPtsUs()` のみから生成し、`ptsUs < lastVideoPtsUs` へは逆行しない。音声 PTS は同一基準点 + `audioFrameCount × 20ms` の離散値のみ（仕様 05 §2.1）。`streamEpoch` は `nextStreamEpoch()` で単調増加し、`BUFFER_HOLD` 暂停中の epoch 前進では `masterClockStartMs` を再設定せず `timelineCompMs` 補償で連続性を保つ分岐構造を持つ（仕様 03 §2.1 / AC-09、architecture §2.2-3）。
+2. **単一マスタークロックと世代単調増加**: 映像 PTS は `computeMasterPtsUs()` のみから生成し、`ptsUs < lastVideoPtsUs` へは逆行しない。音声 PTS は同一基準点 + `audioFrameCount × 20ms` の離散値のみ（仕様 05 §2.1）。`streamEpoch` は `nextStreamEpoch()` で単調増加し、`BUFFER_HOLD` 一時停止中の epoch 前進では `masterClockStartMs` を再設定せず `timelineCompMs` 補償で連続性を保つ分岐構造を持つ（仕様 03 §2.1 / AC-09、architecture §2.2-3）。
 3. **寸法の原子的コミット**: `activeCaptureDimensions` / `activeEncodeDimensions` は新しい映像プロセスの spawn 成功後にのみ更新し、稼働中変更は再起動完了まで旧値を保持する（仕様 05 §2.4 / AC-03）。停止中・ゲート有効時は即時反映（`maxSize` 即時反映: 仕様 05 §2.3 / AC-02）。
 4. **ゲート優先**: `intentionallyStopped || pausedForHold` が有効な間、ウォッチドッグ再起動・異常終了再起動・音声再試行・設定由来の再起動は発火しない。既存コールバックは自分のプロセスハンドル一致（`this.videoProc !== proc` 等）と併せてこれを参照する（仕様 05 §2.1）。
 5. **固定モード非上書きと梯子進行の単一所有**: `ENCODER_MODE` 固定時は他バックエンドへ降格せず同バックエンドで再試行する。梯子の進行（lowPower 無効化 → gpuColorConvert 無効化 → software 降格）と `retryAttempt` は `fallbackState` 単一が保持し、再試行待機は `[1000, 2000, 4000, 8000, 10000] ms` 指数バックオフ、最初の有効フレーム出力でリセットする。音声異常終了再試行は `1,000 ms` 固定（仕様 05 §2.2 / AC-05 / AC-06）。

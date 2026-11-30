@@ -12,7 +12,7 @@ import { pickerControl, TouchPickerHost } from "../touch-picker.js";
 
 const QUALITY_LABELS: Readonly<Record<SetupQualityChoice, string>> = {
   high: "最高品質 (MCU3)",
-  standard: "標準 (MCU3) *既定*",
+  standard: "標準 (MCU3・既定)",
   lightweight: "軽量 (MCU2)",
 };
 

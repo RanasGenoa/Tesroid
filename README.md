@@ -31,7 +31,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
    - スマホのテザリングや Wi-Fi 共有を使わず、車両の純正ブラウザと自宅サーバーが直接通信します。
    - スマートフォンのデータ通信量（ギガ）やバッテリーを消費せず、テスラの **プレミアムコネクティビティ（プレコネ）の通信のみ** で完結します。
 5. **著作権や公衆送信権を侵害しない完全にクリーンな仕組み**
-   - 動画の再配信や海賊版、他者へコンテンツを公開する仕組みではありません。**自宅にある自分専用のブラウザ画面を、自分の車のディスプレイに映して操作する 1 対 1 のプライベートなリモート接続** であり、権利を侵害しないクリーンなソリューションです。
+   - 動画の再配信や他者へコンテンツを公開する仕組みではなく、海賊版の配信も行いません。**自宅にある自分専用のブラウザ画面を、自分の車のディスプレイに映して操作する 1 対 1 のプライベートなリモート接続** であり、権利を侵害しないクリーンなソリューションです。
 6. **YouTube 等のログイン情報をクラウドに出さない透明性**
    - 第三者のクラウドサーバーに Google / YouTube などのアカウント情報、Cookie、視聴履歴を預ける必要は一切ありません。
    - ログイン状態やブラウザ設定はすべて自分の手元のサーバー内（Docker ボリューム）だけで完結し、ソースコードもすべて公開されているため挙動が完全に透明です。接続時の PIN 認証や 10 回連続失敗時の自動緊急停止など、公開時のセキュリティ対策も備えています。
@@ -45,7 +45,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 
 ### こんな方におすすめです
 
-- **上記の「重視するポイント」に共感できる方**
+- **上記の「Tesroid の魅力」に共感できる方**
   - 「怪しい外部サービスやサブスクには頼りたくない」「ログイン情報をクラウドに渡したくない」「法的にクリーンな形で、無料かつストレスなく車内で動画を観たい」という考え方に共感いただける方。
 - **スマホのテザリングや毎回の接続操作から解放されたい方**
   - 乗車するたびにスマホを操作して画面を飛ばすのではなく、車載ディスプレイ単体・プレミアムコネクティビティ回線だけでサッと完結させたい方。
@@ -131,7 +131,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
   | **Intel UHD Graphics 630** | Coffee Lake (第8/9世代 Core) | `iHD` (VAAPI) | 動作確認済み | 開発基準環境（1280x720@30/60fps 安定動作） |
   | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | 動作確認済み | 省電力 iGPU 環境（[#46](https://github.com/RanasGenoa/Tesroid/issues/46) のパフォーマンス調整・軽量プリセット等により安定動作） |
   | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | 動作確認済み | Docker Desktop 既定 VM では `vgem` 不在および RX 9070 XT WSL UMD のため `ENCODER_MODE=auto` により `libx264` へ自動フォールバックし 1280x720@30fps でリアルタイム動作（他 GPU での D3D12 報告も募集中） |
-  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT 実機で検証済: 起動時の `radeonsi` / レンダーノード自動判定、H.264 VAAPI エンコード（`scale_vaapi` GPU CSC 有効・VCN で 1280x720@30 を 20 倍超速度）、Chrome のハードウェア動画デコード（`chrome://gpu` で Video Decode: Hardware accelerated 確認） |
+  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT 実機で検証済: 起動時の `radeonsi` / レンダーノード自動判定、H.264 VAAPI エンコード（`scale_vaapi` GPU CSC 有効・VCN で 1280x720@30 を 20 倍超の速度で処理）、Chrome のハードウェア動画デコード（`chrome://gpu` で Video Decode: Hardware accelerated 確認） |
   | **旧世代 Intel iGPU** | Haswell 以前 | `i965` (VAAPI) | ✅ 動作確認済み | Intel HD Graphics 4600 (Core i5-4590) で H.264 ハードウェアエンコード動作確認。`vainfo` プローブで `iHD` 非対応時に自動選択 |
 - **メモリ**: 2 GB 以上推奨
 - **ソフトウェア**: Docker Engine 24.0+ / Docker Compose v2.0+（Windows は Docker Desktop for Windows）
@@ -164,7 +164,7 @@ Tesroid は低遅延・省リソースを実現するため、ハードウェア
 - **方法 A: Docker Compose コピペ導入（一番おすすめ）**
   - **Linux / NAS**: [`docker-compose.prebuilt.yml`](docker-compose.prebuilt.yml) を取得し、`.env` に `TUNNEL_TOKEN` を貼り付けて `docker compose -f docker-compose.prebuilt.yml up -d` を実行するだけで起動します（手順の詳細は [docs/QUICKSTART.md](docs/QUICKSTART.md)）。
   - **Windows（Docker Desktop for Windows）**: [`docker-compose.windows.yml`](docker-compose.windows.yml) を取得し、PowerShell / CMD から `docker compose -f docker-compose.windows.yml up -d` を実行して直接起動できます（別途 WSL2 Linux ディストリビューションの導入は不要。手順は [docs/QUICKSTART.md](docs/QUICKSTART.md)）。
-- **方法 B: ワンショット導入スクリプト（x86_64 Linux 向け・副次 WSL2 Linux ディストリ対応）**
+- **方法 B: ワンショット導入スクリプト（x86_64 Linux 向け・WSL2 Linux ディストリも副次的に対応）**
   Ubuntu / Debian 等の Linux 環境（および副次的に WSL2 Linux ディストリビューション内）では、Docker 確認・GPU 権限設定・マルチ GPU / ドライバ自動検出・設定ファイル生成・起動までを対話式で一括実行できます（途中で `TUNNEL_TOKEN` の貼り付けにも対応）：
   ```bash
   curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/scripts/install.sh -o install.sh
@@ -272,7 +272,7 @@ TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
    - `<canvas>` タッチで OS キーボードが開かないテスラ車載ブラウザ向けに、HUD の DOM `<input>` から CDP (`Input.insertText`) で文字を注入します。
    - パスキー設定済み Google アカウントのログイン時に操作不能になる Chrome ネイティブダイアログも自動抑止し、パスワード入力へ安全にフォールバックさせます。
 5. **省電力オートスリープ & 即時レジューム (`SIGSTOP` / `SIGCONT`)**
-   - クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` で自動凍結して CPU/GPU 使用率を 0% に解放。再接続時に `SIGCONT` でミリ秒単位で復帰します。
+   - クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` で自動凍結し、CPU/GPU 使用率を 0% に下げる。再接続時に `SIGCONT` でミリ秒単位で復帰します。
 6. **フルスクリーン PIN 認証 & 自動ロックアウト**
    - 外部公開時のブルートフォース攻撃を防ぐため、**10回連続で PIN を誤入力した時点でサーバープロセスを即座に緊急停止（`exit 1`）** します。
 7. **ブラウザプロファイルの永続化 (`/data/browser-profile`)**

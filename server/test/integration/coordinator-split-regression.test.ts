@@ -1,4 +1,4 @@
-// Phase 5B 分割回帰ガード（AIレビュー #147 ブロッカーの実測点）。
+// coordinator 分割回帰ガード: interactive epoch reset 直列化（single-flight）の実測点。
 // requestInteractiveEpochReset は PowerService.enqueue() を経由しないため、
 // 同時呼び出しで single-flight がなければエンコーダ停止/起動が並行インターリーブし streamEpoch が二重進行する。
 

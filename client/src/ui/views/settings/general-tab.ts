@@ -293,7 +293,7 @@ export function renderGeneralTab(
   });
   root.appendChild(
     el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "最大エンコード辺長 (640〜1920 px、変更時 custom 切替)" }),
+      el(doc, "label", { text: "最大エンコード辺長（640〜1920 px、変更時 custom 切替）" }),
       maxSizeInput,
     ]),
   );
@@ -388,7 +388,7 @@ export function renderGeneralTab(
 
     root.appendChild(
       el(doc, "div", { className: "form-field" }, [
-        el(doc, "label", { text: "カスタム負荷倍率 (0.4〜1.0)" }),
+        el(doc, "label", { text: "カスタム負荷倍率（0.4〜1.0）" }),
         customScaleInput,
         el(doc, "label", { text: "カスタム許容 FPS（カンマ区切り）" }),
         customFpsInput,
