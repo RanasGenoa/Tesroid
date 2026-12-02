@@ -115,9 +115,9 @@
   - `CATCHUP` / `BUFFER_HOLD`: 圧縮パケットを `targetBufferMs`（PTS 深度）と `ringBufferMaxBytes`（48 MiB・実 byte）まで蓄積し、復号後描画スロットの空きへ GOP 境界から順次投入する。
 - 不変条件（常に真でなければならない制約）:
 1. キューは圧縮 payload のみ保持し、復号オブジェクト（`VideoFrameLike`）は構造的に存在しない（AC-20）。
-2. 予算超過の破棄は次のキーフレーム境界までの GOP 単位のみ。キーフレーム未着の間は待機し途中破棄は起きない（AC-13 改定）。
+2. `CATCHUP` / `BUFFER_HOLD` 蓄積の予算超過の破棄は次のキーフレーム境界までの GOP 単位のみ。キーフレーム未着の間は待機し途中破棄は起きない（AC-13 改定）。このポリシーを LIVE 側に適用しない（次項が LIVE の飽和政策）。
 3. 単一 epoch: 旧 epoch パケットは混入せず、`resetForNewEpoch` で全層を閉じる（AC-02 回帰）。
-4. LIVE 側の総投入深度は `calculateVideoFeedDepthLimit(targetFps)` を超えない（AC-21）。intake 側「delta かつ `decodeQueueSize` ≥ max で即破棄」特別ゲートは廃止（D3）。
+4. LIVE 側の総投入深度は `calculateVideoFeedDepthLimit(targetFps)` を超えない（AC-21）。飽和時は未投入の完全 GOP があれば古いものから破棄し（ドロップ計上）、なければ次のキーフレーム到達まで到着を受理せずそのキーフレームから再開する（キーフレームゲート再武装相当）。intake 側「delta かつ `decodeQueueSize` ≥ max で即破棄」特別ゲートは廃止し、同一の観測意味を pre-decode 入口の GOP 安全政策として実装する（D3）。
 5. live-jump は圧縮層（最新キー以降のみ保持）と描画スロット（`dropOlderThan(latestKeyPtsUs)`）の両層へ適用される。
 6. `PLAYBACK_FEEDBACK.videoBufferedMs` = pre-decode PTS 深度 + 復号後キュー PTS 深度。サーバー側の追っかけ間隔・BUFFER_HOLD占有率評価（仕様 03 §2.6）は無変更。
 7. デコーダエラー回復（150 ms 再生成・SPS/PPS 再構成）中は圧縮蓄積を保持し、最終キーフレーム境界から再投入する。epoch 変更時はリセット経路で全層を閉じる。

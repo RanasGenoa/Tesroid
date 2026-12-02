@@ -37,7 +37,7 @@ TrueNAS 基準機（`midclt` 運用）で現行断面の CATCHUP 挙動を `/api
 ### P1: shared 単一正典 + 純粋関数スタブ（決定論的単体テスト先行）
 
 - `shared/src/geometry/watermarks.ts` へ `VIDEO_FEED_DEPTH_CONSTANTS`（min 14 / max 24 / fpsDivisor 3 / errorRecoveryDelayMs 150）と純関数 `calculateVideoFeedDepthLimit(targetFps)` を追加。
-- 圧縮層の GOP 単位破棄・live-jump・蓄積深度計算を純粋関数としてスタブ（`planPreDecodeFeeds` / `discardOldestGops` / `latestKeyframeJumpTarget`）。`Clock` 以外の fake 不使用、内部モック禁止。
+- 圧縮層の GOP 単位破棄・live-jump・蓄積深度計算を純粋関数としてスタブ（`planPreDecodeFeeds` / `discardOldestGops` / `latestKeyframeJumpTarget`）。LIVE 飽和政策（未投入完全 GOP の優先破棄、なければ次キーフレームまで受理停止）も同一の純粋関数で表現し、GOP 長 > 上限（30fps=14）のケースで AC-21 と GOP 安全不変条件が同時成立する境界値テストを含む。`Clock` 以外の fake 不使用、内部モック禁止。
 - client 側 `VIDEO_DECODER_CONSTANTS`（`avcc-parse.ts:3-8`）と `getMaxQueueLimit` 内の重複計算は同時削除（旧資産同時削除）。
 
 ### P2: PreDecodePacketQueue 集約 + intake 配線変更
