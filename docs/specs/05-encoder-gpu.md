@@ -15,9 +15,11 @@
   - 仮想ディスプレイ（X11、マウスカーソル非描画）を指定 FPS・ビットレートでキャプチャし、B フレーム `0`・GOP 長 `max(1, round(fps * 2.0))`（2 秒間隔）・`maxrate = 1.3x`・`bufsize = 0.6x` の超低遅延 H.264 ストリームを生成する。
   - すべてのバックエンド（**VAAPI・NVENC・Software 共通**）で、クライアント負荷プロファイルに基づく縮小エンコード（スケーリングフィルタ）をサポートする。
   - エンコーダ出力の Annex-B ストリームをサーバー側でパースし、AUD（NAL 9）と SEI（NAL 6）を破棄、SPS（NAL 7）/ PPS（NAL 8）を 4 バイト開始コードへ正規化して `CONFIG` フラグ付き（PTS=0）で先行送出し、同一アクセスユニット内の全スライスを 4 バイト Big-Endian 長ヘッダ付きの単一連続 AVCC バッファへ結合して `AVCC` フラグ（および IDR 時は `KEYFRAME` フラグ）で配信する。
+  - **送出無バッファ化・入力耐性・AUD 境界明確化**: すべてのバックエンドで `-bsf:v h264_metadata=aud=insert` および muxer 直前の `-flush_packets 1` を指定し、raw h264 muxer の avio バッファ（既定 ~32KB）に起因するフレーム送出遅延や、AUD 欠落による Annex-B Access Unit の 1 フレームフラッシュ遅延を防止する。x11grab 入力には `-thread_queue_size 64` を指定し、サーバー高負荷時のキャプチャ取りこぼしを抑制する。
 - **音声エンコード要件**:
-  - PulseAudio 仮想シンクのモニタ出力を映像プロセスと連携しつつ独立して `libopus`（20ms フレーム・VBR・`lowdelay`・フラッシュ有効）エンコードし、OggOpus ページから `OpusHead`（19 バイト以上）を `CONFIG` として送出、`OpusTags` をスキップ、生 Opus パケットを 20ms 単位で配信する。
+  - PulseAudio 仮想シンクのモニタ出力を映像プロセスと連携しつつ独立して `libopus`（20ms フレーム・VBR・`lowdelay`・フラッシュ有効）エンコードし、OggOpus ページから `OpusHead`（19 バイト以上）を `CONFIG` として送出、`OpusTags` をスキップ、生 Opus パケットを 20ms 単位で配信する。最新の有効 `OpusHead` はキャッシュし、`streamEpoch` 更新時（リサイズ・配信リセット・電源復帰・プライマリ昇格等）に即座に再送出する。また音声単独再起動時は音声 PTS 基準状態をリセットする。
   - 音声キャプチャの FFmpeg 入力デバイス指定は `-f pulse -i default` とする。libpulse バックエンドは `default` でデフォルトシンクのモニタを解決するため、具体的なシンク名（`virtual_sink.monitor` 等）や `default.monitor` の直書きを禁止する（後者は Input/output error で起動失敗）。
+  - **音声キャプチャ遅延上限**: FFmpeg 音声入力に `-fragment_size 1920 -frame_size 1920`（48kHz で 40ms 断片）を指定し、音声サブプロセス環境の `PULSE_LATENCY_MSEC=20` と併せて Pulse キャプチャ経路のバッファ遅延を 100ms 未満に収束させる（A/V 同期は音声の実再生 PTS 基準のため、サーバー側のキャプチャ遅延揺らぎは同期器で吸収できず上限制御が必須）。
   - 音声ビットレートのみの変更時は映像プロセスを止めず、映像のみの設定変更時は音声プロセスを止めない（ただしサーバー側リセット / 電源復帰時は双方を同時再起動して同期させる）。
 - **単一マスタークロック・世代 ID & ライフサイクル**:
   - 映像・音声エンコーダは単一のマスタークロック基準および単調増加するストリーム世代 ID（`streamEpoch`）を基準として PTS を採番し、独立プロセス間の初期・定常タイムスタンプスキューを防ぐ。
@@ -28,7 +30,7 @@
 - **動作モード (`ENCODER_MODE`)**: `auto`（既定） / `nvenc` / `vaapi` / `software`。
   - コンテナ起動スクリプトを含め `ENCODER_MODE=nvenc` を正式に受理し、固定モード指定時は他バックエンドへ自動降格せず失敗理由を明確に警告・リトライする。
 - **起動時バックエンド選択優先順位（`auto` モード時）**:
-  1. **NVIDIA (`h264_nvenc`)**: NVIDIA デバイス露出確認（`NVIDIA_VISIBLE_DEVICES` が `none`/`void` 以外で非空、または `/dev/nvidiactl` / `/dev/nvidia0` 存在）の上、稼働時と同一の低遅延構成（`-preset p1 -tune ll -zerolatency 1`、入力 `256×144:r=1`、`-pix_fmt yuv420p`）で 1 フレームの `h264_nvenc` 実エンコードプローブ（8 秒タイムアウト）に成功した場合は **最優先で NVENC を採用** する。
+  1. **NVIDIA (`h264_nvenc`)**: NVIDIA デバイス露出確認（`NVIDIA_VISIBLE_DEVICES` が `none`/`void` 以外で非空、または `/dev/nvidiactl` / `/dev/nvidia0` 存在）の上、稼働時と同一の低遅延構成（`-preset p1 -tune ull -zerolatency 1 -repeat-headers 1`、入力 `256×144:r=1`、`-pix_fmt yuv420p`）で 1 フレームの `h264_nvenc` 実エンコードプローブ（8 秒タイムアウト）に成功した場合は **最優先で NVENC を採用** する。
   2. **AMD (VAAPI `radeonsi`)**: `/dev/dri/renderD*` を走査し、AMD ベンダ（`0x1002`）ノード上で `vainfo`（3 秒タイムアウト）の同一行に `VAProfileH264...VAEntrypointEncSlice` が存在する場合に採用する。
   3. **Intel (VAAPI `iHD` → `i965`) / Windows WSL2 (`d3d12`)**: Intel（`0x8086`）ノードでは `iHD` で H.264 エンコード可否を実測し不可なら旧世代向け `i965` へフォールバックする。WSL2（`/dev/dxg` 存在時）は `d3d12` でプローブする（明示ユーザー指定ドライバがある場合は尊重）。
   4. **Software (`libx264`)**: 上記いずれのハードウェアエンコーダも利用不可の場合に自動採用する。
@@ -104,6 +106,14 @@
   - **Given** エンコーダ起動失敗（0 フレーム終了等）が発生したフォールバック梯子
   - **When** 次段バックエンドへ降格する
   - **Then** 指数バックオフで段階フォールバックし、最初の有効フレーム取得後にバックオフ状態をリセットする。
+- **AC-07 (映像送出無バッファ化・入力バッファ・AUD 挿入)**:
+  - **Given** VAAPI / NVENC / Software のいずれかのバックエンドで生成した映像 FFmpeg 起動引数と H.264 Annex-B ストリーム
+  - **When** 入力側・出力側の引数を検査し、AUD NAL で区切られた 2 フレームをパーサへ入力する
+  - **Then** 共通で `-thread_queue_size 64`、`-bsf:v h264_metadata=aud=insert`、muxer 直前の `-flush_packets 1` が含まれ、次フレームの AUD 到着時点で前フレームの Access Unit が即座にフラッシュされる。
+- **AC-08 (音声キャプチャ遅延上限)**:
+  - **Given** 音声 FFmpeg 起動引数と音声サブプロセス環境
+  - **When** 入力側引数と環境変数を検査する
+  - **Then** `-fragment_size 1920`・`-frame_size 1920` が含まれ、`PULSE_LATENCY_MSEC=20` が設定されている。
 ---
 
 ## 6. 要確認事項

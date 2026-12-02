@@ -257,11 +257,13 @@ export type StreamingEvent =
   | { type: "HOLD_THRESHOLD_REACHED"; atMs: number }
   | { type: "HOLD_DRAINED"; newStreamEpoch: number }
   | { type: "STREAM_RESET"; newStreamEpoch: number }
+  | { type: "TRANSPORT_RECONNECTED" } // クライアント WS 再接続（同一 epoch・kind 不変）
   | { type: "POWER_SLEEP" };
 
 export type StreamingEffect =
   | { type: "FLUSH_CATCHUP_QUEUE" }
   | { type: "ADVANCE_EPOCH_AND_RESET"; streamEpoch: number }
+  | { type: "RESET_PLAYBACK_PIPELINE" }
   | { type: "ARM_INTERACTION_TIMER"; delayMs: 4000 }
   | { type: "CANCEL_INTERACTION_TIMER" }
   | { type: "REQUEST_POWER_HOLD" }
@@ -299,6 +301,7 @@ export const shouldPauseGeneration = (state: StreamingState): boolean =>
 | **`CATCHUP`** | `CATCHUP_DRAINED` | `LIVE` | `BROADCAST_STATE` |
 | **`CATCHUP`** | `USER_INTERACTION` | `INTERACTIVE` | `FLUSH_CATCHUP_QUEUE` + `ADVANCE_EPOCH_AND_RESET` + `ARM_INTERACTION_TIMER(4000)` |
 | **`BUFFER_HOLD`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | **`BUFFER_HOLD`（維持）** | `BROADCAST_STATE`（生成停止を維持したまま既生成バッファを CATCHUP 送出） |
+| **`LIVE` / `CATCHUP` / `BUFFER_HOLD`** | `TRANSPORT_RECONNECTED` | **自状態（kind・epoch 不変）** | `RESET_PLAYBACK_PIPELINE` のみ（切断ギャップを跨いだ旧キュー・音声スケジュール・同期クロックを同一 epoch のまま再生パイプライン再初期化。`STANDBY` / `INTERACTIVE` では無効） |
 | **`BUFFER_HOLD`** | `SESSION_ACTIVATED` (`resumeCatchup` なし / 4009 奪取) | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `BROADCAST_STATE` |
 | **`BUFFER_HOLD`** | `HOLD_DRAINED` (`<= 10%`) / `STREAM_RESET` | `LIVE` | `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `BROADCAST_STATE` |
 | **`BUFFER_HOLD`** | `USER_INTERACTION` | `INTERACTIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `ARM_INTERACTION_TIMER(4000)` |
@@ -319,6 +322,9 @@ stateDiagram-v2
 
   LIVE --> BUFFER_HOLD: HOLD_THRESHOLD_REACHED
   CATCHUP --> BUFFER_HOLD: HOLD_THRESHOLD_REACHED
+  LIVE --> LIVE: TRANSPORT_RECONNECTED (パイプライン再初期化)
+  CATCHUP --> CATCHUP: TRANSPORT_RECONNECTED (パイプライン再初期化)
+  BUFFER_HOLD --> BUFFER_HOLD: TRANSPORT_RECONNECTED (パイプライン再初期化)
   BUFFER_HOLD --> LIVE: HOLD_DRAINED(<=10%) / STREAM_RESET / 4009奪取
   BUFFER_HOLD --> INTERACTIVE: USER_INTERACTION
   BUFFER_HOLD --> BUFFER_HOLD: SESSION_ACTIVATED(CATCHUP排水継続)
