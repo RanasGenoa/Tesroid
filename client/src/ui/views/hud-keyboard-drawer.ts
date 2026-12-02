@@ -28,8 +28,14 @@ export function buildKeyboardDrawer(
     k.setKeyboardDraft(input.value);
   });
 
+  const KEY_TOAST_LABELS: Partial<Record<SpecialKey, string>> = {
+    Enter: "Enter ⏎",
+    Tab: "Tab ⇥ (フォーカス移動)",
+    Backspace: "⌫ (削除)",
+  };
   const sendKey = (key: SpecialKey) => {
     k.store.sendInputKey(key);
+    showToast(doc, KEY_TOAST_LABELS[key] ?? key, "info", 1_000);
   };
 
   const row = el(doc, "div", { className: "keyboard-drawer-row" }, [

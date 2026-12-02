@@ -136,7 +136,7 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
     });
   });
 
-  it("Spec 03 AC-03: adapts CATCHUP window, socket guard (32-64 KiB vs 128 KiB), and burst interval (10ms vs 2ms) when drainRate < 0.85x or stalls >= 3", () => {
+  it("Spec 03 AC-08: adapts CATCHUP window, socket guard (32-64 KiB vs 128 KiB), and burst interval (10ms vs 2ms) when drainRate < 0.85x or stalls >= 3", () => {
     expect(calculateCatchupFlowProfile(10_000, 1.0, 0)).toEqual({
       congested: false,
       effectiveWindowMs: 10_000,
@@ -168,7 +168,7 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
     expect(stalled.burstIntervalMs).toBe(10);
   });
 
-  it("Spec 03 AC-03: calculates Buffer-Hold unconsumed occupancy from primary confirmed PTS (0 when null/unreceived) against fixed 85% trigger and 10% resume thresholds", () => {
+  it("Spec 03 AC-09: calculates Buffer-Hold unconsumed occupancy from primary confirmed PTS (0 when null/unreceived) against fixed 85% trigger and 10% resume thresholds", () => {
     const maxBytes = 48 * 1024 * 1024;
     expect(BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio).toBe(0.85);
     expect(BUFFER_HOLD_CONSTANTS.resumeOccupancyRatio).toBe(0.1);

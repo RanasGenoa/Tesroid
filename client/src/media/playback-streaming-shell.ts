@@ -91,6 +91,10 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
     case "FLUSH_CATCHUP_QUEUE":
       k.catchupQueue().clearAndCloseAll();
       break;
+    case "RESET_PLAYBACK_PIPELINE":
+      // 仕様 04 AC-18: epoch は進めず、同一 epoch のままパイプラインのみ再初期化する。
+      k.resetPipelinesForEpoch(k.currentStreamingState().streamEpoch);
+      break;
     case "ADVANCE_EPOCH_AND_RESET":
       k.applyEpochReset(effect.streamEpoch);
       break;

@@ -32,6 +32,7 @@ import {
   LiveVideoQueue,
   MasterSyncClock,
   PlaybackController,
+  playbackPtsUsFromState,
   StreamEpochGate,
   SYNC_CLOCK_CONSTANTS,
   selectSyncPolicy,
@@ -932,6 +933,24 @@ describe("client/media (Spec 04)", () => {
       expect(await player.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
       expect(standaloneAudioFactory.configureCount).toBe(countBeforeReconfig);
 
+      // OpusHead description rejected by WebCodecs probe -> falls back to descriptionless Opus config and decodes cleanly.
+      const fallbackAudioHarness = new FakeAudioContextHarness();
+      const fallbackAudioFactory = new FakeAudioDecoderFactory();
+      fallbackAudioFactory.supportHandler = async (cfg) => cfg.description === undefined;
+      const fallbackPlayer = new AudioPlayerPipeline({
+        clock,
+        decoderFactory: fallbackAudioFactory,
+        audioContextFactory: fallbackAudioHarness.factory,
+      });
+      await fallbackPlayer.unlock();
+      expect(await fallbackPlayer.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
+      expect(fallbackAudioFactory.getLatestInstance()?.configuredWith?.description).toBeUndefined();
+      for (let i = 0; i < 9; i += 1) {
+        fallbackPlayer.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+      }
+      expect(fallbackAudioHarness.scheduledSources.length).toBe(9);
+      fallbackPlayer.dispose();
+
       // 3 repeated 30 ms (< 40 ms) jitter gaps: underrunCount stays 0, gain stays 0.88, and anchor stays synchronized!
       // Initial scheduled end = 0.025 + 0.180 = 0.205s.
       standaloneAudioHarness.currentTimeSec = 0.235; // 30ms gap
@@ -1819,5 +1838,239 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       expect(audioHarness.createdOptions).toHaveLength(1);
       controller.dispose();
     });
+  });
+});
+
+describe("仕様 04 AC-15 音声再生スケジュール枯渇時のアイドル判定", () => {
+  it("スケジュール終端 PTS の再生完了時刻から 1,500 ms 超では枯渇済み PTS を有効マスターとして返さない", () => {
+    const state = {
+      kind: "SCHEDULED" as const,
+      anchor: {
+        ctxTimeSec: 10.5,
+        ptsUs: 2_000_000,
+        lastScheduledEndPtsUs: 2_400_000,
+      },
+      nextScheduleCtxTimeSec: 12.9,
+      needsDeclickFade: false,
+    };
+
+    // 終端 PTS の再生完了は ctxTimeSec + 0.4 s。完了から 1,400 ms は天井保持で有効。
+    expect(playbackPtsUsFromState(state, 10.5 + 0.4 + 1.4)).toBe(2_400_000);
+    // 完了から 1,600 ms 経過 then idle（未再生）。
+    expect(playbackPtsUsFromState(state, 10.5 + 0.4 + 1.6)).toBeNull();
+  });
+});
+
+describe("仕様 04 AC-16 短時間トランスポート中断からの自動復帰", () => {
+  it("中断後も epoch 変更も配信リセット要求もなしに映像・音声再生が自動継続し、復帰後 4 秒以内に |音ズレ| <= 60 ms へ収束する", async () => {
+    const clock = new FakeClock(100_000);
+    const transport = new FakeWsTransport();
+    const audioHarness = new FakeAudioContextHarness();
+    let resetCalls = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {
+        resetCalls += 1;
+      },
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: audioHarness.factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    let audioProducedMs = 0;
+    const pumpAudioTo = (targetAudioMs: number) => {
+      while (audioProducedMs < targetAudioMs) {
+        controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
+        audioProducedMs += 20;
+      }
+    };
+    pumpAudioTo(200);
+    audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+    let mediaClockMs = 0;
+    const advance = (dtMs: number, withAudio: boolean) => {
+      const steps = Math.max(1, Math.ceil(dtMs / 10));
+      const stepMs = dtMs / steps;
+      for (let i = 0; i < steps; i += 1) {
+        mediaClockMs += stepMs;
+        clock.advanceBy(stepMs);
+        audioHarness.currentTimeSec += stepMs / 1_000;
+        if (withAudio) {
+          pumpAudioTo(mediaClockMs + 200);
+        }
+      }
+    };
+    const step30fps = (durationMs: number) => {
+      const steps = Math.round(durationMs / 33);
+      for (let s = 0; s < steps; s += 1) {
+        advance(33, true);
+        controller.handleMediaFrame(
+          makeVideoFrame(1, Math.round(mediaClockMs * 1_000), VIDEO_FLAG.AVCC),
+        );
+      }
+    };
+
+    // 安定 LIVE を 2 秒間 1x で再生。
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+    step30fps(2_000);
+
+    // トランスポート中断 3 秒: メディア到着なし、PCM は枯渇する。
+    advance(3_000, false);
+
+    // 復帰: サーバー側は中断中も生成継続していた想定で、ライブエッジ位置から LIVE 配信を再開する。
+    const liveEdgeMs = 5_000;
+    audioProducedMs = liveEdgeMs;
+    mediaClockMs = liveEdgeMs;
+    while (audioProducedMs < liveEdgeMs + 200) {
+      controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
+      audioProducedMs += 20;
+    }
+    controller.handleMediaFrame(
+      makeVideoFrame(1, liveEdgeMs * 1_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+    );
+
+    // 復帰後の 1x 継続: 毎秒窓で描画が継続し長時間 WAIT に陥らない。
+    for (let sec = 0; sec < 4; sec += 1) {
+      step30fps(1_000);
+      expect(controller.getStatsSnapshot().renderedFps).toBeGreaterThan(0);
+    }
+    expect(Math.abs(controller.getStatsSnapshot().avDriftMs)).toBeLessThanOrEqual(60);
+    expect(resetCalls).toBe(0);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-18 トランスポート再接続時の再生パイプライン再初期化", () => {
+  it("同一 epoch 再接続で kind・epoch 不変のまま旧キューが破棄され、新キーフレームから描画が再開する", async () => {
+    const clock = new FakeClock(100_000);
+    const transport = new FakeWsTransport();
+    const audioHarness = new FakeAudioContextHarness();
+    let resetCalls = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {
+        resetCalls += 1;
+      },
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: audioHarness.factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    void controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    let audioProducedMs = 0;
+    const pumpAudioTo = (targetAudioMs: number) => {
+      while (audioProducedMs < targetAudioMs) {
+        controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
+        audioProducedMs += 20;
+      }
+    };
+    pumpAudioTo(200);
+    audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+    let mediaClockMs = 0;
+    const advance = (dtMs: number, withAudio: boolean) => {
+      const steps = Math.max(1, Math.ceil(dtMs / 10));
+      const stepMs = dtMs / steps;
+      for (let i = 0; i < steps; i += 1) {
+        mediaClockMs += stepMs;
+        clock.advanceBy(stepMs);
+        audioHarness.currentTimeSec += stepMs / 1_000;
+        if (withAudio) {
+          pumpAudioTo(mediaClockMs + 200);
+        }
+      }
+    };
+
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+    for (let t = 33; t < 2_000; t += 33) {
+      advance(33, true);
+      controller.handleMediaFrame(
+        makeVideoFrame(1, Math.round(mediaClockMs * 1_000), VIDEO_FLAG.AVCC),
+      );
+    }
+
+    // 切断直前に届いていた将来フレームが LIVE キューに残留する状態を作る（キュー深さ上限で 1 秒分は保持されない）。
+    for (let t = 2_033; t < 3_000; t += 33) {
+      controller.handleMediaFrame(makeVideoFrame(1, t * 1_000, VIDEO_FLAG.AVCC));
+    }
+    await flushMicrotasks();
+    expect(controller.getStatsSnapshot().localVideoBufferedMs).toBeGreaterThan(300);
+
+    // 再接続: kind・epoch 不変でパイプラインのみ再初期化される。
+    controller.dispatchStreamingEvent({ type: "TRANSPORT_RECONNECTED" });
+    expect(controller.getStreamingState()).toEqual({ kind: "LIVE", streamEpoch: 1 });
+    expect(controller.getStatsSnapshot().localVideoBufferedMs).toBe(0);
+
+    // 配信再開: 再認証 join でサーバーは config を再送し、repeat-headers によりライブエッジ直近キーフレーム（GOP 2 秒 → 4,000 ms）から catch-up 配送する。
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    audioProducedMs = 4_000;
+    while (audioProducedMs < 5_000) {
+      controller.handleMediaFrame(makeAudioFrame(1, audioProducedMs * 1_000));
+      audioProducedMs += 20;
+    }
+    controller.handleMediaFrame(
+      makeVideoFrame(1, 4_000_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+    );
+    for (let t = 4_033; t < 5_000; t += 33) {
+      controller.handleMediaFrame(makeVideoFrame(1, t * 1_000, VIDEO_FLAG.AVCC));
+    }
+    await flushMicrotasks();
+
+    // 再生クロックがライブエッジへ追いつくと描画が再開する（ギャップ物理遅延を挟み 4 秒以内に再開）。
+    mediaClockMs = 4_000;
+    let resumed = false;
+    for (let sec = 0; sec < 4; sec += 1) {
+      for (let s = 0; s < 30; s += 1) {
+        advance(33, true);
+        if (mediaClockMs > 5_000) {
+          controller.handleMediaFrame(
+            makeVideoFrame(1, Math.round(mediaClockMs * 1_000), VIDEO_FLAG.AVCC),
+          );
+        }
+      }
+      if (controller.getStatsSnapshot().renderedFps > 0) {
+        resumed = true;
+      }
+    }
+    expect(resumed).toBe(true);
+    expect(controller.getStatsSnapshot().renderedFps).toBeGreaterThan(0);
+    expect(Math.abs(controller.getStatsSnapshot().avDriftMs)).toBeLessThanOrEqual(60);
+    expect(resetCalls).toBe(0);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-19 映像フォールバック外挿の境界付き再アンカー", () => {
+  it("音声マスター無効時の外挿が 1,500 ms 窓で境界化され、超過フレームは再アンカー後即時描画される", () => {
+    const syncClock = new MasterSyncClock();
+    syncClock.recordFrameRendered(1_000_000, 1_000);
+
+    // 窓内（期待 PTS より 100 ms 後方）は従来どおり WAIT で遅延描画される。
+    const withinWindow = syncClock.evaluateVideoFrame(1_300_000, 1_100);
+    expect(withinWindow.action).toBe("WAIT");
+
+    // 外挿期待 PTS (1,000,000 + 2,000,000) より 2,000 ms 後方 → 再アンカーして即時描画。
+    const jump = syncClock.evaluateVideoFrame(5_000_000, 3_000);
+    expect(jump.action).not.toBe("WAIT");
+
+    // 再アンカー後の 1x 継続フレームは新基準で即時に連続描画される。
+    syncClock.recordFrameRendered(5_000_000, 3_000);
+    const followUp = syncClock.evaluateVideoFrame(5_033_000, 3_033);
+    expect(followUp.action).not.toBe("WAIT");
   });
 });

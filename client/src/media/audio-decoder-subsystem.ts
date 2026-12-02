@@ -28,6 +28,8 @@ export class AudioDecoderSubsystem {
   private decoderGen = 0;
   private decoder: AudioDecoderAdapter | null = null;
   private configured = false;
+  private lastOpusHead: Uint8Array | null = null;
+  private configureInFlightEpoch: number | null = null;
 
   constructor(
     private readonly ctx: AudioDecoderContext,
@@ -52,6 +54,7 @@ export class AudioDecoderSubsystem {
   /** epoch 前進（後方 epoch では forward のみ。`resetForNewEpoch` と同一の前進規則）。 */
   resetForNewEpoch(newStreamEpoch: number): void {
     this.decoderGen += 1;
+    this.configureInFlightEpoch = null;
     if (newStreamEpoch >= this.activeEpoch) {
       this.activeEpoch = newStreamEpoch;
     }
@@ -65,6 +68,8 @@ export class AudioDecoderSubsystem {
     if (this.ctx.isClosed() || streamEpoch < this.activeEpoch) {
       return false;
     }
+
+    this.lastOpusHead = new Uint8Array(opusHeadBytes);
 
     // Same-epoch Opus CONFIG retransmission is idempotent so audio plays continuously without gaps.
     if (
@@ -81,56 +86,98 @@ export class AudioDecoderSubsystem {
     }
 
     const probeGen = ++this.decoderGen;
-    const config: AudioDecoderConfigSpec = {
-      codec: "opus",
-      sampleRate: AUDIO_PLAYER_CONSTANTS.sampleRate,
-      numberOfChannels: AUDIO_PLAYER_CONSTANTS.channels,
-      description: new Uint8Array(opusHeadBytes),
-    };
-
-    let supported = false;
+    this.configureInFlightEpoch = streamEpoch;
     try {
-      supported = await this.decoderFactory.isConfigSupported(config);
-    } catch {
-      supported = false;
-    }
-    if (
-      !supported ||
-      this.ctx.isClosed() ||
-      probeGen !== this.decoderGen ||
-      streamEpoch !== this.activeEpoch
-    ) {
-      return false;
-    }
+      const baseConfig: AudioDecoderConfigSpec = {
+        codec: "opus",
+        sampleRate: AUDIO_PLAYER_CONSTANTS.sampleRate,
+        numberOfChannels: AUDIO_PLAYER_CONSTANTS.channels,
+      };
+      const candidates: AudioDecoderConfigSpec[] =
+        opusHeadBytes.byteLength >= 19
+          ? [{ ...baseConfig, description: new Uint8Array(opusHeadBytes) }, baseConfig]
+          : [baseConfig];
 
-    safeCloseAudioDecoder(this.decoder);
-    const boundEpoch = streamEpoch;
-
-    const adapter = this.decoderFactory.create({
-      onOutput: (audioData) => {
-        this.handleDecodedAudioData(audioData, probeGen, boundEpoch);
-      },
-      onError: () => {
-        if (probeGen === this.decoderGen) {
-          this.configured = false;
+      let selected: AudioDecoderConfigSpec | null = null;
+      for (const candidate of candidates) {
+        let supported = false;
+        try {
+          supported = await this.decoderFactory.isConfigSupported(candidate);
+        } catch {
+          supported = false;
         }
-      },
-    });
+        if (
+          this.ctx.isClosed() ||
+          probeGen !== this.decoderGen ||
+          streamEpoch !== this.activeEpoch
+        ) {
+          return false;
+        }
+        if (supported) {
+          selected = candidate;
+          break;
+        }
+      }
 
-    try {
-      adapter.configure(config);
-      this.decoder = adapter;
-      this.configured = true;
-      return true;
-    } catch {
-      safeCloseAudioDecoder(adapter);
+      if (selected === null) {
+        return false;
+      }
+
+      safeCloseAudioDecoder(this.decoder);
+      this.decoder = null;
       this.configured = false;
+
+      const tryCreateAndConfigure = (configSpec: AudioDecoderConfigSpec): boolean => {
+        const boundEpoch = streamEpoch;
+        const adapter = this.decoderFactory.create({
+          onOutput: (audioData) => {
+            this.handleDecodedAudioData(audioData, probeGen, boundEpoch);
+          },
+          onError: () => {
+            if (probeGen === this.decoderGen) {
+              this.configured = false;
+            }
+          },
+        });
+        try {
+          adapter.configure(configSpec);
+          this.decoder = adapter;
+          this.configured = true;
+          return true;
+        } catch {
+          safeCloseAudioDecoder(adapter);
+          this.configured = false;
+          return false;
+        }
+      };
+
+      if (tryCreateAndConfigure(selected)) {
+        return true;
+      }
+      if (selected.description !== undefined) {
+        return tryCreateAndConfigure(baseConfig);
+      }
       return false;
+    } finally {
+      if (this.configureInFlightEpoch === streamEpoch && probeGen === this.decoderGen) {
+        this.configureInFlightEpoch = null;
+      }
     }
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.2
   decode(opusPayload: Uint8Array, ptsUs: number, streamEpoch: number): void {
+    if (
+      !this.configured &&
+      !this.ctx.isClosed() &&
+      !this.ctx.isMuted() &&
+      streamEpoch === this.activeEpoch &&
+      this.lastOpusHead !== null &&
+      this.configureInFlightEpoch !== streamEpoch
+    ) {
+      void this.configure(this.lastOpusHead, streamEpoch);
+      return;
+    }
     if (
       this.ctx.isClosed() ||
       this.ctx.isMuted() ||

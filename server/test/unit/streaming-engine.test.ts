@@ -488,8 +488,8 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.dispose();
     });
   });
-  describe("仕様 02 AC-03 拡張 セカンダリ参加バックログ", () => {
-    it("仕様 02 AC-03 拡張: プライマリがライブ端より 300 ms 以上後方を視聴中にセカンダリが参加した場合、プライマリ確認済み PTS 付近のキーフレームから追っかけ配送を開始する", async () => {
+  describe("仕様 02 AC-07 セカンダリ参加バックログ", () => {
+    it("仕様 02 AC-07: プライマリがライブ端より 300 ms 以上後方を視聴中にセカンダリが参加した場合、プライマリ確認済み PTS 付近のキーフレームから追っかけ配送を開始する", async () => {
       const harness = await createStreamingHarness({ maxSeconds: 60, maxBytes: 48 * 1024 * 1024 });
       await harness.connectPrimary("p-1");
 
@@ -517,7 +517,7 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.dispose();
     });
 
-    it("仕様 02 AC-03 拡張: プライマリがライブ端付近（lag ≤ 300 ms）の参加では追っかけ配送せずライブエッジ配信のみとする", async () => {
+    it("仕様 02 AC-07: プライマリがライブ端付近（lag ≤ 300 ms）の参加では追っかけ配送せずライブエッジ配信のみとする", async () => {
       const harness = await createStreamingHarness({ maxSeconds: 60, maxBytes: 48 * 1024 * 1024 });
       await harness.connectPrimary("p-1");
 
@@ -549,7 +549,7 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.dispose();
     });
 
-    it("仕様 02 AC-03 拡張: 参加バックログの送出は WS ヒステリシス（High 水位）を迂回できず、超過停止後はライブ経路のヒステリシスで復帰する", async () => {
+    it("仕様 02 AC-07: 参加バックログの送出は WS ヒステリシス（High 水位）を迂回できず、超過停止後はライブ経路のヒステリシスで復帰する", async () => {
       const harness = await createStreamingHarness({
         maxSeconds: 60,
         maxBytes: 48 * 1024 * 1024,
@@ -639,7 +639,7 @@ describe("server/domains/streaming (Spec 03)", () => {
     });
   });
   describe("Spec 03 AC-06 単一遷移関数排他とリソース解放", () => {
-    it("AC-04 & AC-06: drives all transitions exclusively through transitionStreamingState, clears confirmed PTS across STREAM_RESET/CATCHUP interaction, and cleans up resources on dispose", async () => {
+    it("AC-06: drives all transitions exclusively through transitionStreamingState, clears confirmed PTS across STREAM_RESET/CATCHUP interaction, and cleans up resources on dispose", async () => {
       let releaseResetGate!: () => void;
       const harness = await createStreamingHarness({
         asyncResetGate: () =>

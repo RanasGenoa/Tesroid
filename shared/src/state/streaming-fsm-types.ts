@@ -75,7 +75,8 @@ export type StreamingEvent =
     }
   | {
       readonly type: "POWER_SLEEP";
-    };
+    }
+  | { readonly type: "TRANSPORT_RECONNECTED" };
 
 export type StreamingEffect =
   | { readonly type: "FLUSH_CATCHUP_QUEUE" }
@@ -85,7 +86,8 @@ export type StreamingEffect =
   | { readonly type: "REQUEST_POWER_HOLD" }
   | { readonly type: "REQUEST_POWER_RESUME" }
   | { readonly type: "ENTER_LIVE_HYSTERESIS" }
-  | { readonly type: "BROADCAST_STATE" };
+  | { readonly type: "BROADCAST_STATE" }
+  | { readonly type: "RESET_PLAYBACK_PIPELINE" };
 
 export interface StreamingTransition {
   readonly nextState: StreamingState;

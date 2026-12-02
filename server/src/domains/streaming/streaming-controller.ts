@@ -296,6 +296,7 @@ export class StreamingController implements StreamingControlPort {
         case "REQUEST_POWER_HOLD":
         case "REQUEST_POWER_RESUME":
         case "ENTER_LIVE_HYSTERESIS":
+        case "RESET_PLAYBACK_PIPELINE":
           break;
         case "BROADCAST_STATE":
           this.control.broadcastStreamingState(prevKind, nextState);

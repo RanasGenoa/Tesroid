@@ -207,6 +207,27 @@ describe("仕様 07 AC-07B オーバーレイ稼働状態バッジとポーリ�
     h.dispose();
   });
 
+  it("仕様 07 AC-07B: スリープ中オーバーレイにもスピナーと稼働状態バッジを表示する", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.dispatch({ type: "SET_POWER_STATE", powerState: "SLEEP_PAUSED" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.overlayRoot.querySelector('[data-testid="overlay-sleep-paused"]')).not.toBeNull();
+    expect(h.overlayRoot.querySelector('[data-testid="overlay-spinner"]')).not.toBeNull();
+    expect(
+      h.overlayRoot.querySelector('[data-testid="overlay-badge-browser"]')?.textContent,
+    ).toContain("Browser:");
+    expect(
+      h.overlayRoot.querySelector('[data-testid="overlay-badge-encoder"]')?.textContent,
+    ).toContain("配信:");
+
+    h.dispose();
+  });
+
   it("仕様 07 AC-07B 付則: ヘルス応答待ち中のオーバーレイ状態遷移でヘルスポーリングが二重起動しない", async () => {
     const h = createHarness();
     await h.store.bootstrap();
@@ -270,5 +291,43 @@ describe("仕様 07 AC-07C HUD 減光と等幅数字", () => {
     const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
     expect(css).toContain(".hud-bar--dimmed {\n  opacity: 0.72;");
     expect(css).toContain("font-variant-numeric: tabular-nums");
+  });
+});
+
+describe("仕様 04 AC-17 RTT サンプルのマスタークロックへの供給", () => {
+  it("仕様 04 AC-17: PONG 受信で raw RTT がメトリクスだけでなく再生コントローラ（MasterSyncClock）にも供給される", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+    h.transport.triggerControl({
+      type: "PONG",
+      clientTimestampMs: h.clock.nowMs() - 40,
+      serverTimestampMs: h.clock.nowMs(),
+      latestMediaPtsUs: 0,
+      mode: "LIVE",
+      serverRemainingBufferMs: 0,
+      primaryRenderedPts: null,
+      primaryFeedbackAgeMs: null,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "LIVE",
+    });
+    expect(h.playback.rttSamples).toEqual([40]);
+  });
+});
+
+describe("仕様 04 AC-18 トランスポート再接続検知の結線", () => {
+  it("仕様 04 AC-18: 再生稼働中の WS再接続で TRANSPORT_RECONNECTED が投入され、初回接続では投入されない", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+    expect(h.playback.streamingEvents.some((e) => e.type === "TRANSPORT_RECONNECTED")).toBe(false);
+
+    h.transport.triggerOpen();
+    const reconnected = h.playback.streamingEvents.filter(
+      (e) => e.type === "TRANSPORT_RECONNECTED",
+    );
+    expect(reconnected).toHaveLength(1);
   });
 });
