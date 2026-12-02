@@ -99,6 +99,11 @@ export function buildDisplayScaleScript(displayScale: number): string {
     }
     const isVfs = Boolean(g.__tesroidVfsElement) || (doc.documentElement.classList && doc.documentElement.classList.contains("tesroid-vfs-active"));
     doc.documentElement.style.zoom = isVfs ? "1" : String(raw / 100);
+    // 仕様 06 AC-20: ズーム再適用後は resize を発行してレイアウト再計算を起こす。
+    const win = g.window || g;
+    if (typeof g.Event === "function" && typeof win.dispatchEvent === "function") {
+      win.dispatchEvent(new g.Event("resize"));
+    }
   };
 
   g.__tesroidApplyDisplayScale = applyScale;
@@ -176,6 +181,24 @@ export function buildVirtualFullscreenScript(): string {
     }
   };
 
+  // 仕様 06 AC-20: 進入/解除後のレイアウト再計算のため resize と YouTube 内部 faux 状態を同期する。
+  const syncReflow = (on) => {
+    if (typeof g.Event === "function" && typeof win.dispatchEvent === "function") {
+      win.dispatchEvent(new g.Event("resize"));
+    }
+    if (!doc || !isYouTubeHost || typeof doc.querySelector !== "function") {
+      return;
+    }
+    try {
+      const player = doc.querySelector("#movie_player");
+      if (player && typeof player.setFauxFullscreen === "function") {
+        player.setFauxFullscreen(on);
+      }
+    } catch {
+      // YouTube player internals are best-effort.
+    }
+  };
+
   const enterVfs = function () {
     const target = this;
     if (!target || !doc) {
@@ -198,6 +221,7 @@ export function buildVirtualFullscreenScript(): string {
       }
     }
     dispatchFsEvent();
+    syncReflow(true);
     return Promise.resolve();
   };
 
@@ -214,6 +238,7 @@ export function buildVirtualFullscreenScript(): string {
       g.__tesroidApplyDisplayScale();
     }
     dispatchFsEvent();
+    syncReflow(false);
     return Promise.resolve();
   };
 
@@ -293,6 +318,10 @@ export function buildVirtualFullscreenScript(): string {
         }
         if (button.style && typeof button.style.setProperty === "function") {
           button.style.setProperty("pointer-events", "auto", "important");
+        }
+        if (button.style && button.style.opacity !== "1") {
+          // 仕様 06 AC-07: YouTube が 2 秒後にフルスクリーンボタンを薄く隠しても常時表示へ戻す。
+          button.style.opacity = "1";
         }
       }
       const player = doc.querySelector("#movie_player");

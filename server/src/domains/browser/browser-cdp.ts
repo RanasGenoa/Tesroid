@@ -34,7 +34,8 @@ export async function connectCdpAndInitialize(k: BrowserRuntimeKernel): Promise<
     await k.deps.cdp.setPageInitScript(
       buildCombinedPageInitScript({ displayScale: k.displayScaleValue() }),
     );
-    await k.deps.cdp.setViewportSize(k.viewport());
+    // 再接続でも物理ウィンドウを現在ビューポートへ自己修復する（仕様 06 AC-21）。
+    await k.deps.cdp.setWindowBounds(k.viewport());
     await k.pollPageInfoOnce();
     if (!k.isMonitoringPaused()) {
       k.startMonitorTimer();

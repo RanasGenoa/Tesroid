@@ -176,13 +176,14 @@ export class NodeCdpClient {
     await this.command("Page.reload", {});
   }
 
-  async setViewportSize(dimensions: AlignedDimensions): Promise<void> {
-    // deviceScaleFactor 0 は既存の縮尺を上書きしない（Xvfb 環境は 1 固定だが、この挙動自体は環境に依存しない）。
-    await this.command("Emulation.setDeviceMetricsOverride", {
-      width: dimensions.width,
-      height: dimensions.height,
-      deviceScaleFactor: 0,
-      mobile: false,
+  async setWindowBounds(dimensions: AlignedDimensions): Promise<void> {
+    // 物理ウィンドウがアライメント済み寸法と一致しないと、キャプチャ矩形の外側は未描画の黒帯になる（仕様 06 AC-21）。
+    const { windowId } = (await this.command("Browser.getWindowForTarget", {})) as {
+      windowId: number;
+    };
+    await this.command("Browser.setWindowBounds", {
+      windowId,
+      bounds: { left: 0, top: 0, width: dimensions.width, height: dimensions.height },
     });
   }
 

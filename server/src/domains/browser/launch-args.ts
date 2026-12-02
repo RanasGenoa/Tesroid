@@ -98,6 +98,8 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
     "--no-first-run",
     "--no-default-browser-check",
     "--no-sandbox",
+    // 自動化モードを宣言し、コンテナ起動構成への Chrome ネイティブ警告 UI を恒久抑止する（managed policy と別建て、仕様 06 §2.3）。
+    "--test-type",
     "--disable-session-crashed-bubble",
     "--hide-crash-restore-bubble",
     "--disable-notifications",
@@ -116,10 +118,6 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
     `--enable-features=${ENABLED_CHROME_FEATURES}`,
     `--disable-features=${DISABLED_CHROME_FEATURES}`,
     "--autoplay-policy=no-user-gesture-required",
-    "--disable-background-timer-throttling",
-    "--disable-renderer-backgrounding",
-    "--disable-backgrounding-occluded-windows",
-    "--metrics-recording-only",
     ...(config.vaapiRenderNode ? [`--render-node-override=${config.vaapiRenderNode}`] : []),
   ];
 }
@@ -131,6 +129,7 @@ export function buildXvfbLaunchArgs(display: string): readonly string[] {
     "-screen",
     "0",
     "1920x1080x24",
+    "-ac",
     "+extension",
     "GLX",
     "+extension",

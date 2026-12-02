@@ -23,6 +23,7 @@ import type {
   SpawnOptions,
   TimerHandle,
 } from "../../src/infra/index.js";
+import { attachBoundedLogSink } from "../../src/infra/process.js";
 
 interface ScheduledTimer {
   readonly id: number;
@@ -373,6 +374,9 @@ export class FakeProcessRunner implements ProcessRunner {
     this.spawnCalls.push(options);
     const proc = new FakeManagedProcess(this.nextPid, options);
     this.nextPid += 100;
+    if (options.logFilePath !== undefined) {
+      attachBoundedLogSink(proc, options.logFilePath, options.logMaxBytes);
+    }
     this.spawnedProcesses.push(proc);
     return proc;
   }
@@ -456,6 +460,7 @@ export class FakeCdpClient implements CdpClientPort {
   disconnectCount = 0;
   shouldFailConnect = false;
   shouldThrowOnGetPageInfo = false;
+  shouldFailNavigate = false;
   pageInfo: BrowserPageInfo = { url: "https://www.youtube.com", title: "YouTube" };
   getPageInfoCalls = 0;
 
@@ -473,7 +478,7 @@ export class FakeCdpClient implements CdpClientPort {
   backCount = 0;
   forwardCount = 0;
   reloadCount = 0;
-  readonly viewportSizes: AlignedDimensions[] = [];
+  readonly windowBounds: { left: number; top: number; width: number; height: number }[] = [];
   readonly evaluatedExpressions: string[] = [];
   readonly initScripts: string[] = [];
   evaluateHandler: ((expression: string) => unknown) | null = null;
@@ -523,6 +528,9 @@ export class FakeCdpClient implements CdpClientPort {
 
   // Spec: docs/architecture.md#4.2
   async navigate(url: string): Promise<void> {
+    if (this.shouldFailNavigate) {
+      throw new Error("CDP navigation failed");
+    }
     this.navigatedUrls.push(url);
   }
 
@@ -541,9 +549,9 @@ export class FakeCdpClient implements CdpClientPort {
     this.reloadCount += 1;
   }
 
-  // Spec: docs/architecture.md#4.2
-  async setViewportSize(dimensions: AlignedDimensions): Promise<void> {
-    this.viewportSizes.push({ ...dimensions });
+  // Spec: docs/specs/06-browser-input-cdp.md#5（AC-21）
+  async setWindowBounds(dimensions: AlignedDimensions): Promise<void> {
+    this.windowBounds.push({ left: 0, top: 0, width: dimensions.width, height: dimensions.height });
   }
 
   // Spec: docs/architecture.md#4.2

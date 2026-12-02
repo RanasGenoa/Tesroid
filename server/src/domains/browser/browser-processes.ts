@@ -17,8 +17,61 @@ import {
 
 const PULSE_READY_TIMEOUT_MS = 3_000;
 const PULSE_READY_POLL_MS = 100;
+const XVFB_READY_TIMEOUT_MS = 3_000;
+const XVFB_READY_POLL_MS = 50;
 const CHROME_BINARY_PROBE_TIMEOUT_MS = 2_000;
 const PROCESS_TERMINATE_GRACE_MS = 1_500;
+const CHROME_LOG_MAX_BYTES = 2_000_000;
+
+function resolveX11DisplayPaths(display: string): { lockFile: string; socketFile: string } | null {
+  const match = display.trim().match(/^:(\d+)/);
+  if (match === null) {
+    return null;
+  }
+  const num = match[1];
+  return {
+    lockFile: `/tmp/.X${num}-lock`,
+    socketFile: `/tmp/.X11-unix/X${num}`,
+  };
+}
+
+async function cleanupStaleX11(display: string): Promise<{ socketFile: string } | null> {
+  const paths = resolveX11DisplayPaths(display);
+  if (paths === null) {
+    return null;
+  }
+  try {
+    await fs.mkdir("/tmp/.X11-unix", { recursive: true, mode: 0o1777 });
+  } catch {
+    // テスト環境等で /tmp/.X11-unix 作成が不要・権限外でも続行する。
+  }
+  for (const target of [paths.lockFile, paths.socketFile]) {
+    try {
+      await fs.rm(target, { force: true });
+    } catch {
+      // 存在しない・権限制約時はそのまま続行する。
+    }
+  }
+  return { socketFile: paths.socketFile };
+}
+
+async function waitForXvfbReady(k: BrowserRuntimeKernel, socketFile: string): Promise<void> {
+  const deadlineMs = k.deps.clock.monotonicMs() + XVFB_READY_TIMEOUT_MS;
+  while (true) {
+    const result = await k.deps.processRunner.exec("test", ["-S", socketFile], {
+      timeoutMs: 1_000,
+    });
+    if (result.exitCode === 0) {
+      return;
+    }
+    if (k.isStopping() || k.deps.clock.monotonicMs() >= deadlineMs) {
+      throw new Error(
+        `Xvfb socket ${socketFile} failed to become ready within ${XVFB_READY_TIMEOUT_MS}ms`,
+      );
+    }
+    await k.waitClockMs(XVFB_READY_POLL_MS);
+  }
+}
 
 function getPulseServerAddress(k: BrowserRuntimeKernel): string {
   return k.deps.config.pulseSocketPath.startsWith("unix:")
@@ -170,6 +223,13 @@ async function prepareUserDataDir(k: BrowserRuntimeKernel): Promise<void> {
 export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void> {
   await prepareUserDataDir(k);
 
+  // 仕様 06 §2.1: 孤児 Chrome（追跡ハンドル無し）のロック・GPU リークを自プロファイルスコープで掃討する。
+  await k.deps.processRunner.exec(
+    "pkill",
+    ["-9", "-f", `--user-data-dir=${k.deps.config.userDataDir}`],
+    { timeoutMs: 1_000 },
+  );
+
   const currentSettings = k.deps.settings.getCurrent();
   const initialUrl = resolveHomeUrl(currentSettings.favorites);
   const timezone = currentSettings.timezone;
@@ -191,19 +251,25 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
     (await k.deps.vaapiDriverNameProvider?.()) ?? null,
   );
 
+  // データディレクトリ（userDataDir の親）配下 logs/chrome.log へ stdout/stderr を退避する（仕様 06 AC-22）。
+  const logDir = path.join(path.dirname(k.deps.config.userDataDir), "logs");
+  await fs.mkdir(logDir, { recursive: true });
   const proc = k.deps.processRunner.spawn({
     command: await resolveChromeBinary(k),
     args,
     env,
+    logFilePath: path.join(logDir, "chrome.log"),
+    logMaxBytes: CHROME_LOG_MAX_BYTES,
   });
   k.setChromeProc(proc);
+  const launchedAtMs = k.deps.clock.nowMs();
 
   proc.onExit(() => {
     if (k.chromeProc() === proc) {
       k.setChromeProc(null);
     }
     if (!k.isStopping() && !k.isRestarting()) {
-      k.scheduleCrashRestart();
+      k.scheduleCrashRestart(k.deps.clock.nowMs() - launchedAtMs);
     }
   });
 }
@@ -253,11 +319,15 @@ export async function startBrowser(k: BrowserRuntimeKernel): Promise<void> {
     await waitForPulseAudioReadyWithSelfHeal(k);
     await ensureVirtualSink(k);
 
+    const x11Paths = await cleanupStaleX11(k.deps.config.display);
     const xvfbProc = k.deps.processRunner.spawn({
       command: "Xvfb",
       args: buildXvfbLaunchArgs(k.deps.config.display),
     });
     k.setXvfbProc(xvfbProc);
+    if (x11Paths !== null) {
+      await waitForXvfbReady(k, x11Paths.socketFile);
+    }
 
     const openboxProc = k.deps.processRunner.spawn({
       command: "openbox",

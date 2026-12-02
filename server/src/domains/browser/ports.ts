@@ -39,7 +39,8 @@ export interface CdpClientPort {
   goBack(): Promise<void>;
   goForward(): Promise<void>;
   reload(): Promise<void>;
-  setViewportSize(dimensions: AlignedDimensions): Promise<void>;
+  // Emulation.setDeviceMetricsOverride は VAAPI SharedImage インポートと競合するため、物理ウィンドウ寸法のみ適用する（仕様 06 §2.4 AC-21）。
+  setWindowBounds(dimensions: AlignedDimensions): Promise<void>;
   evaluate<T = unknown>(expression: string): Promise<T>;
   setPageInitScript(source: string): Promise<void>;
   // 接続ごとに 1 回登録する。null で解除（仕様 06 §2.4 の即時同期）。
