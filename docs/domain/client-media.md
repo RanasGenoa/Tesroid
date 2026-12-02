@@ -40,6 +40,9 @@
 | デコーダ世代 | `decoderGen` / `probeGen` | 非同期デコーダ出力の世代遮断トークン（音声 L332/L554、映像 L306/L338） | 「リセット回数」 |
 | GOP キー対応表 | `pendingKeyFlags`（`video-decoder.ts` L266） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |
 | ライブジャンプ | `liveJumpToLatestKeyframe()`（`frame-queues.ts` L216） | LIVE 復帰時、蓄積内最新キー以降のみ残す明示 flush（evictedCount 非計上） | 「全破棄 flush」 |
+| デコード前圧縮パケットキュー | `PreDecodePacketQueue`（Plan 003 設計名・未実装） | 圧縮 AVCC パケットのみ保持する一時保持層。CATCHUP 先読み蓄積の唯一の所在（仕様 04 §2.1 改定） | 「圧縮バッファ」「pre-buffer」 |
+| 圧縮映像パケット | `EncodedVideoPacket`（Plan 003 設計名・未実装） | 不変 VO `{ streamEpoch, ptsUs, isKeyframe, payload(AVCC), byteLength }`。復号オブジェクトは構造的に含まれない | 「raw フレーム」「chunk」 |
+| 総投入深度 | `calculateVideoFeedDepthLimit(targetFps)`（Plan 003 設計名・`shared/src/geometry/watermarks.ts` へ移設予定） | LIVE 側の pre-decode 滞留 + `decodeQueueSize` の一律上限基準（30fps=14、60fps は `[14,24]` クランプ） | 「デコードキュー上限」、サーバー側 `maxQueueFrames` との混同 |
 
 ## 3. ドメインイベントとコマンド
 
@@ -58,6 +61,10 @@
 | `HOLD_TIMEOUT` | event | `armHoldReleaseTimer`（450ms、L769-780） | — | AudioPlayer（新） | 不可 |
 | `EPOCH_RESET` | command | `resetForNewEpoch` / epoch gate 検知（L493-502, L271-274） | `newStreamEpoch` | AudioPlayer（新） | 不可（上位経路は `STREAM_RESET` として済） |
 | `DISPOSE` | command | `dispose()`（L505-518） | — | AudioPlayer（新） | 不可 |
+| `ENCODED_PACKET` | command | intake 入口ゲート（epoch→CONFIG→キーフレームゲート）受理 → pre-decode 投入（Plan 003） | `EncodedVideoPacket` | PreDecodePacketQueue（新） | 不可（デコード投入層の下位。共有 FSM は経由しない） |
+| `FEED_DECODER` | effect | 投入計画純関数 `planPreDecodeFeeds` の宣言的決定（Plan 003） | `ptsUs`, `isKeyframe` | 映像デコーダパイプライン | 不可 |
+| `PRE_DECODE_OVERFLOW` | event | 圧縮層の byte/duration 予算超過（Plan 003） | 超過 GOP 境界 | PreDecodePacketQueue | 不可（破棄は GOP 単位のみ、AC-13 改定） |
+| `LIVE_JUMP` | effect | 既存共有 FSM 効果 `FLUSH_CATCHUP_QUEUE` の実行シェル拡張。圧縮層 + 描画スロットの両層へ適用（Plan 003） | 最新 key `ptsUs` | PreDecodePacketQueue + 復号後キュー | 集約済（FSM のイベント・効果名は無変更、実行対象のみ拡張） |
 
 - 宣言的副作用（遷移関数が返し、薄いシェルだけが実行）: `RESUME_AUDIO_CONTEXT` / `SCHEDULE_CHUNK(whenSec, fadeIn)` / `STOP_ALL_SOURCES` / `CLEAR_PCM_QUEUE` / `DISCARD_STALE(resyncTargetUs)` / `ARM_HOLD_TIMER` / `CANCEL_HOLD_TIMER` / `REBUILD_DECODER` / `EMIT_TELEMETRY(underrun|resume|stale_drop)`。
 - `executeStreamingEffect` の既存 effects（`FLUSH_CATCHUP_QUEUE`, `ADVANCE_EPOCH_AND_RESET`, `ARM/CANCEL_INTERACTION_TIMER`, `BROADCAST_STATE` 等、`playback-controller.ts` L428-452）は変更しない。
@@ -97,6 +104,25 @@
 9. `onended` 起点の再スケジュールで自己持続供給し、無音窓を作らない（L727-731、AC-08）。
 10. 状態表現に新規の独立 boolean 状態フラグを設けない（AGENTS.md §3.1 No Boolean Soup）。
 - 状態変更経路: 遷移関数へのイベント投入のみ（bool フラグでの状態表現は不可）
+
+### 集約: PreDecodePacketQueue（Plan 003 設計、未実装。オーナー合意 2026-12-03 D1〜D5）
+
+- 集約ルート: `PreDecodePacketQueue`（`client/src/media/pre-decode-queue.ts`、新設）
+- 内部メンバー: 順序付き `EncodedVideoPacket` 列、実 payload byte 計数、PTS 深度算出（先頭→末尾 + 末尾フレーム長）
+- 入口ゲート（D5）: intake の `routeMediaFrame` は epoch ゲート評価・CONFIG パケットの即時 `configure` 適用（enqueue しない）・キーフレームゲートのみを担当し、キューはアクティブ epoch のキーフレーム以降のパケットのみ保持する。`epochChanged` では既存パイプライン reset と同一経路で `reset(newStreamEpoch)`。
+- 蓄積・投入方針（純粋セレクタ入力。状態そのものは共有 `StreamingState` FSM が保持）:
+  - `LIVE` / `INTERACTIVE`: pre-decode 滞留 + `decodeQueueSize` の総投入深度 ≤ `calculateVideoFeedDepthLimit(targetFps)`（30fps=14、60fps は `round(fps/3)` を `[14,24]` へクランプ）。定数と純粋計算は `shared/src/geometry/watermarks.ts` へ移設し、client 側 `avcc-parse.ts` の `VIDEO_DECODER_CONSTANTS` と `video-decoder-pipeline.ts` の `getMaxQueueLimit` 内計算は同時削除（SSOT）。
+  - `CATCHUP` / `BUFFER_HOLD`: 圧縮パケットを `targetBufferMs`（PTS 深度）と `ringBufferMaxBytes`（48 MiB・実 byte）まで蓄積し、復号後描画スロットの空きへ GOP 境界から順次投入する。
+- 不変条件（常に真でなければならない制約）:
+1. キューは圧縮 payload のみ保持し、復号オブジェクト（`VideoFrameLike`）は構造的に存在しない（AC-20）。
+2. 予算超過の破棄は次のキーフレーム境界までの GOP 単位のみ。キーフレーム未着の間は待機し途中破棄は起きない（AC-13 改定）。
+3. 単一 epoch: 旧 epoch パケットは混入せず、`resetForNewEpoch` で全層を閉じる（AC-02 回帰）。
+4. LIVE 側の総投入深度は `calculateVideoFeedDepthLimit(targetFps)` を超えない（AC-21）。intake 側「delta かつ `decodeQueueSize` ≥ max で即破棄」特別ゲートは廃止（D3）。
+5. live-jump は圧縮層（最新キー以降のみ保持）と描画スロット（`dropOlderThan(latestKeyPtsUs)`）の両層へ適用される。
+6. `PLAYBACK_FEEDBACK.videoBufferedMs` = pre-decode PTS 深度 + 復号後キュー PTS 深度。サーバー側の追っかけ間隔・BUFFER_HOLD占有率評価（仕様 03 §2.6）は無変更。
+7. デコーダエラー回復（150 ms 再生成・SPS/PPS 再構成）中は圧縮蓄積を保持し、最終キーフレーム境界から再投入する。epoch 変更時はリセット経路で全層を閉じる。
+- 状態変更経路: キューのメソッド（`enqueue` / `planFeeds` / `discardOldestGops` / `liveJump` / `reset`）経由のみ。視聴状態の遷移は共有 FSM の単一遷移関数のまま本集約はセレクタ入力としてのみ読む。
+- 随伴変更（D4）: 復号後 `CatchupVideoQueue` は byte/duration 上限管理を本層へ移管し、フレーム数上限のみの浅い描画スロットへ縮小する。`LiveVideoQueue` の 16 枠上限と同期ステップ・PLL・strict 1x 給源設計は無変更。
 
 ### 集約: PlaybackController（責務分割定義）
 
@@ -164,3 +190,11 @@
 ### Phase 7G-B 追加裁定（facade DoD 達成のためのスライス追加抽出。オーナー合意 2026-11-30、裁定 6 の改訂）
 
 8. **初回 4 単位分割では facade ≤400 を達成できないため、同一実装 PR 内でスライス 3 本を追加する**: 4 単位構成（裁定 6）の実測で facade が 594 行となり DoD（≤400・全ファイル ≤450）を超過した。これを構造的に解消するため、`playback-frame-intake.ts`（メディアフレーム投入ルーティングとデコード済みフレームのキュー投入）、`playback-streaming-shell.ts`（視聴状態 FSM の実行シェル: `dispatchStreamingEvent` 本体・効果実行・配信リセット要求バリデーション・インタラクションタイマー）、`playback-stats.ts`（FPS ウィンドウ剪定と統計スナップショット構築の純関数）を抽出する。全可変状態・3 タイマー・サブシステムの単一所有は facade のまま（統計フィールドも facade 所有とし、stats は kernel 経由の読み取りのみ）。ドロップフレーム計上は kernel の `noteDroppedFrames(count)` 1 経路へ集約する（リテラル `1` 3 箇所の差分はこの等価集約によるもの）。裁定 3・6 のスライス本数の記述は本書により改訂される。公開契約は無変更（barrel は facade の re-export 経由のみ）。
+
+### P0-4 デコード前圧縮パケットキュー裁定（オーナー合意 2026-12-03、Plan 003・D1〜D5）
+
+9. **スコープ（D1）**: 映像のみ。音声は仕様 04 §2.2 のジッタバッファ（圧縮 Opus・初期 160 ms・最大滞留 45 s）がデコード前圧縮保持の役割を既に担っており、対称実装は SSOT 違反として行わない。
+10. **LIVE 上限の数値化（D2）**: pre-decode 滞留 + `decodeQueueSize` の総投入深度で一律上限とし、既存 maxQueueLimit 予算（30fps=14、60fps は `[14,24]` クランプ）を移管・統合して `shared/src/geometry/watermarks.ts` の単一正典とする。独立した小上限の新設はしない。
+11. **既存のデコード飽和ドロップ（D3）**: intake 側「delta かつ `decodeQueueSize` ≥ max で即破棄」特別ゲートは削除し、圧縮層の GOP 安全バックプレッシャへ統合する（症状パッチの廃止）。
+12. **復号後 `CatchupVideoQueue` の行方（D4）**: 構造は残し浅い描画スロットへ縮小する。byte/duration 上限管理は pre-decode 層へ移管し二重管理を撤去する。描画スケジュールの給源が復号フレームであることは変わらない。
+13. **epoch/CONFIG 評価の配置（D5）**: pre-decode 入口で epoch ゲート → CONFIG 即時適用 → キーフレームゲートへ一元化する。intake にゲートを残した後段に pre-decode を置く設計は採らない。
