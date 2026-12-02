@@ -130,6 +130,7 @@ function createBoundaryEncoderFake(
       },
       restartVideoOnly: notUsed,
       restartAudioOnly: notUsed,
+      reemitCachedAudioConfig: () => {},
       subscribePackets: () => () => {},
     },
   };

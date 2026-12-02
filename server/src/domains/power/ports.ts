@@ -17,6 +17,7 @@ export interface PowerEncoderPort {
   pauseWithTimelineComp(): Promise<void>;
   clearTimelineComp(): void;
   getCurrentEpoch(): number;
+  reemitCachedAudioConfig?(): void;
 }
 
 export interface PowerStreamingPort {

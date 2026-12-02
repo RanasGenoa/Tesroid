@@ -216,6 +216,7 @@ export class PowerService implements PowerControllerPort {
       await this.deps.encoder.ensureDualRunning();
       this.applyFsm({ type: "STARTUP_SUCCEEDED" });
       this.deps.streaming.onPowerActive(epoch);
+      this.deps.encoder.reemitCachedAudioConfig?.();
       this.deps.streaming.broadcastPowerState(this.state, epoch);
       return { ok: true, state: this.state, streamEpoch: epoch };
     } catch {
@@ -317,6 +318,7 @@ export class PowerService implements PowerControllerPort {
       await this.deps.encoder.ensureDualRunning();
       this.applyFsm({ type: "STARTUP_SUCCEEDED" });
       this.deps.streaming.onPowerActive(epoch);
+      this.deps.encoder.reemitCachedAudioConfig?.();
       this.deps.streaming.broadcastPowerState(this.state, epoch);
       if (this.deps.session.hasActivePrimaryOrActing()) {
         this.deps.session.promoteStandbyToStreaming(epoch);
@@ -359,6 +361,7 @@ export class PowerService implements PowerControllerPort {
 
       this.applyFsm({ type: "RESTART_SUCCEEDED" });
       this.deps.streaming.onPowerActive(epoch);
+      this.deps.encoder.reemitCachedAudioConfig?.();
       this.deps.streaming.broadcastPowerState(this.state, epoch);
       if (this.deps.session.hasActivePrimaryOrActing()) {
         this.deps.session.promoteStandbyToStreaming(epoch);
@@ -440,6 +443,7 @@ export class PowerService implements PowerControllerPort {
 
     this.setState(transition.nextState);
     this.deps.streaming.onPowerHoldExited(epoch, reason, atMs);
+    this.deps.encoder.reemitCachedAudioConfig?.();
     this.deps.streaming.broadcastPowerState(this.state, epoch);
     return { ok: true, state: this.state, streamEpoch: epoch };
   }

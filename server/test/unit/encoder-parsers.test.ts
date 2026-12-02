@@ -151,6 +151,60 @@ describe("server/domains/encoder (Spec 05)", () => {
     expect(args).not.toContain("virtual_sink.monitor");
   });
 
+  describe("Spec 05 AC-07 映像送出無バッファ化・入力バッファ・AUD 挿入", () => {
+    it("AC-07: 全バックエンド共通で -thread_queue_size 64・-bsf:v h264_metadata=aud=insert・-flush_packets 1 を含み、AUD 到着で即座に前フレーム AU をフラッシュする", () => {
+      for (const backend of ["vaapi", "nvenc", "software"] as const) {
+        const args = buildVideoFfmpegArgs({
+          backend,
+          display: ":99",
+          captureDimensions: { width: 1280, height: 720 },
+          encodeDimensions: { width: 1280, height: 720 },
+          settings: { ...DEFAULT_STREAM_SETTINGS, fps: 30, videoBitrate: 1_000_000 },
+          vaapiDevice: backend === "vaapi" ? "/dev/dri/renderD128" : null,
+        });
+        expect(args).toContain("-thread_queue_size");
+        expect(args[args.indexOf("-thread_queue_size") + 1]).toBe("64");
+        const bsfIndex = args.indexOf("-bsf:v");
+        expect(bsfIndex).toBeGreaterThan(-1);
+        expect(args[bsfIndex + 1]).toBe("h264_metadata=aud=insert");
+        const flushIndex = args.indexOf("-flush_packets");
+        expect(args[flushIndex + 1]).toBe("1");
+        expect(bsfIndex).toBeLessThan(flushIndex);
+        expect(flushIndex).toBeLessThan(args.lastIndexOf("pipe:1"));
+      }
+
+      const parser = new H264AvccParser();
+      const sps = makeAnnexBNal([0, 0, 0, 1], [0x67, 0x42, 0xe0, 0x1e]);
+      const pps = makeAnnexBNal([0, 0, 0, 1], [0x68, 0xce, 0x3c, 0x80]);
+      const idr0 = makeAnnexBNal([0, 0, 0, 1], [0x65, 0x88, 0x84, 0x21]);
+      const aud1 = makeAnnexBNal([0, 0, 0, 1], [0x09, 0x10]);
+      const pFrame1 = makeAnnexBNal([0, 0, 0, 1], [0x41, 0x9a, 0x24]);
+
+      const firstUnits = parser.push(concatArrays(sps, pps, idr0));
+      expect(firstUnits.map((u) => [u.kind, u.isKeyframe])).toEqual([["CONFIG", false]]);
+
+      const secondUnits = parser.push(concatArrays(aud1, pFrame1));
+      expect(secondUnits.map((u) => [u.kind, u.isKeyframe])).toEqual([["ACCESS_UNIT", true]]);
+      const flushed = parser.flush();
+      expect(flushed.map((u) => [u.kind, u.isKeyframe])).toEqual([["ACCESS_UNIT", false]]);
+    });
+  });
+
+  describe("Spec 05 AC-08 音声キャプチャ遅延上限", () => {
+    it("AC-08: 音声入力は -fragment_size/-frame_size 1920、音声環境は PULSE_LATENCY_MSEC=20", () => {
+      const args = buildAudioFfmpegArgs({
+        audioBitrateBps: 128_000,
+        pulseSocketPath: "/tmp/pulse-socket",
+      });
+      expect(args[args.indexOf("-fragment_size") + 1]).toBe("1920");
+      expect(args[args.indexOf("-frame_size") + 1]).toBe("1920");
+      expect(args.indexOf("-fragment_size")).toBeLessThan(args.indexOf("-f"));
+
+      const env = buildEncoderProcessEnv({}, null, "/tmp/pulse-socket");
+      expect(env.PULSE_LATENCY_MSEC).toBe("20");
+    });
+  });
+
   it("Spec 05 AC-01 & AC-05: prioritizes NVENC -> AMD radeonsi -> Intel iHD/i965 -> WSL2 d3d12 -> libx264 in auto mode and honors fixed ENCODER_MODE=nvenc/vaapi without fallback to software", async () => {
     expect(
       parseVainfoSupportsH264Encode(
@@ -737,5 +791,77 @@ describe("server/domains/encoder (Spec 05)", () => {
     expect(packets.at(-1)?.ptsUs).toBe(250_000n);
 
     await service.stopAll();
+  });
+
+  describe("Spec 05 AC-04 OpusHead キャッシュ再送と音声単独再起動 PTS リセット", () => {
+    it("Spec 05 AC-04: reconfigureDimensions re-emits cached OpusHead CONFIG on new streamEpoch and audio-only restart re-anchors audio PTS", async () => {
+      const { clock, settings, processRunner, service, packets } = await createEncoderHarness({
+        mode: "software",
+      });
+
+      await service.ensureDualRunning();
+      const audioProc1 = mustItem(
+        processRunner.spawnedProcesses.find((p) => p.spawnOptions.args.includes("libopus")),
+        "audioProc1",
+      );
+      clock.advanceByMs(100);
+      audioProc1.emitStdout(
+        concatArrays(
+          buildOggPage([makeOpusHead(19)]),
+          buildOggPage([makeOpusTags()]),
+          buildOggPage([new Uint8Array([0xfc, 0x01])]),
+        ),
+      );
+      const epoch1Audio = packets.filter((p) => p.mediaType === "audio");
+      expect(epoch1Audio).toHaveLength(2);
+      expect(epoch1Audio[0]?.flags).toBe(AUDIO_FLAG.CONFIG);
+      expect(epoch1Audio[1]?.ptsUs).toBe(100_000n);
+
+      const epoch2 = service.advanceEpochAndResetClock();
+      const resizePromise = service.reconfigureDimensions({ width: 960, height: 540 });
+      await flushMicrotasks();
+      clock.advanceByMs(ENCODER_WATCHDOG_CONSTANTS.restartDelayMs);
+      await resizePromise;
+
+      const reemittedConfig = packets.find(
+        (p) => p.mediaType === "audio" && p.streamEpoch === epoch2 && p.flags === AUDIO_FLAG.CONFIG,
+      );
+      expect(reemittedConfig).toBeDefined();
+      expect(reemittedConfig?.payload).toEqual(makeOpusHead(19));
+
+      await settings.updateSettings({ stream: { audioBitrate: 192_000 } }, { backend: "software" });
+      const audioRestartPromise = service.applySettingsUpdate({
+        videoChanged: false,
+        audioChanged: true,
+        dimensionsChanged: false,
+      });
+      await flushMicrotasks();
+      clock.advanceByMs(ENCODER_WATCHDOG_CONSTANTS.restartDelayMs);
+      await audioRestartPromise;
+
+      const audioProc2 = mustItem(
+        processRunner.spawnedProcesses
+          .filter((p) => p.spawnOptions.args.includes("libopus"))
+          .at(-1),
+        "audioProc2",
+      );
+      clock.advanceByMs(1_000);
+      audioProc2.emitStdout(
+        concatArrays(
+          buildOggPage([makeOpusHead(19)]),
+          buildOggPage([makeOpusTags()]),
+          buildOggPage([new Uint8Array([0xfc, 0x02])]),
+        ),
+      );
+      const postRestartAudio = packets
+        .filter(
+          (p) =>
+            p.mediaType === "audio" && p.streamEpoch === epoch2 && p.flags !== AUDIO_FLAG.CONFIG,
+        )
+        .at(-1);
+      expect(postRestartAudio?.ptsUs).toBeGreaterThanOrEqual(1_000_000n);
+
+      await service.stopAll();
+    });
   });
 });

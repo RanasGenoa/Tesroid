@@ -46,7 +46,7 @@ export function buildVideoFfmpegArgs(input: VideoEncodeArgsInput): readonly stri
   const encH = Math.max(2, Math.round(input.encodeDimensions.height));
   const needsScale = encW !== capW || encH !== capH;
 
-  const args: string[] = ["-hide_banner", "-loglevel", "warning"];
+  const args: string[] = ["-hide_banner", "-loglevel", "warning", "-thread_queue_size", "64"];
 
   if (input.backend === "vaapi") {
     const device = input.vaapiDevice?.trim() || "/dev/dri/renderD128";
@@ -131,6 +131,12 @@ export function buildVideoFfmpegArgs(input: VideoEncodeArgsInput): readonly stri
     String(maxrate),
     "-bufsize",
     String(bufsize),
+    // Annex-B チャンク境目で AU を遅延なく確定させるため、全バックエンドで AUD NAL を強制挿入する。
+    "-bsf:v",
+    "h264_metadata=aud=insert",
+    // raw h264 muxer の avio バッファ滞留（既定 ~32KB）を排除し、フレーム単位の送出遅延を防止する。
+    "-flush_packets",
+    "1",
     "-f",
     "h264",
     "pipe:1",
@@ -153,6 +159,11 @@ export function buildAudioFfmpegArgs(input: AudioEncodeArgsInput): readonly stri
     "warning",
     "-fflags",
     "nobuffer",
+    // Pulse キャプチャ側のバッファ遅延を 40ms 断片×2 に上限固定し、A/V 同期の起点揺らぎを防ぐ。
+    "-fragment_size",
+    "1920",
+    "-frame_size",
+    "1920",
     "-f",
     "pulse",
     "-i",
@@ -198,6 +209,8 @@ export function buildEncoderProcessEnv(
   if (trimmedSocket.length > 0) {
     env.PULSE_SERVER = trimmedSocket.startsWith("unix:") ? trimmedSocket : `unix:${trimmedSocket}`;
   }
+  // libpulse クライアント（FFmpeg 音声サブプロセスのみ）の要求遅延を 20ms に固定し、キャプチャ経路の遅延揺らぎを抑制する。
+  env.PULSE_LATENCY_MSEC = "20";
 
   const normalizedDriver = vaapiDriver?.trim() || null;
   if (normalizedDriver !== null) {

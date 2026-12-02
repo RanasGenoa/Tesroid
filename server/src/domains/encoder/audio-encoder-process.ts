@@ -44,6 +44,7 @@ export class AudioEncoderProcess {
   private audioRetryTimer: TimerHandle | null = null;
   private audioBasePtsUs: bigint | null = null;
   private audioFrameCount = 0;
+  private cachedOpusHead: Uint8Array | null = null;
 
   constructor(deps: AudioProcessDeps, ctx: AudioContext) {
     this.deps = deps;
@@ -56,6 +57,7 @@ export class AudioEncoderProcess {
 
   spawn(audioBitrateBps: number): void {
     this.opusParser.reset();
+    this.cachedOpusHead = null;
     const args = buildAudioFfmpegArgs({
       audioBitrateBps,
       pulseSocketPath: this.deps.pulseSocketPath,
@@ -80,6 +82,7 @@ export class AudioEncoderProcess {
       const packets = this.opusParser.push(chunk);
       for (const packet of packets) {
         if (packet.kind === "CONFIG") {
+          this.cachedOpusHead = new Uint8Array(packet.data);
           this.ctx.emit({
             mediaType: "audio",
             flags: AUDIO_FLAG.CONFIG,
@@ -139,10 +142,29 @@ export class AudioEncoderProcess {
       }
 
       const stream = this.deps.settings.getCurrent().stream;
+      this.resetPtsState();
       this.spawn(stream.audioBitrate);
     } finally {
       this.restartingAudio = false;
     }
+  }
+
+  reemitCachedConfig(): void {
+    if (
+      this.audioProc === null ||
+      this.cachedOpusHead === null ||
+      this.ctx.gates.intentionallyStopped() ||
+      this.ctx.gates.pausedForHold()
+    ) {
+      return;
+    }
+    this.ctx.emit({
+      mediaType: "audio",
+      flags: AUDIO_FLAG.CONFIG,
+      streamEpoch: this.ctx.timeline.currentEpoch(),
+      ptsUs: 0n,
+      payload: new Uint8Array(this.cachedOpusHead),
+    });
   }
 
   resetPtsState(): void {

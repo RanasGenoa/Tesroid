@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { createAppContainer } from "../../src/app/container.js";
 import type { BrowserControlPort } from "../../src/domains/browser/ports.js";
+import { ENCODER_WATCHDOG_CONSTANTS } from "../../src/domains/encoder/gpu-detector.js";
 import type {
   EncodedMediaPacket,
   EncoderControlPort,
@@ -177,6 +178,7 @@ function createPhase3EncoderFake() {
     applySettingsUpdate: async () => {},
     restartVideoOnly: async () => {},
     restartAudioOnly: async () => {},
+    reemitCachedAudioConfig: () => {},
     subscribePackets: (listener) => {
       listeners.add(listener);
       return () => {
@@ -1186,6 +1188,107 @@ describe("Integration: Session, Power & Stream Reset", () => {
         await app.close();
         await container.dispose();
         expect(container.encoder.getHealthStatus().running).toBe(false);
+      }
+    });
+  });
+  describe("Spec 05 AC-04 初回 RESIZE による epoch 前進時の OpusHead 再送と音声配信継続", () => {
+    it("初回ログイン後の RESIZE で映像のみ再起動し epoch が進んでも、新 epoch の AUDIO_FLAG.CONFIG が配信される", async () => {
+      const makeOggPage = (segments: readonly Uint8Array[]): Uint8Array => {
+        const bodyLen = segments.reduce((sum, s) => sum + s.byteLength, 0);
+        const page = new Uint8Array(27 + segments.length + bodyLen);
+        page[0] = 0x4f;
+        page[1] = 0x67;
+        page[2] = 0x67;
+        page[3] = 0x53;
+        page[26] = segments.length;
+        let segOffset = 27 + segments.length;
+        for (let i = 0; i < segments.length; i += 1) {
+          const seg = segments[i];
+          if (seg === undefined) {
+            continue;
+          }
+          page[27 + i] = seg.byteLength;
+          page.set(seg, segOffset);
+          segOffset += seg.byteLength;
+        }
+        return page;
+      };
+      const opusHead = new Uint8Array(19);
+      opusHead.set([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], 0);
+      opusHead[8] = 1;
+      opusHead[9] = 2;
+
+      const dataDir = await makeTempDataDir();
+      const clock = new FakeClock(1_700_000_000_000);
+      const browserFake = createPhase3BrowserFake();
+      const runner = new FakeProcessRunner();
+      const gpuProbe = new FakeGpuHardwareProbe();
+      const container = createAppContainer(makeEnv(dataDir), {
+        clock,
+        browser: browserFake.port,
+        processRunner: runner,
+        gpuProbe,
+      });
+      await container.coordinator.initialize();
+      const app = createHttpServer(container);
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const address = app.server.address() as AddressInfo;
+      const client = await WsTestClient.connect(`ws://127.0.0.1:${address.port}/ws`);
+
+      try {
+        await app.inject({ method: "POST", url: "/api/setup", payload: { pin: "1234" } });
+        await client.nextControl("AUTH_REQUIRED");
+        client.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authOk = await client.nextControl("AUTH_OK");
+
+        const audioProc = runner.spawnedProcesses.find((p) =>
+          p.spawnOptions.args.includes("libopus"),
+        );
+        expect(audioProc).toBeDefined();
+        audioProc?.emitStdout(makeOggPage([opusHead]));
+        const firstAudioConfig = await client.nextMedia();
+        expect(firstAudioConfig.channel).toBe(CHANNEL_ID.AUDIO);
+        expect((firstAudioConfig.flags & AUDIO_FLAG.CONFIG) !== 0).toBe(true);
+        expect(firstAudioConfig.streamEpoch).toBe(authOk.streamEpoch);
+
+        client.sendBinary(encodeResizeFrame({ width: 900, height: 600, dprX100: 100 }));
+        await flushMicrotasks();
+        clock.advanceByMs(PROTOCOL_TIMING.serverResizeDebounceMs);
+        await flushMicrotasks();
+        clock.advanceByMs(ENCODER_WATCHDOG_CONSTANTS.restartDelayMs);
+        await flushMicrotasks();
+
+        const resizedEpoch = container.encoder.getCurrentEpoch();
+        expect(resizedEpoch).toBeGreaterThan(authOk.streamEpoch);
+
+        const mediaAfterResize: MediaFrame[] = [];
+        const deadline = Date.now() + 1_000;
+        while (Date.now() < deadline) {
+          mediaAfterResize.push(...client.drainMediaFrames());
+          if (
+            mediaAfterResize.some(
+              (f) =>
+                f.channel === CHANNEL_ID.AUDIO &&
+                (f.flags & AUDIO_FLAG.CONFIG) !== 0 &&
+                f.streamEpoch === resizedEpoch,
+            )
+          ) {
+            break;
+          }
+          await flushMicrotasks();
+        }
+        expect(
+          mediaAfterResize.some(
+            (f) =>
+              f.channel === CHANNEL_ID.AUDIO &&
+              (f.flags & AUDIO_FLAG.CONFIG) !== 0 &&
+              f.streamEpoch === resizedEpoch,
+          ),
+        ).toBe(true);
+      } finally {
+        client.ws.terminate();
+        await app.close();
+        await container.dispose();
       }
     });
   });
