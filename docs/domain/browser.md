@@ -11,7 +11,7 @@
   - CDP のトランスポート実装と DOM プロトコル詳細 → `server/src/infra/cdp-client.ts`。本コンテキストは `CdpClientPort` を消費するのみ。
   - 入力座標のマップ（キャンバス点 → ストリーム点、20px 上端ガード、スロップ）→ `client/input`。サーバー側は受信済み `TouchFrame` を透過するのみ。
   - 設定の検証・永続化 → `shared/settings` + `domains/settings`。本コンテキストは `SettingsRepository.getCurrent()` の読み取りのみ。
-  - VAAPI レンダノード・ドライバ名の検出 → `domains/encoder` 側の GPU 検出結果に依存し、`vaapiRenderNodeProvider` / `vaapiDriverNameProvider` として app 層で遅延配線される（仕様 06 §2.1）。
+  - VAAPI・GPU デバイスの検出とハードウェアエンコード → `domains/encoder` の責務。Chrome はソフトウェア描画固定であり、ブラウザ側は GPU 検出結果を一切受け取らない（仕様 06 §2.1）。
   - 起動引数・環境変数の文字列組み立てと Chrome Preferences 消毒の純粋関数 → 域内 `launch-args.ts`（既存の位置のまま移動しない）。ページ注入スクリプト本文 → 域内 `page-scripts.ts`（同上）。
 - 対応ディレクトリ: `server/src/domains/browser`
 
@@ -52,7 +52,7 @@
   - ライフサイクルゲート: `started`, `stopping`, `restarting`, `monitoringPaused`
   - タイマー: `monitorTimer`, `cdpReconnectTimer`, `crashRestartTimer`（すべて `Clock` 由来の `TimerHandle`）
 - 不変条件（常に真でなければならない制約）:
-1. **コンポジタ・GPU 環境変数保護**: Chrome の起動引数は `buildChromeLaunchArgs()`、環境は `buildChromeProcessEnv()` 経由でのみ構成する。Xvfb Chrome に `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` を絶対に付与しない（llvmpipe × VAAPI デッドロック回避。AGENTS.md §4-4、仕様 06）。`GALLIUM_DRIVER=d3d12` は FFmpeg / `vainfo` サブプロセスのみで Chrome へ絶対付与しない（AGENTS.md §4-6）。
+1. **コンポジタ・GPU 環境変数保護**: Chrome の起動引数は `buildChromeLaunchArgs()`、環境は `buildChromeProcessEnv()` 経由でのみ構成する。Xvfb 上の Chrome は `--disable-gpu` を常に付与しソフトウェア描画固定とする（GPU プロセス連続クラッシュ cascade の構造的排除。仕様 06 §2.1）。その上で `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` を絶対に付与しない（AGENTS.md §4-4、仕様 06 §3）。`GALLIUM_DRIVER=d3d12` は FFmpeg / `vainfo` サブプロセスのみで Chrome へ絶対付与しない（AGENTS.md §4-6）。
 2. **プロセス起動・停止の固定順序**: 起動は pulse → Xvfb → openbox → Chrome、解放は chrome → openbox → xvfb → pulse の直列逆順のみ（仕様 06 AC-05）。停止猶予は `PROCESS_TERMINATE_GRACE_MS = 1,500 ms` で `terminateWithEscalation` を用いる。
 3. **ゲート優先とハンドル一致**: `stopping` / `restarting` が有効な間、クラッシュ再起動・CDP 再接続・ページポーリングは発火しない。Chrome の `onExit` コールバックは自分のハンドル一致（`chromeProc === proc`）を先に確認する。
 4. **URL 許可リスト**: `navigate()` は `isAllowedHttpUrl` を通らない URL を拒否し、`currentPageInfo.url` も検証を通った値のみ更新（不正時は旧値保持）、他へ露出しない（仕様 06 §2.4）。宅内 IP・ホストパスを公開契約に載せない。
@@ -66,10 +66,10 @@
 
 | VO 名 | 属性 | 不変性・等値性の根拠 |
 | :--- | :--- | :--- |
-| `BrowserLaunchConfig`（`ports.ts`） | `display`, `cdpPort`, `userDataDir`, `pulseSocketPath`, `viewport`, `locale` 等 | 構築時不変の起動設定。`initialUrl` / `timezone` / `vaapiRenderNode` は起動時点の設定・検出から遅延解決（仕様 06 §2.1） |
+| `BrowserLaunchConfig`（`ports.ts`） | `display`, `cdpPort`, `userDataDir`, `pulseSocketPath`, `viewport`, `locale` 等 | 構築時不変の起動設定。`initialUrl` / `timezone` は起動時点の設定から解決（仕様 06 §2.1） |
 | `BrowserPageInfo`（`ports.ts`） | `url: string \| null`, `title: string \| null` | 検証済み値のみのスナップショット。変更時のみ `onPageInfoChanged` で通知 |
 | `PageNavigationEvent`（`ports.ts`） | 遷移種別（`navigatedWithinDocument` 等） | CDP 由来の排他的文字列 union。SPA 検知はこれ単一が根拠 |
-| `BrowserServiceDeps`（`browser-service.ts`） | `clock`, `settings`, `processRunner`, `processTree`, `cdp`, `inputRouter`, `config`, 遅延 provider 2, 通知 callback 2 | 構築時不変の注入契約。実行時に書き換えない |
+| `BrowserServiceDeps`（`browser-service.ts`） | `clock`, `settings`, `processRunner`, `processTree`, `cdp`, `inputRouter`, `config`, 通知 callback 2 | 構築時不変の注入契約。実行時に書き換えない |
 | `DroppedInputKind`（`input-router.ts`） | `"touch" \| "text" \| "key" \| "navigate" \| "navigation" \| "fullscreen"` | 安全破棄の種別。理由文字列と組で観測可能にする |
 
 - 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
@@ -82,9 +82,8 @@
 | :--- | :--- | :--- | :--- |
 | power（`domains/power`） | power → browser（提供側として） | `PowerBrowserPort`: `freezeTree()`, `resumeTree()`, `restartBrowser()`, `setMonitoringPaused(bool)` | `PowerBrowserPort` 行 |
 | settings（`domains/settings`） | settings → browser | `SettingsRepository.getCurrent()`（ホーム URL・タイムゾーン・`displayScale` の読み取りのみ。設定保存はしない） | `SettingsRepository` 行 |
-| app / coordinator | 双方向 | `container.ts` が遅延 provider（VAAPI レンダノード・ドライバ名）と通知 callback を配線。HUD 操作は coordinator 経由で `BrowserControlPort` コマンドとして届く | §2.1 マトリクス `server/app` 行 |
+| app / coordinator | 双方向 | `container.ts` が通知 callback を配線。HUD 操作は coordinator 経由で `BrowserControlPort` コマンドとして届く | §2.1 マトリクス `server/app` 行 |
 | infra（`server/src/infra`） | 消費 | `Clock`（全待機・タイマー）、`ProcessRunner` / `ProcessTreeController`（spawn・`terminateWithEscalation`・`SIGSTOP`/`SIGCONT`）、`CdpClientPort` 実装 | `Clock` 行・`PowerBrowserPort` 行の脚注 |
-| encoder（`domains/encoder`） | 間接（app 配線） | VAAPI レンダノード・ドライバ名はエンコーダ側の検出結果を provider 経由で受け取るのみ。ドメイン間直接 import なし | §2.3 表外（根拠は仕様 06 §2.1 / 仕様 05 §3） |
 
 ## 7. 確定済み裁定（Phase 7F: browser-service.ts 651 行分割。オーナー合意 2026-11-30、Plan-First 承認）
 

@@ -18,10 +18,6 @@ const DISABLED_CHROME_FEATURES = [
   "AudioServiceSandbox",
 ].join(",");
 
-const ENABLED_CHROME_FEATURES = ["AcceleratedVideoDecodeLinuxGL", "VaapiIgnoreDriverChecks"].join(
-  ",",
-);
-
 // Dockerfile の /etc/pulse/tesroid.pa が生成する仮想シンクと同一名称で一致させる（pulse-socket 整合テストで強制）。
 export const VIRTUAL_SINK_NAME = "virtual_sink";
 
@@ -82,9 +78,8 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
   const width = Math.max(1, Math.round(config.viewport.width));
   const height = Math.max(1, Math.round(config.viewport.height));
 
-  // Hybrid rendering: CPU 2D rasterization paired with VAAPI video decode avoids Xvfb compositor deadlocks.
-  // Chrome 131+ renamed the VAAPI decode features, and ANGLE/llvmpipe under Xvfb rejects DRI
-  // auto-probing, so the detected render node must be bound explicitly.
+  // Xvfb は Chrome GPU プロセスへ GLX/DRI を実効提供せず、映像合成パスの GL 共有画像確保失敗が
+  // GPU プロセス連続クラッシュ cascade を恒久化するため、描画・デコードをソフトウェアへ固定する（仕様 06 §2.1）。
   return [
     `--app=${config.initialUrl}`,
     "--remote-debugging-address=127.0.0.1",
@@ -109,16 +104,9 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
     "--touch-events=enabled",
     // 車載の防眩のためダークテーマを Cookie に加え恒久化する。
     "--force-dark-mode",
-    // GPU プロセスの /dev/dri アクセス担保（VAAPI デコードはコンテナ内サンドボックス外アクセスが必要）。
-    "--disable-gpu-sandbox",
-    // 仮想 GPU 構成では Chrome の GPU ブロックリストが HW 動画デコード判定自体を無効化するため除外する。
-    "--ignore-gpu-blocklist",
-    // 三点セット（enable-features / ignore-gpu-blocklist / render-node-override）以外の GPU 強制フラグは
-    // Xvfb 構成で GPU 機能全体を Software へ退行させる（実機 chrome://gpu 実測: 付与時 Video Decode Software only）。
-    `--enable-features=${ENABLED_CHROME_FEATURES}`,
+    "--disable-gpu",
     `--disable-features=${DISABLED_CHROME_FEATURES}`,
     "--autoplay-policy=no-user-gesture-required",
-    ...(config.vaapiRenderNode ? [`--render-node-override=${config.vaapiRenderNode}`] : []),
   ];
 }
 
@@ -203,14 +191,13 @@ export function sanitizeChromePreferences(
   };
 }
 
-// Spec: docs/specs/05-encoder-gpu.md#3
+// Spec: docs/specs/05-encoder-gpu.md#3 & docs/specs/06-browser-input-cdp.md#2.1
 export function buildChromeProcessEnv(
   baseEnv: Readonly<Record<string, string | undefined>>,
   locale: string,
   timezone: string,
   display: string,
   pulseSocketPath: string,
-  vaapiDriverName: string | null,
 ): Readonly<Record<string, string>> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -224,6 +211,8 @@ export function buildChromeProcessEnv(
     delete env.GALLIUM_DRIVER;
   }
   delete env.TUNNEL_TOKEN;
+  // Chrome はソフトウェア描画固定で libva を用いないため、エンコーダ側の検出変数をブラウザへ伝播しない（仕様 06 §2.1）。
+  delete env.LIBVA_DRIVER_NAME;
 
   const effectiveLocale = locale.trim() || DEFAULT_LOCALE;
   const posixLocale = `${effectiveLocale.replace(/-/g, "_")}.UTF-8`;
@@ -236,13 +225,6 @@ export function buildChromeProcessEnv(
   env.PULSE_SERVER = pulseServer;
   // 既定シンクへの暗黙依存を排除し、仮想シンクへ明示バインドする。
   env.PULSE_SINK = VIRTUAL_SINK_NAME;
-  // 検出済み VAAPI ドライバ名のみを明示伝播する（--render-node-override と同一供給源）。
-  // 検出 null で既定値を注入しないのは仕様 09 §2.4 の境界どおり（無条件の既定値エクスポートは禁止）。
-  if (vaapiDriverName !== null && vaapiDriverName.trim().length > 0) {
-    env.LIBVA_DRIVER_NAME = vaapiDriverName.trim();
-  } else {
-    delete env.LIBVA_DRIVER_NAME;
-  }
   env.TZ = effectiveTimezone;
   env.LANG = posixLocale;
   env.LC_ALL = posixLocale;

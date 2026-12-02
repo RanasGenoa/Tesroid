@@ -383,7 +383,6 @@ describe("server/domains/browser (Spec 06)", () => {
         cdpPort: 9222,
         initialUrl: "https://tver.jp",
         viewport: { width: 1280, height: 720 },
-        vaapiRenderNode: null,
       });
 
       for (const prohibited of PROHIBITED_CHROME_FLAGS) {
@@ -398,17 +397,12 @@ describe("server/domains/browser (Spec 06)", () => {
       for (const required of [
         "--touch-events=enabled",
         "--force-dark-mode",
-        "--disable-gpu-sandbox",
         "--hide-crash-restore-bubble",
+        "--autoplay-policy=no-user-gesture-required",
       ]) {
         expect(args).toContain(required);
       }
-      // レンダリングとコンポジティングの不一致は再生画面の描画破綻を起こすため、強制ソフトウェア化フラグは付与しない（v0.8.0 実績準拠）。
-      expect(args).not.toContain("--disable-gpu-rasterization");
-      // 三点セット外の GPU 強制フラグは Xvfb 構成で Video Decode を Software へ退行させる（実機 chrome://gpu 実測）。
-      expect(args).not.toContain("--enable-accelerated-video-decode");
-      expect(args).not.toContain("--disable-dev-shm-usage");
-      // Chrome 音声サービスのコンテナ内 PulseAudio ソケット到達（V0.8.0 実測準拠）。
+      // コンテナ内 PulseAudio ソケットへ Chrome 音声サービスが到達するための無効化（AudioServiceSandbox）。
       expect(args.some((arg) => arg.includes("AudioServiceSandbox"))).toBe(true);
       expect(args.some((arg) => arg.includes("Dav1dVideoDecoder"))).toBe(true);
       expect(() =>
@@ -421,7 +415,6 @@ describe("server/domains/browser (Spec 06)", () => {
           cdpPort: 9222,
           initialUrl: "file:///etc/passwd",
           viewport: { width: 1280, height: 720 },
-          vaapiRenderNode: null,
         }),
       ).toThrow();
 
@@ -462,22 +455,11 @@ describe("server/domains/browser (Spec 06)", () => {
         "",
         ":99",
         "/tmp/pulse-socket",
-        null,
       );
       expect(chromeEnv.GALLIUM_DRIVER).toBeUndefined();
       expect(chromeEnv.TUNNEL_TOKEN).toBeUndefined();
-      // 検出 null では既定値を注入しない（仕様 09 §2.4 の無条件既定値エクスポート禁止）。
+      // Chrome はソフトウェア描画固定で libva を用いず、ホスト側変数を伝播しない（仕様 06 §2.1）。
       expect(chromeEnv.LIBVA_DRIVER_NAME).toBeUndefined();
-      // VAAPI 検出成功時は検出値のみを明示伝播し、Chrome の libva 自動探索に委ねない（仕様 06 §2.1）。
-      const detectedEnv = buildChromeProcessEnv(
-        { PATH: "/usr/bin" },
-        "",
-        "",
-        ":99",
-        "/tmp/pulse-socket",
-        "iHD",
-      );
-      expect(detectedEnv.LIBVA_DRIVER_NAME).toBe("iHD");
       expect(chromeEnv.PULSE_SERVER).toBe("unix:/tmp/pulse-socket");
       // 既定シンクへの暗黙依存を排除し、仮想シンクへ明示バインドする（仕様 06 AC-10）。
       expect(chromeEnv.PULSE_SINK).toBe(VIRTUAL_SINK_NAME);
@@ -679,9 +661,9 @@ describe("server/domains/browser (Spec 06)", () => {
     });
   });
 
-  describe("Spec 06 AC-09 VAAPI ハードウェアデコード紐付け", () => {
-    it("Spec 06 AC-09: VAAPI video decode binding uses feature names effective on Chrome 131+ and forces the detected render node", () => {
-      const base = {
+  describe("Spec 06 AC-09 ソフトウェア描画固定と VAAPI デコードフラグ・環境変数の非含有", () => {
+    it("起動引数に --disable-gpu が常に含まれ、VAAPI デコード関連フラグと LIBVA_DRIVER_NAME を含まない", () => {
+      const args = buildChromeLaunchArgs({
         display: ":99",
         locale: "ja-JP",
         timezone: "Asia/Tokyo",
@@ -690,65 +672,28 @@ describe("server/domains/browser (Spec 06)", () => {
         cdpPort: 9222,
         initialUrl: "https://www.youtube.com",
         viewport: { width: 1280, height: 720 },
-      };
-
-      const withNode = buildChromeLaunchArgs({
-        ...base,
-        vaapiRenderNode: "/dev/dri/renderD128",
-      });
-      expect(withNode).toContain("--render-node-override=/dev/dri/renderD128");
-      // 仮想 GPU 構成では Chrome の GPU ブロックリストが HW 動画デコード判定自体を無効化するため除外が必須。
-      expect(withNode).toContain("--ignore-gpu-blocklist");
-      const enabled = withNode.find((arg) => arg.startsWith("--enable-features="));
-      expect(enabled).toContain("AcceleratedVideoDecodeLinuxGL");
-      expect(enabled).toContain("VaapiIgnoreDriverChecks");
-      expect(withNode.some((arg) => arg.includes("VaapiVideoDecoder"))).toBe(false);
-
-      const withoutNode = buildChromeLaunchArgs({ ...base, vaapiRenderNode: null });
-      expect(withoutNode.some((arg) => arg.startsWith("--render-node-override"))).toBe(false);
-    });
-
-    it("AC-01: resolves the render node provider at Chrome spawn time and injects --render-node-override", async () => {
-      const userDataDir = await makeTempDir();
-      const clock = new FakeClock();
-      const settings = new SettingsService({
-        store: new FakeAtomicJsonStore(),
-        filePath: path.join(userDataDir, "settings.json"),
-      });
-      await settings.load();
-
-      const processRunner = new FakeProcessRunner();
-      let detectCount = 0;
-      const service = new BrowserService({
-        clock,
-        settings,
-        processRunner,
-        processTree: new NodeProcessTreeController({ processRunner }),
-        cdp: new FakeCdpClient(),
-        inputRouter: new BrowserInputRouter({ clock, cdp: new FakeCdpClient() }),
-        // 検出遅延を再現する非同期 provider（起動時点での遅延取得契約）。
-        vaapiRenderNodeProvider: async () => {
-          detectCount += 1;
-          return "/dev/dri/renderD128";
-        },
-        config: {
-          display: ":99",
-          locale: "ja-JP",
-          userDataDir,
-          pulseSocketPath: "/tmp/pulse-socket",
-          cdpPort: 9222,
-          viewport: { width: 1280, height: 720 },
-        },
       });
 
-      await service.start();
-      const chromeSpawn = processRunner.spawnCalls.find((call) =>
-        (CHROME_BINARY_CANDIDATES as readonly string[]).includes(call.command),
+      expect(args).toContain("--disable-gpu");
+      for (const prohibited of [
+        "--ignore-gpu-blocklist",
+        "--disable-gpu-sandbox",
+        "AcceleratedVideoDecodeLinuxGL",
+        "VaapiIgnoreDriverChecks",
+      ]) {
+        expect(args.some((arg) => arg.includes(prohibited))).toBe(false);
+      }
+      expect(args.some((arg) => arg.startsWith("--render-node-override"))).toBe(false);
+      expect(args.some((arg) => arg.startsWith("--enable-features="))).toBe(false);
+
+      const chromeEnv = buildChromeProcessEnv(
+        { PATH: "/usr/bin", LIBVA_DRIVER_NAME: "iHD" },
+        "ja-JP",
+        "Asia/Tokyo",
+        ":99",
+        "/tmp/pulse-socket",
       );
-      expect(chromeSpawn?.args).toContain("--render-node-override=/dev/dri/renderD128");
-      expect(detectCount).toBe(1);
-
-      await service.stop();
+      expect(chromeEnv.LIBVA_DRIVER_NAME).toBeUndefined();
     });
   });
   describe("Spec 06 AC-12 ブラウザバイナリ実行時検出", () => {
