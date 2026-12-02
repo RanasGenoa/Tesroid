@@ -2,7 +2,7 @@
 
 ## 1. 概要と目的
 
-Docker コンテナ内の仮想ディスプレイ上で安定したハードウェア支援 Google Chrome と仮想オーディオ環境を稼働させ、テスラ車載ディスプレイからの直感的なネイティブタッチ操作・ソフトウェアキーボード文字入力・Web フルスクリーン視聴・操作不能な Chrome ネイティブ UI の抑止を提供する（電源・スリープ・再起動のライフサイクル状態管理および外部 API は単一ドメイン [10-power-lifecycle.md](10-power-lifecycle.md) に集約して制御する）。
+Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画固定により安定稼働する Google Chrome と仮想オーディオ環境を稼働させ、テスラ車載ディスプレイからの直感的なネイティブタッチ操作・ソフトウェアキーボード文字入力・Web フルスクリーン視聴・操作不能な Chrome ネイティブ UI の抑止を提供する（電源・スリープ・再起動のライフサイクル状態管理および外部 API は単一ドメイン [10-power-lifecycle.md](10-power-lifecycle.md) に集約して制御する）。
 
 ---
 
@@ -18,10 +18,10 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - 永続データディレクトリ内のプロファイル配下 `Singleton*` を**ワイルドカードで全除去**し、クラッシュ状態（`exit_type` 等）を**トップレベル `Preferences` と `Default/Preferences` の両方**について正常値へ修復した上でスタンドアロンアプリモード（`--app=<url>`）で起動する。
   - **ブラウザバイナリ実行時検出**: `google-chrome-stable` → `google-chrome` → `chromium-browser` → `chromium` の順に実行可能な最初のものを選択し、固定シンボルリンク名に依存しない。
   - **起動時初期 URL**: 環境変数 `BROWSER_URL` は廃止し、常にサーバー設定のお気に入り「ホーム」URL（未設定時は `https://www.youtube.com`）から解決する。
-  - **役割分離（デッドロック回避・レンダノード固定）**: 動画デコードのみ VAAPI ハードウェアデコードを有効化し、エンコーダドメインの検出結果から解決したレンダリングノードを `--render-node-override` で明示指定した上で GPU ブロックリストを解除する（llvmpipe 系の仮想 GPU 構成では Chrome のブロックリストがハードウェアデコード判定自体を無効化するため、解除なしでは Video Decode が Software only に留まる）。AV1 ソフトウェアデコードは無効化し H.264/VP9 へ誘導する。さらに単一ページスクリプト注入により、**GPU のデコード能力の有無にかかわらず**ページ側のコーデック選択は VP9/AV1 を選ばず常に H.264 を選択する（互換性優先: H.264 はハードウェアデコード非対応環境でもソフトウェアデコードで成立する唯一のユニバーサルコーデックであり、VP9 高ビット深度配信時のソフトウェアデコードによるレンダラ CPU飽和を構造的に起こさない。実測: 非対応環境での VP9 10bit 配信時にレンダラ CPU 100%）。
+  - **ソフトウェア描画固定（GPU cascade の構造的排除）**: Xvfb 仮想ディスプレイでは Chrome GPU プロセスに GLX/DRI が実効提供されず、映像合成パスが GL 共有画像を確保できずに GPU プロセス連続クラッシュ（3 回連続で恒久無効化 cascade）へ収束するため、`--disable-gpu` を常に付与し、Chrome はソフトウェア描画・ソフトウェア動画デコードで安定稼働させる（対照実験で同一トリガー条件での GPU クラッシュ 0 回・droppedVideoFrames=0 のフルレート再生を実測済み）。サーバー側配信の映像エンコードは Chrome と独立した FFmpeg プロセス（x11grab キャプチャ → VAAPI / NVENC ハードウェアエンコード）であり、ハードウェアエンコードは引き続き維持する（[05-encoder-gpu.md](05-encoder-gpu.md)）。AV1 デコードは `--disable-features` により無効化し H.264/VP9 へ誘導する。さらに単一ページスクリプト注入により、**GPU のデコード能力の有無にかかわらず**ページ側のコーデック選択は VP9/AV1 を選ばず常に H.264 を選択する（互換性優先: H.264 はソフトウェアデコードで成立する唯一のユニバーサルコーデックであり、VP9 高ビット深度配信時のソフトウェアデコードによるレンダラ CPU飽和を構造的に起こさない。実測: 非対応環境での VP9 10bit 配信時にレンダラ CPU 100%）。
   - **言語・タイムゾーン・音声シンク**: 環境変数 `LOCALE`（既定 `ja-JP`）および設定タイムゾーン（既定 `Asia/Tokyo`）をプロセス環境およびブラウザ設定へ反映する。`--lang` に加え、`LOCALE` から導出する Accept-Language 順序リスト（既定は `ja-JP,ja,en-US,en`）を起動引数 `--accept-lang` と Preferences（`intl.accept_languages` / `selected_languages`）の両方で明示する。ブラウザプロセス環境には `PULSE_SERVER`（UNIX ソケット）に加え `PULSE_SINK`（仮想シンク名）を設定し、既定シンクへの暗黙依存を排除する。
-  - **VAAPI ドライバ名の明示伝播**: VAAPI デコードのドライバ名はエンコーダドメインの検出結果をブラウザプロセス環境の `LIBVA_DRIVER_NAME` でのみ明示伝播する（`--render-node-override` と同一検出源）。Chrome の libva 自動探索に委ねず、検出 null では既定値を注入しない（仕様 09 §2.4）。三点セット以外の GPU 強制フラグ（`--enable-accelerated-video-decode`、`--disable-dev-shm-usage` 等）は Xvfb 構成で Video Decode を Software only へ退行させるため付与しない。
-  - **車載表示・タッチ能力・耐障害フラグ**: 起動引数に `--touch-events=enabled`（タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を有効化）、`--force-dark-mode`（車載表示の防眩のためダークテーマを Cookie に加え恒久化）、`--disable-gpu-sandbox`（GPU プロセスの `/dev/dri` アクセス担保）、`--hide-crash-restore-bubble`（クラッシュ状態修復と併用する復元バブル抑止の二重保証）、`--autoplay-policy=no-user-gesture-required`（車載は起動直後からユーザージェスチャなしで配信を開始するため、ジェスチャ待ちの自動再生制限だとページ側動画要素が一時停止のまま取り残され、音声マスタークロックの起点が遅延する）を常に含める。
+  - **VAAPI 環境変数の非伝播**: Chrome はソフトウェア描画固定で稼働するため libva を用いず、ブラウザプロセス環境へ `LIBVA_DRIVER_NAME` を含まない（ホスト側のエンコーダ検出変数を漏らさない）。ブラウザプロセス環境の GPU 関連変数境界は [09-deploy-infra.md](09-deploy-infra.md) §2.4 に従う。
+  - **車載表示・タッチ能力・耐障害フラグ**: 起動引数に `--touch-events=enabled`（タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を有効化）、`--force-dark-mode`（車載表示の防眩のためダークテーマを Cookie に加え恒久化）、`--hide-crash-restore-bubble`（クラッシュ状態修復と併用する復元バブル抑止の二重保証）、`--autoplay-policy=no-user-gesture-required`（車載は起動直後からユーザージェスチャなしで配信を開始するため、ジェスチャ待ちの自動再生制限だとページ側動画要素が一時停止のまま取り残され、音声マスタークロックの起点が遅延する）を常に含める。
   - **異常終了回復 & 安全性**: Chrome が予期せず終了した場合は再起動を予定する。再起動待ちは生存時間により決定し、起動から `1,000 ms` 以内の即死（Singleton ロック競合・プロファイル修復残り等が即刻クラッシュする経路）は待機 `0 ms` で即再試行、それ以上の生存でクラッシュした場合は `2,000 ms` のバックオフ後再試行とする。ナビゲーション URL は `http:` および `https:` スキームのみ厳格に許可する。
   - **起動前の残留プロセス掃討**: Chrome 起動の直前、起動引数に本プロファイルの `--user-data-dir` パスを含むプロセスを `pkill -9` で掃討してから spawn する（名前一致ではなく `--user-data-dir=<自プロファイル>` スコープ限定であり、他ブラウザや別プロファイルのインスタンスへ干渉しない。追跡ハンドルの無い孤児 Chrome によるプロファイルロック・GPU デバイスリークの自己修復）。
   - **ナビゲーション失敗時の自動回復**: CDP `Page.navigate` が失敗した場合は入力破棄テレメトリを記録し、`2,000 ms` バックオフで Chrome 再起動を予定した上で、失敗を呼び出し元へ返す（ハングしたレンダラをプロセス終了を伴わず復旧させる自己修復経路。再起動時はホーム URL へ再到達する）。
@@ -57,7 +57,7 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
 - **スクリプト注入元の単一集約**: WebAuthn 抑止・車載表示拡大・Web フルスクリーン・動画音声維持のスクリプト注入および設定反映は単一の制御箇所へ集約し、多重定義や拡大率フォールバック値の食い違いを防ぐ。
 - **表示拡大ズーム**: 許容範囲 `50%〜250%`・**既定値 `100%`**（範囲外・無効値は `100%` へフォールバック）をページ全体に適用し、Web フルスクリーン再生中も `100%` を維持する。REST API および WebSocket `SET_ZOOM` の双方で `[50, 250]` クランプと有限数値検証を一貫適用する。
 - **仮想 Web フルスクリーン**: DOM Fullscreen API をインターセプトし、OS フルスクリーンへ遷移させずビューポート全面（`100vw × 100vh`・最前面・アスペクト比維持）へ拡大する。YouTube の画面サイズ判定（2 秒後のフルスクリーンボタン無効化）をウィンドウ寸法応答で回避し、ダークテーマ/シアターモード Cookie 付与を行う。YouTube プレイヤーではフルスクリーンボタンの操作維持（`disabled` / `aria-disabled` 除去・`pointer-events` 強制・capture 位相でのボタンタップ遮断）、プレイヤー内部 `toggleFullscreen` の仮想フルスクリーンへの接続、SPA 遷移（`yt-navigate-start`）時の仮想フルスクリーン自動解除を適用し、動画領域以外の装飾（ヘッダー、サイドバー、コメント欄、ガイド、cinematics 効果、プレイヤー背景）を非表示化する。非 YouTube の一般動画要素およびコンテナ要素も同様に全画面化する。
-- **物理ウィンドウ寸法追従**: RESIZE セガおよび `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（Linux Xvfb 環境で Emulation オーバーライドが VAAPI `MailboxVideoFrameConverter` の共有画像インポートと競合するのを防ぎつつ、物理ウィンドウ寸法とキャプチャ矩形を一致させる）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
+- **物理ウィンドウ寸法追従**: RESIZE セガおよび `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（物理ウィンドウ寸法とキャプチャ矩形を一致させ、レイアウト解像度と配信ピクセルの対応を一意に保つ）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
 - **レイアウト再フロー通知**: 仮想フルスクリーンの進入/解除時および表示拡大ズーム適用後に `window.dispatchEvent(new Event("resize"))` を発行し、プレイヤー側レイアウト再計算を確実に引き起こす。YouTube では併せてプレイヤー内部状態 `setFauxFullscreen(true/false)` を同期する（拡張機能ロードには依存せず CDP 注入スクリプトで再フロー通知を実現する）。
 - **動画サイト側音量の常時最大維持**: 車載側の音量コントロールに一本化するため、コンテナ内ブラウザの動画プレイヤーは 2 秒周期の監視等により **常にミュート解除・音量 100% 固定** を維持する（動画サイト側での音量操作をさせない想定）。
 - **リアルタイムページ監視**: CDP イベントによる即時同期（`Page.frameNavigated` / `navigatedWithinDocument`（発火 400 ms 後にタイトル再取得）/ `loadEventFired` / `Page.domContentEventFired` で直ちに URL・タイトルを評価）を主経路とし、3 秒間隔の状態確認をフォールバックとして、現在 URL（`http:`/`https:` のみ）とタイトルを同期し、クライアントへ通知する（スリープ・Buffer-Hold 凍結時は監視を停止する）。
@@ -122,18 +122,18 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - **Given** stale ソケットまたは仮想シンク欠落（設定再読込等）が残存する起動環境
   - **When** 仮想オーディオ環境の初期化を実行する
   - **Then** stale ソケットと既存デーモンの掃除、`pactl load-module` によるシンク再ロード、既定シンク・音量 100%・ミュート解除強制が試みられた上で応答が得られ、自己修復後も無応答の場合のみ起動失敗となる。
-- **AC-09 (VAAPI ハードウェアデコード紐付け)**:
-  - **Given** VAAPI レンダノード検出が成功した起動環境
+- **AC-09 (ソフトウェア描画固定と VAAPI デコードフラグ・環境変数の非含有)**:
+  - **Given** お気に入りホーム URL が設定された仮想ブラウザ起動環境
   - **When** Chrome 起動引数とブラウザプロセス環境を生成する
-  - **Then** `--render-node-override=<検出ノード>` と `--ignore-gpu-blocklist` が適用され chrome://gpu の Video Decode が Hardware accelerated であり、プロセス環境は VAAPI 検出と同一のドライバ名を `LIBVA_DRIVER_NAME` として含む（検出 null では注入しない）。
+  - **Then** 起動引数に `--disable-gpu` が常に含まれ、`--ignore-gpu-blocklist`・`--disable-gpu-sandbox`・`--render-node-override`・`AcceleratedVideoDecodeLinuxGL` / `VaapiIgnoreDriverChecks` を含む `--enable-features` を含まず、ブラウザプロセス環境に `LIBVA_DRIVER_NAME` を含まない。
 - **AC-10 (PulseAudio 専用ソケット設定)**:
   - **Given** 仮想オーディオ環境の初期化
   - **When** PulseAudio 設定と起動引数を生成する
   - **Then** 専用 UNIX ソケット設定と `PULSE_SINK` への明示バインドが適用され、PulseAudio 起動引数はイメージ稼働バージョンで受理されない削除済みオプション（`--flat-volumes` 等）を含まない。
-- **AC-11 (タッチ能力・起動耐性フラグセット)**:
+- **AC-11 (車載表示・タッチ能力・耐障害フラグセット)**:
   - **Given** Chrome 起動引数の生成
   - **When** 起動引数のフラグ群を検査する
-  - **Then** `--touch-events=enabled`・`--force-dark-mode`・`--disable-gpu-sandbox`・`--hide-crash-restore-bubble` が含まれ、三点セット外の GPU 強制フラグ（`--enable-accelerated-video-decode`、`--disable-dev-shm-usage` 等）を含まない。
+  - **Then** `--touch-events=enabled`・`--force-dark-mode`・`--hide-crash-restore-bubble`・`--autoplay-policy=no-user-gesture-required` が含まれる。
 - **AC-12 (ブラウザバイナリ実行時検出)**:
   - **Given** 候補バイナリの起動可否が環境ごとに異なる状態
   - **When** ブラウザ起動がバイナリを解決する
@@ -183,4 +183,4 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
 
 ## 6. 要確認事項
 
-- **GPU cascade の根本原因（確定）と窓基盤方針（要オーナー決定）**: 9bc3872 断面で実機・lab 両方で再現を確認し、原因鎖を機械的に確定した。Xvfb は GLX/DRI を提供しないため、Chrome の GPU プロセスが映像合成パスで GL 共有画像（`usage: Gles2Read|RasterRead|DisplayRead, format: BGRA_8888`）を確保できず、`SharedImageBackingFactory` 失敗 → `Restarting GPU process (Context lost)` → `exit_code=8704` が約 1.4 秒で 3 回連続し `--gpu-recent-crash-count=3` で恒久無効へ収束する。発生源は窓基盤の映像合成パスであり、フラグ水準の対策では解消しないことを対照実験で実証した: 同一イメージ（9bc3872）で (1) ログイン済み本番プロファイル + YouTube ホームは起動約 5 秒で cascade 再現、(2) 同一プロファイル + Google ホームは 0 回、(3) 新規プロファイル + YouTube ホームは 0 回（= プロファイルはログイン状態を通じてのみ寄与）、(4) `AcceleratedVideoDecodeLinuxGL` 除去は起動時 cascade を止めるが実 mp4 再生負荷で GPU クラッシュと frames=11 停止が再発。対照に `--disable-gpu` を起動時から付与した構成では、同一のトリガー条件（ログイン済み YouTube ホーム自動再生）と実 mp4 再生負荷下で GPU クラッシュ 0 回・GPU プロセス PID 安定・droppedVideoFrames=0 のフルレート再生を観測した。サーバー側配信経路の映像デコードは Chrome の GPU 状態と独立な x11grab→`h264_vaapi` であり無影響（VAAPI エンコード検出・`lastFallbackReason=null` を実測維持）。よって窓基盤の将来方針は (A) `--disable-gpu` で Chrome 描画を恒久 SW 固定し起動時クラッシュを構造的に排除するか、(B) Ozone headless 等への窓基盤再構築（x11grab キャプチャ経路の再設計を伴うフル DDD トラック）で HW 合成を維持を図るかの二択であり、実装変更はオーナーの方針決定まで行わない。Xorg 化は no-systemd APT Pinning（udev 依存）と衝突するため機械的に不可。
+- **GPU cascade 対策: 案 A（`--disable-gpu` 固定）採用済み・実機負荷検証待ち**: 根本原因鎖（Xvfb は GLX/DRI を提供せず → Chrome GPU プロセスの映像合成パスが GL 共有画像を確保できず `SharedImageBackingFactory` 失敗 → 3 回連続クラッシュで恒久無効化）と対照実験 E1〜E7 の結果は Git 履歴に記録済み。オーナー決裁により案 A（Chrome に `--disable-gpu` を常時付与しソフトウェア描画・ソフトウェアデコード固定。サーバー側 FFmpeg の x11grab→VAAPI / NVENC ハードウェアエンコードは独立プロセスとして維持）を採用し、§2.1・AC-09 へ反映した。案 B（Ozone 等への窓基盤再構築）は当面追わない。残検証は採用断面での実機 1080p 連続再生時の Chrome CPU 負荷と GPU クラッシュ 0 回・音声配信維持の実測であり、完了まで本項目を残す。

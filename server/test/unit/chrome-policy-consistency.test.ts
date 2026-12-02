@@ -17,7 +17,6 @@ function defaultLaunchArgs(): readonly string[] {
     cdpPort: 9222,
     initialUrl: "https://example.com/",
     viewport: { width: 1280, height: 720 },
-    vaapiRenderNode: null,
   });
 }
 

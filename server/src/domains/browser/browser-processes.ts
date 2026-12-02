@@ -240,7 +240,6 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
     initialUrl,
     timezone,
     viewport: k.viewport(),
-    vaapiRenderNode: (await k.deps.vaapiRenderNodeProvider?.()) ?? null,
   });
   const env = buildChromeProcessEnv(
     process.env,
@@ -248,7 +247,6 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
     timezone,
     k.deps.config.display,
     k.deps.config.pulseSocketPath,
-    (await k.deps.vaapiDriverNameProvider?.()) ?? null,
   );
 
   // データディレクトリ（userDataDir の親）配下 logs/chrome.log へ stdout/stderr を退避する（仕様 06 AC-22）。
