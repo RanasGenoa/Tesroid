@@ -255,6 +255,9 @@ export class EncoderService implements EncoderControlPort {
     }
 
     await this.video.restartWithPlan(plan);
+    if (!this.intentionallyStopped && !this.pausedForHold) {
+      this.audio.reemitCachedConfig();
+    }
   }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.1
@@ -304,6 +307,10 @@ export class EncoderService implements EncoderControlPort {
       return;
     }
     await this.audio.restartOnly();
+  }
+
+  reemitCachedAudioConfig(): void {
+    this.audio.reemitCachedConfig();
   }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.1

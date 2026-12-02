@@ -28,17 +28,26 @@ const PRESET_LABELS: Readonly<Record<VideoPerformancePreset, string>> = {
 };
 
 const PROFILE_LABELS: Readonly<Record<ClientProfileName, string>> = {
-  standard: "標準 (standard)",
-  lightweight: "軽量 (lightweight)",
-  custom: "カスタム (custom)",
+  standard: "標準（Ryzen/MCU3 推奨・現行品質）",
+  lightweight: "軽量（Intel/MCU2 推奨・解像度 65%・FPS 上限 30）",
+  custom: "カスタム（詳細設定を表示）",
 };
 
 function displayScaleLabel(scale: number): string {
   return scale === 100 ? "100% (既定)" : `${scale}%`;
 }
 
+const TARGET_BUFFER_GUIDANCE: Readonly<Record<number, string>> = {
+  0: "オフ 0.1秒（超低遅延優先）",
+  2000: "軽量 2秒（Intel/MCU2 車両向け・省メモリ約 280KB）",
+  5000: "標準 5秒（市街地走行向け・メモリ約 700KB）",
+  10000: "推奨 10秒（既定・トンネル/郊外向け・Ryzen 推奨）",
+  20000: "拡張 20秒（山間部/長大トンネル向け・メモリ約 13MB）",
+  30000: "最大 30秒（弱電波・極限耐障害・メモリ約 19MB・Ryzen 推奨）",
+};
+
 function targetBufferLabel(ms: number): string {
-  return ms === 10_000 ? "10,000 ms (既定)" : `${ms.toLocaleString("en-US")} ms`;
+  return TARGET_BUFFER_GUIDANCE[ms] ?? `${ms.toLocaleString("en-US")} ms`;
 }
 
 function audioBitrateLabel(bps: number): string {

@@ -38,6 +38,7 @@ export class AppSagas {
 
     const newEpoch = await this.resetDualEncoderPipeline();
     this.deps.streaming.handleStreamReset(newEpoch);
+    this.deps.encoder.reemitCachedAudioConfig();
     const nextState = this.deps.power.getStatus().state;
     // 裁定 1 の薄いハンドラ: PowerActionResult 組立と電源状態ブロードキャストはこの saga ハンドラのみ。
     this.deps.streaming.broadcastPowerState(nextState, newEpoch);

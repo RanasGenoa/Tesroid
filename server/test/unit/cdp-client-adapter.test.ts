@@ -224,15 +224,21 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: ページターゲ
     ]);
   });
 
-  it("setViewportSize は Emulation.setDeviceMetricsOverride を送出する", async () => {
+  it("setWindowBounds は getWindowForTarget の windowId で原点 (0,0)・同一寸法の Browser.setWindowBounds を送出する", async () => {
     const fixture = createAdapterFixture();
     const socket = await connectFixture(fixture);
 
-    const resize = fixture.client.setViewportSize({ width: 1008, height: 878 });
-    expect(socket.sent[0]?.method).toBe("Emulation.setDeviceMetricsOverride");
-    expect(socket.sent[0]?.params).toMatchObject({ width: 1008, height: 878 });
-    socket.respondTo({}, 0);
-    await resize;
+    const apply = fixture.client.setWindowBounds({ width: 948, height: 880 });
+    expect(socket.sent[0]?.method).toBe("Browser.getWindowForTarget");
+    socket.respondTo({ windowId: 7 }, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(socket.sent[1]?.method).toBe("Browser.setWindowBounds");
+    expect(socket.sent[1]?.params).toEqual({
+      windowId: 7,
+      bounds: { left: 0, top: 0, width: 948, height: 880 },
+    });
+    socket.respondTo({}, 1);
+    await apply;
   });
 
   it("仕様 06 AC-13: setPageInitScript は登録と現文書への即時適用を行い、メインフレーム遷移で旧登録を除去して再適用し、子フレームでは再適用しない", async () => {

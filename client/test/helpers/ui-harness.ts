@@ -581,12 +581,14 @@ export class FakePlaybackController implements PlaybackControllerPort {
   targetFps = 30;
   targetBufferMs = 10_000;
   readonly resetEpochs: number[] = [];
+  readonly streamingEvents: StreamingEvent[] = [];
 
   attachCanvas(_canvas: CanvasElementLike): void {}
   getStreamingState(): StreamingState {
     return this.streamingState;
   }
   dispatchStreamingEvent(event: StreamingEvent): void {
+    this.streamingEvents.push(event);
     this.streamingState = transitionStreamingState(this.streamingState, event).nextState;
   }
   handleMediaFrame(_frame: MediaFrame): void {}
@@ -607,6 +609,10 @@ export class FakePlaybackController implements PlaybackControllerPort {
   resetForNewEpoch(newStreamEpoch: number): void {
     this.resetEpochs.push(newStreamEpoch);
     this.streamingState = { ...this.streamingState, streamEpoch: newStreamEpoch };
+  }
+  readonly rttSamples: number[] = [];
+  recordRttSample(rttMs: number): void {
+    this.rttSamples.push(rttMs);
   }
   getStatsSnapshot(): PlaybackStatsSnapshot {
     return this.stats;

@@ -89,11 +89,10 @@ export class ResizeController {
   private enqueue(aligned: AlignedDimensions): Promise<void> {
     const run = this.resizeQueue.then(async () => {
       await this.deps.browser.resizeViewport(aligned);
-      this.deps.streaming.clearBufferAndQueues();
       const newEpoch = this.deps.encoder.advanceEpochAndResetClock();
       this.deps.session.clearPrimaryFeedback();
-      await this.deps.encoder.reconfigureDimensions(aligned);
       this.deps.streaming.handleStreamReset(newEpoch);
+      await this.deps.encoder.reconfigureDimensions(aligned);
     });
     this.resizeQueue = run.catch(() => undefined);
     return run;

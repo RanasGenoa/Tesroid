@@ -270,6 +270,12 @@ export class MasterSyncClock {
     const expectedNowPtsUs =
       this.videoAnchorPtsUs + Math.max(0, nowMs - this.videoAnchorAtMs) * 1_000;
     const deltaMs = (videoPtsUs - expectedNowPtsUs) / 1_000;
+    if (deltaMs > SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
+      // 仕様 04 AC-19: 外挿窓超過は即再アンカーで即時描画（初回描画点固定の外挿による無限 WAIT を禁止）。
+      this.videoAnchorPtsUs = videoPtsUs;
+      this.videoAnchorAtMs = nowMs;
+      return this.applyMinRenderInterval(nowMs, 0);
+    }
     if (deltaMs > SYNC_CLOCK_CONSTANTS.immediateRenderWindowMs) {
       return { action: "WAIT", waitMs: deltaMs, signedDriftMs: 0 };
     }

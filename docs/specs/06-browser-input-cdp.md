@@ -10,10 +10,10 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
 
 ### 2.1 仮想ディスプレイ・音声・ブラウザハイブリッド描画スタック
 - **仮想オーディオ環境**:
-  - 専用設定ファイル（`/etc/pulse/tesroid.pa`）を明示指定して PulseAudio を起動し、UNIX ドメインソケット（`/tmp/pulse-socket`、匿名許可）および仮想シンク（`48000Hz / stereo / s16le`、音量 `100%`・ミュート解除は `.pa` スクリプトのみで保証する）を生成する（起動待ち上限 `3,000 ms`）。flat-volume 切替は PulseAudio `14` 以降で削除済みのため、対応 CLI オプション（`--flat-volumes` 等）は起動引数に含めない。
+  - 専用設定ファイル（`/etc/pulse/tesroid.pa`）を明示指定して PulseAudio を起動し、UNIX ドメインソケット（`/tmp/pulse-socket`、匿名許可）および仮想シンク（`48000Hz / stereo / s16le`、音量 `100%`・ミュート解除は `.pa` スクリプトのみで保証する）を生成する（起動待ち上限 `3,000 ms`）。あわせてコンテナイメージへ `/etc/pulse/client.conf`（`default-server = unix:/tmp/pulse-socket`、`autospawn = no`）および `/etc/pulse/daemon.conf`（4×25ms フラグメント・`flat-volumes = no`）を配置し、Chrome 音声サービスと FFmpeg 音声キャプチャの接続先とバッファ粒度を統一する。flat-volume 切替は PulseAudio `14` 以降で削除済みのため、対応 CLI オプション（`--flat-volumes` 等）は起動引数に含めない。
   - **起動前・起動後の自己修復**: 起動前に stale なソケットファイルと既存デーモン（`pulseaudio -k`）を掃除する。起動後に仮想シンクが欠落している場合は `pactl load-module` で再ロードし、既定シンク設定・音量 `100%`・ミュート解除を強制する。この自己修復を試みた後も応答しない場合のみ起動失敗とする（fail-fast は自己修復の後に適用する）。
 - **仮想ディスプレイ & ウィンドウマネージャ**:
-  - 仮想 X11 ディスプレイ（`>= 1920×1080 × 24bit`、GLX/RANDR/RENDER 有効、リセット抑止）と、すべてのウィンドウを枠なし・座標 `(0, 0)` 固定・最大化/OS フルスクリーン無効化する軽量ウィンドウマネージャ（Openbox）を起動する。
+  - 仮想 X11 ディスプレイ（`>= 1920×1080 × 24bit`、`-ac`・GLX/RANDR/RENDER 有効、リセット抑止）を起動前に古い X11 ロック掃除の上で立ち上げ、X11 UNIX ソケットの疎通確認完了後に、すべてのウィンドウを枠なし・座標 `(0, 0)` 固定・最大化/OS フルスクリーン無効化する軽量ウィンドウマネージャ（Openbox）および Chrome を起動する。
 - **Google Chrome ハイブリッド描画起動**:
   - 永続データディレクトリ内のプロファイル配下 `Singleton*` を**ワイルドカードで全除去**し、クラッシュ状態（`exit_type` 等）を**トップレベル `Preferences` と `Default/Preferences` の両方**について正常値へ修復した上でスタンドアロンアプリモード（`--app=<url>`）で起動する。
   - **ブラウザバイナリ実行時検出**: `google-chrome-stable` → `google-chrome` → `chromium-browser` → `chromium` の順に実行可能な最初のものを選択し、固定シンボルリンク名に依存しない。
@@ -21,8 +21,11 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - **役割分離（デッドロック回避・レンダノード固定）**: 動画デコードのみ VAAPI ハードウェアデコードを有効化し、エンコーダドメインの検出結果から解決したレンダリングノードを `--render-node-override` で明示指定した上で GPU ブロックリストを解除する（llvmpipe 系の仮想 GPU 構成では Chrome のブロックリストがハードウェアデコード判定自体を無効化するため、解除なしでは Video Decode が Software only に留まる）。AV1 ソフトウェアデコードは無効化し H.264/VP9 へ誘導する。さらに単一ページスクリプト注入により、**GPU のデコード能力の有無にかかわらず**ページ側のコーデック選択は VP9/AV1 を選ばず常に H.264 を選択する（互換性優先: H.264 はハードウェアデコード非対応環境でもソフトウェアデコードで成立する唯一のユニバーサルコーデックであり、VP9 高ビット深度配信時のソフトウェアデコードによるレンダラ CPU飽和を構造的に起こさない。実測: 非対応環境での VP9 10bit 配信時にレンダラ CPU 100%）。
   - **言語・タイムゾーン・音声シンク**: 環境変数 `LOCALE`（既定 `ja-JP`）および設定タイムゾーン（既定 `Asia/Tokyo`）をプロセス環境およびブラウザ設定へ反映する。`--lang` に加え、`LOCALE` から導出する Accept-Language 順序リスト（既定は `ja-JP,ja,en-US,en`）を起動引数 `--accept-lang` と Preferences（`intl.accept_languages` / `selected_languages`）の両方で明示する。ブラウザプロセス環境には `PULSE_SERVER`（UNIX ソケット）に加え `PULSE_SINK`（仮想シンク名）を設定し、既定シンクへの暗黙依存を排除する。
   - **VAAPI ドライバ名の明示伝播**: VAAPI デコードのドライバ名はエンコーダドメインの検出結果をブラウザプロセス環境の `LIBVA_DRIVER_NAME` でのみ明示伝播する（`--render-node-override` と同一検出源）。Chrome の libva 自動探索に委ねず、検出 null では既定値を注入しない（仕様 09 §2.4）。三点セット以外の GPU 強制フラグ（`--enable-accelerated-video-decode`、`--disable-dev-shm-usage` 等）は Xvfb 構成で Video Decode を Software only へ退行させるため付与しない。
-  - **車載表示・タッチ能力・耐障害フラグ**: 起動引数に `--touch-events=enabled`（タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を有効化）、`--force-dark-mode`（車載表示の防眩のためダークテーマを Cookie に加え恒久化）、`--disable-gpu-sandbox`（GPU プロセスの `/dev/dri` アクセス担保）、`--hide-crash-restore-bubble`（クラッシュ状態修復と併用する復元バブル抑止の二重保証）を常に含める。
-  - **異常終了回復 & 安全性**: Chrome が予期せず終了した場合は `2,000 ms` 後（起動直後 1 秒以内終了時もリトライ）に自動再起動する。ナビゲーション URL は `http:` および `https:` スキームのみ厳格に許可する。
+  - **車載表示・タッチ能力・耐障害フラグ**: 起動引数に `--touch-events=enabled`（タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を有効化）、`--force-dark-mode`（車載表示の防眩のためダークテーマを Cookie に加え恒久化）、`--disable-gpu-sandbox`（GPU プロセスの `/dev/dri` アクセス担保）、`--hide-crash-restore-bubble`（クラッシュ状態修復と併用する復元バブル抑止の二重保証）、`--autoplay-policy=no-user-gesture-required`（車載は起動直後からユーザージェスチャなしで配信を開始するため、ジェスチャ待ちの自動再生制限だとページ側動画要素が一時停止のまま取り残され、音声マスタークロックの起点が遅延する）を常に含める。
+  - **異常終了回復 & 安全性**: Chrome が予期せず終了した場合は再起動を予定する。再起動待ちは生存時間により決定し、起動から `1,000 ms` 以内の即死（Singleton ロック競合・プロファイル修復残り等が即刻クラッシュする経路）は待機 `0 ms` で即再試行、それ以上の生存でクラッシュした場合は `2,000 ms` のバックオフ後再試行とする。ナビゲーション URL は `http:` および `https:` スキームのみ厳格に許可する。
+  - **起動前の残留プロセス掃討**: Chrome 起動の直前、起動引数に本プロファイルの `--user-data-dir` パスを含むプロセスを `pkill -9` で掃討してから spawn する（名前一致ではなく `--user-data-dir=<自プロファイル>` スコープ限定であり、他ブラウザや別プロファイルのインスタンスへ干渉しない。追跡ハンドルの無い孤児 Chrome によるプロファイルロック・GPU デバイスリークの自己修復）。
+  - **ナビゲーション失敗時の自動回復**: CDP `Page.navigate` が失敗した場合は入力破棄テレメトリを記録し、`2,000 ms` バックオフで Chrome 再起動を予定した上で、失敗を呼び出し元へ返す（ハングしたレンダラをプロセス終了を伴わず復旧させる自己修復経路。再起動時はホーム URL へ再到達する）。
+  - **ブラウザ stdout/stderr の境界付きログ捕捉**: Chrome プロセスの stdout/stderr は必ずドレインし、永続データディレクトリ配下 `logs/chrome.log` へ追記保持する（GPU cascade・コンテキスト喪失等の診断情報の取りこぼし防止。未ドレインパイプは 64 KB で埋まりログ書き込み側を停止させ得る）。ログは容量上限 `2 MB` を超えた時点で切り詰め再開始する境界付きとし、無制限成長しない。
 
 ### 2.2 ネイティブタッチ入力 & OSK 文字・キー注入
 - **クライアント側前処理 & 座標変換**:
@@ -45,11 +48,17 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - ブラウザ設定ファイルおよび起動引数により、翻訳機能・パスワード保存/漏洩検知・自動サインイン・住所/カード自動入力バブルおよび OS キーリングプロンプトを恒久抑止する（既存の正常終了フラグは保持）。
 - **コマンドラインフラグ警告 infobar 抑止**:
   - `--no-sandbox`（コンテナ root 稼働で必須）により Chrome が「サポートされていないコマンドラインフラグ」のネイティブ infobar を表示する。これは現行 Chrome で `--disable-infobars` が廃止済みで起動引数では抑止できず、車載タッチオンリーでは閉じる操作もできないため、managed policy（`/etc/opt/chrome/policies/managed/` に `CommandLineFlagSecurityWarningsEnabled: false`）をイメージへ焼き込んで恒久抑止する。
+- **安定化フラグ `--test-type`**:
+  - 起動引数に `--test-type` を常に含める。自動化モードを宣言し、コンテナ起動構成に対する Chrome ネイティブの警告 UI を恒久抑止する。managed policy による infobar 抑止と別建てで併存し、廃止済みの `--disable-infobars` を復活させない。なお GPU プロセスの連続クラッシュ（`gpu-recent-crash-count` cascade）に対する単独防御因子ではないことが統制実験で確定しており（Issue #169、2026-11-30 実測）、cascade 対策として本フラグに依存しない。
+- **書面化されていないスロットル・メトリクス群の禁止**:
+  - 起動引数に `--disable-background-timer-throttling`・`--disable-renderer-backgrounding`・`--disable-backgrounding-occluded-windows`・`--metrics-recording-only` を含まない。書き換え期に仕様根拠なく一括追加された群であり、v0.8.0 系統はこれ無しで長時間安定を実測済みである。GPU cascade 増幅の第一容疑候補として除外し、発生源の最終切り分けは §6 に記録する。
 
 ### 2.4 車載表示拡大・Web フルスクリーン・スクリプト集約 & ページ監視
 - **スクリプト注入元の単一集約**: WebAuthn 抑止・車載表示拡大・Web フルスクリーン・動画音声維持のスクリプト注入および設定反映は単一の制御箇所へ集約し、多重定義や拡大率フォールバック値の食い違いを防ぐ。
 - **表示拡大ズーム**: 許容範囲 `50%〜250%`・**既定値 `100%`**（範囲外・無効値は `100%` へフォールバック）をページ全体に適用し、Web フルスクリーン再生中も `100%` を維持する。REST API および WebSocket `SET_ZOOM` の双方で `[50, 250]` クランプと有限数値検証を一貫適用する。
 - **仮想 Web フルスクリーン**: DOM Fullscreen API をインターセプトし、OS フルスクリーンへ遷移させずビューポート全面（`100vw × 100vh`・最前面・アスペクト比維持）へ拡大する。YouTube の画面サイズ判定（2 秒後のフルスクリーンボタン無効化）をウィンドウ寸法応答で回避し、ダークテーマ/シアターモード Cookie 付与を行う。YouTube プレイヤーではフルスクリーンボタンの操作維持（`disabled` / `aria-disabled` 除去・`pointer-events` 強制・capture 位相でのボタンタップ遮断）、プレイヤー内部 `toggleFullscreen` の仮想フルスクリーンへの接続、SPA 遷移（`yt-navigate-start`）時の仮想フルスクリーン自動解除を適用し、動画領域以外の装飾（ヘッダー、サイドバー、コメント欄、ガイド、cinematics 効果、プレイヤー背景）を非表示化する。非 YouTube の一般動画要素およびコンテナ要素も同様に全画面化する。
+- **物理ウィンドウ寸法追従**: RESIZE セガおよび `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（Linux Xvfb 環境で Emulation オーバーライドが VAAPI `MailboxVideoFrameConverter` の共有画像インポートと競合するのを防ぎつつ、物理ウィンドウ寸法とキャプチャ矩形を一致させる）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
+- **レイアウト再フロー通知**: 仮想フルスクリーンの進入/解除時および表示拡大ズーム適用後に `window.dispatchEvent(new Event("resize"))` を発行し、プレイヤー側レイアウト再計算を確実に引き起こす。YouTube では併せてプレイヤー内部状態 `setFauxFullscreen(true/false)` を同期する（拡張機能ロードには依存せず CDP 注入スクリプトで再フロー通知を実現する）。
 - **動画サイト側音量の常時最大維持**: 車載側の音量コントロールに一本化するため、コンテナ内ブラウザの動画プレイヤーは 2 秒周期の監視等により **常にミュート解除・音量 100% 固定** を維持する（動画サイト側での音量操作をさせない想定）。
 - **リアルタイムページ監視**: CDP イベントによる即時同期（`Page.frameNavigated` / `navigatedWithinDocument`（発火 400 ms 後にタイトル再取得）/ `loadEventFired` / `Page.domContentEventFired` で直ちに URL・タイトルを評価）を主経路とし、3 秒間隔の状態確認をフォールバックとして、現在 URL（`http:`/`https:` のみ）とタイトルを同期し、クライアントへ通知する（スリープ・Buffer-Hold 凍結時は監視を停止する）。
 
@@ -108,7 +117,7 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
 - **AC-07 (フルスクリーン保護と SPA 解除)**:
   - **Given** 単一ページスクリプトが注入された YouTube および一般動画ページ
   - **When** 仮想フルスクリーン中にプレイヤーがフルスクリーンボタンを `disabled` 化する／`yt-navigate-start` の SPA 遷移が発生する
-  - **Then** ボタンは操作可能なまま（`disabled`/`aria-disabled` 除去・`pointer-events` 強制）で capture 位相でのボタンタップ遮断が接続され、SPA 遷移で仮想フルスクリーン状態が自動解除されコメント欄等の装飾が残留しない。
+  - **Then** ボタンは操作可能なまま（`disabled`/`aria-disabled` 除去・`pointer-events` 強制・`opacity: 1` 復元）で capture 位相でのボタンタップ遮断が接続され、SPA 遷移で仮想フルスクリーン状態が自動解除されコメント欄等の装飾が残留しない。
 - **AC-08 (PulseAudio 起動前・起動後自己修復)**:
   - **Given** stale ソケットまたは仮想シンク欠落（設定再読込等）が残存する起動環境
   - **When** 仮想オーディオ環境の初期化を実行する
@@ -137,9 +146,41 @@ Docker コンテナ内の仮想ディスプレイ上で安定したハードウ�
   - **Given** CDP 接続されたページ
   - **When** `Page.frameNavigated`・`navigatedWithinDocument` イベントが発火する
   - **Then** URL・タイトルは 3 秒ポーリングを待たずイベント即時で同期される。
+- **AC-15 (安定化フラグ `--test-type`)**:
+  - **Given** Chrome 起動引数の生成
+  - **When** 起動引数のフラグ群を検査する
+  - **Then** `--test-type` が含まれ、廃止済みの `--disable-infobars` は含まれない。
+- **AC-16 (スロットル・メトリクス群の非含有)**:
+  - **Given** Chrome 起動引数の生成
+  - **When** 起動引数のフラグ群を検査する
+  - **Then** `--disable-background-timer-throttling`・`--disable-renderer-backgrounding`・`--disable-backgrounding-occluded-windows`・`--metrics-recording-only` のいずれも含まれない。
+- **AC-17 (即死時即時再起動と通常クラッシュ時バックオフ)**:
+  - **Given** 手動操作なしで自動再起動しながら稼働中の Chrome
+  - **When** 起動から `1,000 ms` 以内に終了する／`1,000 ms` 超生存後に終了する
+  - **Then** 即死時は待機 `0 ms`、通常クラッシュ時は `2,000 ms` 後に再起動が予定される。
+- **AC-18 (起動前残留 Chrome 掃討のスコープ限定)**:
+  - **Given** 前セッションから孤児化した同一 `--user-data-dir` の Chrome 残留
+  - **When** Chrome 起動を実行する
+  - **Then** spawn 前に `--user-data-dir=<本プロファイル>` スコープ限定の `pkill -9` が実行され、他の起動コマンドパターン（自プロファイル以外）への掃討は発生しない。
+- **AC-19 (ナビゲーション失敗時の再起動予定と失敗応答)**:
+  - **Given** CDP 接続済みだが `Page.navigate` が失敗するブラウザ状態
+  - **When** ナビゲーション要求を実行する
+  - **Then** 入力破棄テレメトリが記録され、`2,000 ms` バックオフで Chrome 再起動が予定され、要求自体は失敗として応答される。
+- **AC-20 (仮想フルスクリーンとズーム適用時のレイアウト再フロー通知)**:
+  - **Given** 注入済みの仮想 Web フルスクリーンおよび表示拡大ズームのスクリプト
+  - **When** `requestFullscreen` の仮想進入・解除、または表示拡大ズームの再適用を行う
+  - **Then** 各適用後に `window` へ `resize` イベントが発火し、YouTube ホストではプレイヤー要素の `setFauxFullscreen` が進入 `true` / 解除 `false` で同期される。
+- **AC-21 (物理ウィンドウ寸法追従によるリサイズ)**:
+  - **Given** CDP 接続済みブラウザと、クライアント縦長ビューポート報告から算出したアライメント済み寸法
+  - **When** RESIZE セガがビューポートを適用する
+  - **Then** `Browser.setWindowBounds` が `(0, 0)` 原点・同一のアライメント済み寸法で適用され、`Emulation.setDeviceMetricsOverride` は送出されない。
+- **AC-22 (ブラウザ stdout/stderr の境界付きログ捕捉)**:
+  - **Given** `logs/` を持つデータディレクトリで起動したブラウザプロセス
+  - **When** プロセスが stderr へ診断出力を行う
+  - **Then** 出力は `logs/chrome.log` に追記され観測可能であり、ログファイルは容量上限 `2 MB` を超えて成長しない。
 
 ---
 
 ## 6. 要確認事項
 
-本仕様書に関する未解決の確認事項はありません（すべて方針確定済み）。
+- **GPU cascade の発生源切り分け（実機検証待ち）**: ページ側動画再生開始直後の VAAPI 復号フレーム GL 共有画像インポート失敗（`MailboxVideoFrameConverter` / `BGRA_8888`）に伴う GPU プロセス再起動 cascade に対し、AC-16 による不要スロットルフラグ群の除外に加え、本断面で `Emulation.setDeviceMetricsOverride` 廃止（AC-21、`Browser.setWindowBounds` 一本化）・Xvfb `-ac` と X11 ソケット疎通待機・有界ログ捕捉（AC-22）および未購読プロセス出力パイプの自動ドレインを実装済みである。実機環境で GPU cascade が再発しないことが確認され次第クローズする（暫定記録）。

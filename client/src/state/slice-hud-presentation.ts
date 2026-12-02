@@ -214,6 +214,7 @@ export class HudPresentationSlice {
     const isLiveZeroQueue =
       this.ctx.getState().streamingState.kind === "LIVE" && stats.localVideoBufferedMs <= 0;
     this.ctx.deps.metrics?.recordRttSample(rawRttMs, isLiveZeroQueue);
+    this.ctx.deps.playback.recordRttSample(rawRttMs);
 
     this.ctx.deps.playback.updatePrimarySyncRef({
       primaryRenderedPts: message.primaryRenderedPts,

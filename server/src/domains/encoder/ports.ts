@@ -40,5 +40,6 @@ export interface EncoderControlPort extends PowerEncoderPort {
   }): Promise<void>;
   restartVideoOnly(): Promise<void>;
   restartAudioOnly(): Promise<void>;
+  reemitCachedAudioConfig(): void;
   subscribePackets(listener: EncoderPacketListener): () => void;
 }

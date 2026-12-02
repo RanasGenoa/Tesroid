@@ -128,6 +128,7 @@ function createBoundaryEncoderFake() {
     applySettingsUpdate: async () => {},
     restartVideoOnly: async () => {},
     restartAudioOnly: async () => {},
+    reemitCachedAudioConfig: () => {},
     subscribePackets: (listener) => {
       listeners.add(listener);
       return () => {

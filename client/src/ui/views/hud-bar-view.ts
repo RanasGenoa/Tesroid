@@ -5,6 +5,7 @@ import {
   formatBitrateLabel,
   formatHudModeLabel,
   type HudDrawerState,
+  hudModeBadgeModifier,
   isPrimaryAuthorityRole,
 } from "../../state/index.js";
 import { el, getDoc, iconButton, touchButton } from "../dom.js";
@@ -127,7 +128,7 @@ export class HudBarView {
           void this.store.requestStreamReset();
         },
         {
-          className: "hud-btn",
+          className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
           disabled: !isPrimary,
           attrs: { "data-action": "stream-reset", "data-testid": "hud-live-btn" },
         },

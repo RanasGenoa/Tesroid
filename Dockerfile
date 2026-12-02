@@ -84,6 +84,16 @@ RUN printf '%s\n' \
   > /etc/libva.conf
 
 RUN mkdir -p /etc/pulse && printf '%s\n' \
+  'default-server = unix:/tmp/pulse-socket' \
+  'autospawn = no' \
+  > /etc/pulse/client.conf && printf '%s\n' \
+  'default-fragments = 4' \
+  'default-fragment-size-msec = 25' \
+  'enable-deferred-volume = no' \
+  'flat-volumes = no' \
+  'exit-idle-time = -1' \
+  'disallow-exit = yes' \
+  > /etc/pulse/daemon.conf && printf '%s\n' \
   'load-module module-null-sink sink_name=virtual_sink rate=48000 channels=2 format=s16le sink_properties=device.description=Tesroid_Virtual_Sink' \
   'set-default-sink virtual_sink' \
   'set-sink-mute virtual_sink 0' \

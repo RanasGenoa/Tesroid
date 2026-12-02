@@ -150,6 +150,7 @@ describe("shared/state streaming-fsm", () => {
         HOLD_THRESHOLD_REACHED: { type: "HOLD_THRESHOLD_REACHED", atMs: 400 },
         HOLD_DRAINED: { type: "HOLD_DRAINED", newStreamEpoch: 2 },
         STREAM_RESET: { type: "STREAM_RESET", newStreamEpoch: 2 },
+        TRANSPORT_RECONNECTED: { type: "TRANSPORT_RECONNECTED" },
         POWER_SLEEP: { type: "POWER_SLEEP" },
       };
 
@@ -167,6 +168,7 @@ describe("shared/state streaming-fsm", () => {
           HOLD_THRESHOLD_REACHED: "STANDBY",
           HOLD_DRAINED: "STANDBY",
           STREAM_RESET: "STANDBY",
+          TRANSPORT_RECONNECTED: "STANDBY",
           POWER_SLEEP: "STANDBY",
         },
         INTERACTIVE: {
@@ -179,6 +181,7 @@ describe("shared/state streaming-fsm", () => {
           HOLD_THRESHOLD_REACHED: "INTERACTIVE",
           HOLD_DRAINED: "INTERACTIVE",
           STREAM_RESET: "LIVE",
+          TRANSPORT_RECONNECTED: "INTERACTIVE",
           POWER_SLEEP: "STANDBY",
         },
         LIVE: {
@@ -191,6 +194,7 @@ describe("shared/state streaming-fsm", () => {
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "LIVE",
           STREAM_RESET: "LIVE",
+          TRANSPORT_RECONNECTED: "LIVE",
           POWER_SLEEP: "STANDBY",
         },
         CATCHUP: {
@@ -203,6 +207,7 @@ describe("shared/state streaming-fsm", () => {
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "CATCHUP",
           STREAM_RESET: "LIVE",
+          TRANSPORT_RECONNECTED: "CATCHUP",
           POWER_SLEEP: "STANDBY",
         },
         BUFFER_HOLD: {
@@ -215,6 +220,7 @@ describe("shared/state streaming-fsm", () => {
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "LIVE",
           STREAM_RESET: "LIVE",
+          TRANSPORT_RECONNECTED: "BUFFER_HOLD",
           POWER_SLEEP: "STANDBY",
         },
       };
@@ -444,6 +450,30 @@ describe("shared/state streaming-fsm", () => {
             { type: "BROADCAST_STATE" },
           ]),
         );
+      }
+    });
+  });
+  describe("Spec 04 AC-18 TRANSPORT_RECONNECTED パイプライン再初期化遷移", () => {
+    it("Spec 04 AC-18: LIVE / CATCHUP / BUFFER_HOLD は kind・epoch 不変で RESET_PLAYBACK_PIPELINE のみ、STANDBY / INTERACTIVE は無効", () => {
+      const activeStates: readonly StreamingState[] = [
+        { kind: "LIVE", streamEpoch: 7 },
+        { kind: "CATCHUP", streamEpoch: 7, targetBufferMs: 10_000, resumePtsUs: 100 },
+        { kind: "BUFFER_HOLD", streamEpoch: 7, holdSinceMs: 1_000 },
+      ];
+      for (const state of activeStates) {
+        const result = transitionStreamingState(state, { type: "TRANSPORT_RECONNECTED" });
+        expect(result.nextState).toEqual(state);
+        expect(result.effects).toEqual([{ type: "RESET_PLAYBACK_PIPELINE" }]);
+      }
+
+      const inactiveStates: readonly StreamingState[] = [
+        { kind: "STANDBY", streamEpoch: 7, reason: "REAR_STANDBY" },
+        { kind: "INTERACTIVE", streamEpoch: 7, lastInteractionAtMs: 500 },
+      ];
+      for (const state of inactiveStates) {
+        const result = transitionStreamingState(state, { type: "TRANSPORT_RECONNECTED" });
+        expect(result.nextState).toEqual(state);
+        expect(result.effects).toEqual([]);
       }
     });
   });

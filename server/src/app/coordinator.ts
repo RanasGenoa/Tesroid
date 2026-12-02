@@ -87,6 +87,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       resetDualEncoderPipeline: () => this.saga.resetDualEncoderPipeline(),
       recordMetricsSample: (sample) => deps.metrics.recordSample(sample),
       getCurrentEpoch: () => deps.encoder.getCurrentEpoch(),
+      reemitCachedAudioConfig: () => deps.encoder.reemitCachedAudioConfig(),
     });
   }
 
@@ -146,6 +147,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     const run = (async () => {
       const newEpoch = await this.saga.resetDualEncoderPipeline();
       this.deps.streaming.completeInteractiveEpochReset(atMs, newEpoch);
+      this.deps.encoder.reemitCachedAudioConfig();
     })().finally(() => {
       if (this.inFlightInteractiveReset === run) {
         this.inFlightInteractiveReset = null;

@@ -1,4 +1,6 @@
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import { createWriteStream, mkdirSync } from "node:fs";
+import path from "node:path";
 
 export type ProcessSignal = "SIGTERM" | "SIGKILL" | "SIGSTOP" | "SIGCONT";
 
@@ -8,6 +10,8 @@ export interface SpawnOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
   readonly detached?: boolean;
+  readonly logFilePath?: string;
+  readonly logMaxBytes?: number;
 }
 
 export interface ManagedProcess {
@@ -57,6 +61,7 @@ export interface ProcessExitPort {
 
 const DEFAULT_LIST_PROCESSES_TIMEOUT_MS = 5_000;
 const EXEC_KILL_ESCALATION_MS = 200;
+const DEFAULT_BOUNDED_LOG_MAX_BYTES = 2_000_000;
 
 function toUint8Array(chunk: unknown): Uint8Array {
   if (chunk instanceof Uint8Array) {
@@ -65,17 +70,66 @@ function toUint8Array(chunk: unknown): Uint8Array {
   return new TextEncoder().encode(String(chunk));
 }
 
-function wrapChildProcess(child: ChildProcess): ManagedProcess {
-  return {
+// 未ドレインパイプは 64KB で詰まり子プロセスを停止させるため、境界付きログファイルへ退避し終了時に確実に FD を閉じる。
+export function attachBoundedLogSink(
+  proc: ManagedProcess,
+  logPath: string,
+  maxBytes: number = DEFAULT_BOUNDED_LOG_MAX_BYTES,
+): void {
+  mkdirSync(path.dirname(logPath), { recursive: true });
+  const openStream = () => {
+    const s = createWriteStream(logPath, { flags: "w" });
+    s.on("error", () => {});
+    return s;
+  };
+  let stream = openStream();
+  let bytes = 0;
+  let closed = false;
+  const restart = (): void => {
+    stream.end();
+    stream = openStream();
+    bytes = 0;
+  };
+  const write = (chunk: Uint8Array): void => {
+    if (closed) {
+      return;
+    }
+    if (chunk.byteLength >= maxBytes) {
+      const tail = chunk.subarray(chunk.byteLength - maxBytes);
+      restart();
+      stream.write(tail);
+      bytes = tail.byteLength;
+      return;
+    }
+    if (bytes + chunk.byteLength > maxBytes) {
+      restart();
+    }
+    stream.write(chunk);
+    bytes += chunk.byteLength;
+  };
+  proc.onStdout(write);
+  proc.onStderr(write);
+  proc.onExit(() => {
+    closed = true;
+    stream.end();
+  });
+}
+
+function wrapChildProcess(child: ChildProcess, options?: SpawnOptions): ManagedProcess {
+  let stdoutAttached = false;
+  let stderrAttached = false;
+  const proc: ManagedProcess = {
     get pid(): number | null {
       return typeof child.pid === "number" ? child.pid : null;
     },
     onStdout(listener: (chunk: Uint8Array) => void): void {
+      stdoutAttached = true;
       child.stdout?.on("data", (chunk: unknown) => {
         listener(toUint8Array(chunk));
       });
     },
     onStderr(listener: (chunk: Uint8Array) => void): void {
+      stderrAttached = true;
       child.stderr?.on("data", (chunk: unknown) => {
         listener(toUint8Array(chunk));
       });
@@ -99,6 +153,19 @@ function wrapChildProcess(child: ChildProcess): ManagedProcess {
       }
     },
   };
+  if (options?.logFilePath !== undefined) {
+    attachBoundedLogSink(proc, options.logFilePath, options.logMaxBytes);
+  }
+  // 購読者の無いパイプは自動ドレインし、FFmpeg stderr や Xvfb 等が 64KB でハングするのを防ぐ。
+  queueMicrotask(() => {
+    if (!stdoutAttached) {
+      child.stdout?.resume();
+    }
+    if (!stderrAttached) {
+      child.stderr?.resume();
+    }
+  });
+  return proc;
 }
 
 // Spec: docs/specs/06-browser-input-cdp.md#4
@@ -129,7 +196,7 @@ export class NodeProcessRunner implements ProcessRunner {
       detached: options.detached,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return wrapChildProcess(child);
+    return wrapChildProcess(child, options);
   }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.2

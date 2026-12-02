@@ -288,6 +288,17 @@ export function playbackPtsUsFromState(
   const elapsedSec = Math.max(0, ctxCurrentTimeSec - state.anchor.ctxTimeSec);
   const estimatedPtsUs = state.anchor.ptsUs + elapsedSec * 1_000_000;
   if (state.anchor.lastScheduledEndPtsUs !== null) {
+    // スケジュール枯渇後は再生完了時刻から audioExtrapolationMaxMs 超で idle 扱いとし、
+    // 凍結した天井 PTS を有効マスターとして供給し続けない（仕様 04 §2.3 アイドル条項）。
+    const exhaustedCtxSec =
+      state.anchor.ctxTimeSec +
+      (state.anchor.lastScheduledEndPtsUs - state.anchor.ptsUs) / 1_000_000;
+    if (
+      ctxCurrentTimeSec - exhaustedCtxSec >
+      SYNC_CLOCK_CONSTANTS.audioExtrapolationMaxMs / 1_000
+    ) {
+      return null;
+    }
     return Math.min(estimatedPtsUs, state.anchor.lastScheduledEndPtsUs);
   }
   return estimatedPtsUs;

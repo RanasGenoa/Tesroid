@@ -30,7 +30,7 @@ export interface BrowserRuntimeKernel {
   setPageInfo(info: BrowserPageInfo): void;
   scheduleCdpReconnect(): void;
   clearCdpReconnectTimer(): void;
-  scheduleCrashRestart(): void;
+  scheduleCrashRestart(lifetimeMs: number): void;
   clearCrashRestartTimer(): void;
   startMonitorTimer(): void;
   stopMonitorTimer(): void;

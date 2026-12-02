@@ -56,6 +56,7 @@ function transitionFromStandby(
     case "HOLD_THRESHOLD_REACHED":
     case "HOLD_DRAINED":
     case "STREAM_RESET":
+    case "TRANSPORT_RECONNECTED":
       return { nextState: state, effects: [] };
     default:
       return assertNever(event);
@@ -114,6 +115,7 @@ function transitionFromInteractive(
     case "CATCHUP_DRAINED":
     case "HOLD_THRESHOLD_REACHED":
     case "HOLD_DRAINED":
+    case "TRANSPORT_RECONNECTED":
       return { nextState: state, effects: [] };
     default:
       return assertNever(event);
@@ -183,6 +185,8 @@ function transitionFromLive(
           { type: "BROADCAST_STATE" },
         ],
       };
+    case "TRANSPORT_RECONNECTED":
+      return { nextState: state, effects: [{ type: "RESET_PLAYBACK_PIPELINE" }] };
     case "INTERACTION_TIMEOUT":
     case "CATCHUP_DRAINED":
     case "HOLD_DRAINED":
@@ -260,6 +264,8 @@ function transitionFromCatchup(
           { type: "BROADCAST_STATE" },
         ],
       };
+    case "TRANSPORT_RECONNECTED":
+      return { nextState: state, effects: [{ type: "RESET_PLAYBACK_PIPELINE" }] };
     case "INTERACTION_TIMEOUT":
     case "SOCKET_CONGESTED":
     case "HOLD_DRAINED":
@@ -335,6 +341,8 @@ function transitionFromBufferHold(
           { type: "BROADCAST_STATE" },
         ],
       };
+    case "TRANSPORT_RECONNECTED":
+      return { nextState: state, effects: [{ type: "RESET_PLAYBACK_PIPELINE" }] };
     case "INTERACTION_TIMEOUT":
     case "CATCHUP_DRAINED":
     case "SOCKET_CONGESTED":

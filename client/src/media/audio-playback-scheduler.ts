@@ -110,6 +110,14 @@ export class AudioPlaybackScheduler {
 
   clear(): void {
     this.cancelHoldTimer();
+    this.stopAllSources();
+    this.pcmQueue.length = 0;
+    this.queuedDurationUs = 0;
+    // CLOSED は終端状態のまま（dispose 後の再 clear で lifecycle が reopen しない）。
+    this.transition({ type: "EPOCH_RESET" });
+  }
+
+  private stopAllSources(): void {
     for (const source of this.activeSources) {
       source.onended = null;
       try {
@@ -124,10 +132,6 @@ export class AudioPlaybackScheduler {
       }
     }
     this.activeSources.clear();
-    this.pcmQueue.length = 0;
-    this.queuedDurationUs = 0;
-    // CLOSED は終端状態のまま（dispose 後の再 clear で lifecycle が reopen しない）。
-    this.transition({ type: "EPOCH_RESET" });
   }
 
   // --- スケジューリング本体（判定は遷移関数、本メソッドは実行シェル） ---

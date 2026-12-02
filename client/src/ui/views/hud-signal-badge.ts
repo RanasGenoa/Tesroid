@@ -46,7 +46,9 @@ export function buildSignalBadge(doc: Document, state: AppState): HTMLElement {
     },
     [
       bars,
-      el(doc, "span", { className: "status-dot" }),
+      el(doc, "span", {
+        className: state.hud.signalLevel === "good" ? "status-dot pulse" : "status-dot",
+      }),
       el(doc, "span", {
         text: formatSignalText(state),
         attrs: { "data-testid": "hud-rtt-text" },

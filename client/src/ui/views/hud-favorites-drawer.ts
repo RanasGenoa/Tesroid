@@ -1,6 +1,7 @@
 import type { AppState } from "../../state/index.js";
 import { el, touchButton } from "../dom.js";
 import { escapeHtml } from "../escape.js";
+import { showToast } from "../toast-view.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
 
 export function buildFavoritesDrawer(k: HudBarKernel, doc: Document, state: AppState): HTMLElement {
@@ -58,25 +59,46 @@ export function buildFavoritesDrawer(k: HudBarKernel, doc: Document, state: AppS
   }
 
   const list = el(doc, "div", { className: "favorites-drawer-list" });
+  if (favorites.length === 0) {
+    // 空リストは破線ガイドで追加方法を示す（仕様 07 AC-07A）。
+    list.appendChild(
+      el(doc, "div", {
+        className: "hud-favorites-empty",
+        text: "お気に入りが登録されていません。「編集 / 管理」または「現在のページを追加」から追加できます。",
+      }),
+    );
+  }
   for (const fav of favorites) {
     const btn = touchButton(
       doc,
       "",
       () => {
         k.store.navigateToUrl(fav.url);
+        showToast(doc, `「${fav.title}」を開いています`, "info", 1_800);
         k.store.closeDrawer();
       },
       {
-        className: "btn",
+        className: fav.isHome ? "btn hud-favorite-item is-home" : "btn hud-favorite-item",
         disabled: isStandby,
         attrs: { "data-testid": `hud-favorite-${fav.id}` },
       },
     );
     const safeTitle = escapeHtml(fav.title);
-    btn.innerHTML = fav.isHome ? `${safeTitle} <span class="home-badge">ホーム</span>` : safeTitle;
+    const safeHost = escapeHtml(hostOf(fav.url));
+    btn.innerHTML = fav.isHome
+      ? `<span class="hud-favorite-item-main"><span class="hud-favorite-title">${safeTitle}</span><span class="hud-favorite-home-badge">ホーム</span></span><span class="hud-favorite-host">${safeHost}</span>`
+      : `<span class="hud-favorite-item-main"><span class="hud-favorite-title">${safeTitle}</span></span><span class="hud-favorite-host">${safeHost}</span>`;
     list.appendChild(btn);
   }
   drawer.appendChild(list);
 
   return drawer;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
 }

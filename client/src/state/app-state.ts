@@ -218,6 +218,22 @@ function formatSecondsOneDecimal(ms: number): string {
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1
+// 仕様 07 AC-07A: モード排他バッジの色分け（LIVE 緑 / HOLD オレンジ発光 / BUF・WAIT シアン）。
+export function hudModeBadgeModifier(hud: HudUiState): string {
+  switch (hud.modeBadge) {
+    case "LIVE":
+    case "DIRECT_LIVE":
+      return "hud-live-btn--live";
+    case "HOLD":
+      return "hud-live-btn--catchup";
+    case "BUF":
+    case "WAIT":
+      return "hud-live-btn--buffering";
+    case "STANDBY":
+      return "";
+  }
+}
+
 export function formatHudModeLabel(hud: HudUiState): string {
   switch (hud.modeBadge) {
     case "HOLD":

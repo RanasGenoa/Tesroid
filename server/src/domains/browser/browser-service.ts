@@ -33,6 +33,7 @@ import type {
 
 const CDP_RECONNECT_INTERVAL_MS = 2_000;
 const CHROME_CRASH_RESTART_DELAY_MS = 2_000;
+const CHROME_FAST_EXIT_WINDOW_MS = 1_000;
 const PAGE_MONITOR_INTERVAL_MS = 3_000;
 
 export interface BrowserServiceDeps {
@@ -124,7 +125,7 @@ export class BrowserService implements BrowserControlPort {
       },
       scheduleCdpReconnect: () => this.scheduleCdpReconnect(),
       clearCdpReconnectTimer: () => this.clearCdpReconnectTimer(),
-      scheduleCrashRestart: () => this.scheduleCrashRestart(),
+      scheduleCrashRestart: (lifetimeMs: number) => this.scheduleCrashRestart(lifetimeMs),
       clearCrashRestartTimer: () => this.clearCrashRestartTimer(),
       startMonitorTimer: () => this.startMonitorTimer(),
       stopMonitorTimer: () => this.stopMonitorTimer(),
@@ -201,7 +202,14 @@ export class BrowserService implements BrowserControlPort {
       this.deps.onDroppedInput?.("navigate", "cdp_disconnected");
       return;
     }
-    await this.deps.cdp.navigate(url);
+    try {
+      await this.deps.cdp.navigate(url);
+    } catch (error) {
+      // 仕様 06 AC-19: プロセス終了を伴わないハングレンダラは再起動予定で自己修復する。
+      this.deps.onDroppedInput?.("navigate", "cdp_navigate_failed");
+      this.scheduleCrashRestart(CHROME_CRASH_RESTART_DELAY_MS);
+      throw error;
+    }
   }
 
   // Spec: docs/specs/06-browser-input-cdp.md#2.2
@@ -256,7 +264,8 @@ export class BrowserService implements BrowserControlPort {
     if (!this.deps.cdp.isConnected()) {
       return;
     }
-    await this.deps.cdp.setViewportSize(dimensions);
+    // 物理ウィンドウのみ同一寸法を適用し、Emulation オーバーライドによる VAAPI 共有画像競合を防ぐ（仕様 06 AC-21）。
+    await this.deps.cdp.setWindowBounds(dimensions);
   }
 
   getCurrentViewport(): AlignedDimensions {
@@ -288,15 +297,17 @@ export class BrowserService implements BrowserControlPort {
     return restartChromeOnly(this.kernel);
   }
 
-  private scheduleCrashRestart(): void {
+  private scheduleCrashRestart(lifetimeMs: number): void {
     this.clearCrashRestartTimer();
+    // 仕様 06 AC-17: 起動 1 秒以内の即死は即再試行、それ以降は 2,000 ms バックオフ。
+    const delayMs = lifetimeMs < CHROME_FAST_EXIT_WINDOW_MS ? 0 : CHROME_CRASH_RESTART_DELAY_MS;
     this.crashRestartTimer = this.deps.clock.setTimeout(() => {
       this.crashRestartTimer = null;
       if (this.stopping || this.restarting) {
         return;
       }
       void handleCrashRestart(this.kernel);
-    }, CHROME_CRASH_RESTART_DELAY_MS);
+    }, delayMs);
   }
 
   private scheduleCdpReconnect(): void {

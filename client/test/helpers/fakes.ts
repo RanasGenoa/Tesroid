@@ -82,6 +82,7 @@ export class NullPlaybackController implements PlaybackControllerPort {
   resetForNewEpoch(newStreamEpoch: number): void {
     this.streamingState = { ...this.streamingState, streamEpoch: newStreamEpoch };
   }
+  recordRttSample(_rttMs: number): void {}
   getStatsSnapshot(): PlaybackStatsSnapshot {
     return {
       renderedFps: 0,

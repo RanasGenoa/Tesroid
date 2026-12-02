@@ -79,6 +79,7 @@ interface SyntheticDomHarness {
     innerHeight: number;
     screen: { width: number; height: number; availWidth: number; availHeight: number };
   };
+  readonly windowEvents: string[];
   readonly docObj: {
     cookie: string;
     fullscreenElement: unknown;
@@ -106,6 +107,7 @@ interface SyntheticDomHarness {
     lastVolume: number | null;
     toggleFullscreenCalls: number;
     toggleFullscreen?(): void;
+    fauxFullscreenCalls: boolean[];
     unMute(): void;
     setVolume(v: number): void;
     isMuted(): boolean;
@@ -173,6 +175,10 @@ function createSyntheticDomHarness(options?: {
     toggleFullscreenCalls: 0,
     toggleFullscreen(): void {
       this.toggleFullscreenCalls += 1;
+    },
+    fauxFullscreenCalls: [] as boolean[],
+    setFauxFullscreen(on: boolean): void {
+      this.fauxFullscreenCalls.push(on);
     },
     lastVolume: null as number | null,
     internalVolume: 25,
@@ -288,6 +294,7 @@ function createSyntheticDomHarness(options?: {
     configurable: true,
   });
 
+  const windowEvents: string[] = [];
   const windowObj = {
     innerWidth: 1184,
     innerHeight: 848,
@@ -296,6 +303,10 @@ function createSyntheticDomHarness(options?: {
       height: 1080,
       availWidth: 1920,
       availHeight: 1080,
+    },
+    dispatchEvent(evt: unknown): boolean {
+      windowEvents.push((evt as { type?: string }).type ?? "");
+      return true;
     },
   };
 
@@ -343,6 +354,7 @@ function createSyntheticDomHarness(options?: {
     ytpButton,
     passthroughCalls,
     dispatchedEvents,
+    windowEvents,
     triggerDocumentEvent: (eventName: string, evt?: unknown) => {
       for (const listener of docListeners.get(eventName) ?? []) {
         listener(evt ?? new FakeEvent(eventName));
@@ -418,6 +430,7 @@ describe("server/domains/browser (Spec 06)", () => {
         "-screen",
         "0",
         "1920x1080x24",
+        "-ac",
         "+extension",
         "GLX",
         "+extension",
@@ -517,6 +530,8 @@ describe("server/domains/browser (Spec 06)", () => {
       await expect(fs.access(path.join(userDataDir, "SingletonCookie"))).rejects.toThrow();
 
       const chromeProc = processRunner.spawnedProcesses[3];
+      // 1 秒超生存後のクラッシュ（通常バックオフ経路）を再現する。
+      clock.advanceByMs(5_000);
       chromeProc?.emitExit(1);
       clock.advanceByMs(1_999);
       expect(processRunner.spawnCalls).toHaveLength(4);
@@ -530,6 +545,140 @@ describe("server/domains/browser (Spec 06)", () => {
       await service.stop();
     });
   });
+
+  async function createCrashRestartHarness() {
+    const userDataDir = await makeTempDir();
+    const clock = new FakeClock();
+    const settings = new SettingsService({
+      store: new FakeAtomicJsonStore(),
+      filePath: path.join(userDataDir, "settings.json"),
+    });
+    await settings.load();
+    const processRunner = new FakeProcessRunner();
+    const cdp = new FakeCdpClient();
+    const dropped: { readonly kind: string; readonly reason: string }[] = [];
+    const service = new BrowserService({
+      clock,
+      settings,
+      processRunner,
+      processTree: new NodeProcessTreeController({ processRunner }),
+      cdp,
+      inputRouter: new BrowserInputRouter({ clock, cdp }),
+      onDroppedInput: (kind, reason) => {
+        dropped.push({ kind, reason });
+      },
+      config: {
+        display: ":99",
+        locale: "ja-JP",
+        userDataDir,
+        pulseSocketPath: "/tmp/pulse-socket",
+        cdpPort: 9222,
+        viewport: { width: 1280, height: 720 },
+      },
+    });
+    return { service, processRunner, cdp, clock, dropped, userDataDir };
+  }
+
+  describe("Spec 06 AC-17 即死時即時再起動と通常クラッシュ時バックオフ", () => {
+    it("起動 1 秒以内の終了は待機 0 ms で再試行し、1 秒超生存後の終了は 2,000 ms 後に再試行する", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+      expect(h.processRunner.spawnCalls).toHaveLength(4);
+
+      // 即死（生存 0 ms）: 待機 0 ms で即時再試行される。
+      h.processRunner.spawnedProcesses[3]?.emitExit(1);
+      h.clock.advanceByMs(1);
+      await vi.waitFor(() => {
+        expect(h.processRunner.spawnCalls).toHaveLength(5);
+      });
+
+      // 5 秒生存後のクラッシュ: 2,000 ms バックオフ後に再試行される。
+      h.clock.advanceByMs(5_000);
+      h.processRunner.spawnedProcesses[4]?.emitExit(1);
+      h.clock.advanceByMs(1_999);
+      expect(h.processRunner.spawnCalls).toHaveLength(5);
+      h.clock.advanceByMs(1);
+      await vi.waitFor(() => {
+        expect(h.processRunner.spawnCalls).toHaveLength(6);
+      });
+      expect(h.processRunner.spawnCalls[5]?.command).toBe(CHROME_BINARY_CANDIDATES[0]);
+
+      await h.service.stop();
+    });
+  });
+
+  describe("Spec 06 AC-18 起動前残留 Chrome 掃討のスコープ限定", () => {
+    it("spawn 前に本プロファイルスコープ限定の pkill -9 が実行され、他パターンへの掃討は発生しない", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+      const pkills = h.processRunner.execCalls.filter((call) => call.command === "pkill");
+      expect(pkills.length).toBeGreaterThanOrEqual(1);
+      for (const pkill of pkills) {
+        expect(pkill.args).toEqual(["-9", "-f", `--user-data-dir=${h.userDataDir}`]);
+      }
+      await h.service.stop();
+    });
+  });
+
+  describe("Spec 06 AC-19 ナビゲーション失敗時の再起動予定と失敗応答", () => {
+    it("navigate 失敗で入力破棄テレメトリと 2,000 ms バックオフ再起動予定が発生し、要求は失敗する", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+      h.cdp.shouldFailNavigate = true;
+
+      await expect(h.service.navigate("https://example.com")).rejects.toThrow();
+      expect(h.dropped).toContainEqual({ kind: "navigate", reason: "cdp_navigate_failed" });
+
+      const spawnedBefore = h.processRunner.spawnCalls.length;
+      h.clock.advanceByMs(1_999);
+      expect(h.processRunner.spawnCalls).toHaveLength(spawnedBefore);
+      h.clock.advanceByMs(1);
+      await vi.waitFor(() => {
+        expect(h.processRunner.spawnCalls.length).toBeGreaterThan(spawnedBefore);
+      });
+
+      await h.service.stop();
+    });
+  });
+
+  describe("仕様 06 AC-21 リサイズによる物理ウィンドウ寸法追従", () => {
+    it("resizeViewport は原点 (0,0)・同一寸法で setWindowBounds のみを適用する", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+
+      await h.service.resizeViewport({ width: 948, height: 880 });
+
+      expect(h.cdp.windowBounds.at(-1)).toEqual({ left: 0, top: 0, width: 948, height: 880 });
+
+      await h.service.stop();
+    });
+  });
+
+  describe("仕様 06 AC-22 ブラウザ stdout/stderr の境界付きログ捕捉", () => {
+    it("Chrome の stderr 出力は logs/chrome.log に追記され、上限を超えると切り詰められる", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+      const chromeProc = h.processRunner.spawnedProcesses[3];
+      expect(chromeProc).toBeDefined();
+      const encoder = new TextEncoder();
+
+      chromeProc?.emitStderr(encoder.encode("[error] GPU stall due to ReadTimeout\n"));
+      const logPath = path.join(h.userDataDir, "..", "logs", "chrome.log");
+      await vi.waitFor(async () => {
+        const text = await fs.readFile(logPath, "utf8");
+        expect(text).toContain("GPU stall due to ReadTimeout");
+      });
+
+      chromeProc?.emitStderr(encoder.encode("x".repeat(3_000_000)));
+      await vi.waitFor(async () => {
+        const stat = await fs.stat(logPath);
+        expect(stat.size).toBeLessThanOrEqual(2_100_000);
+      });
+
+      await h.service.stop();
+    });
+  });
+
   describe("Spec 06 AC-09 VAAPI ハードウェアデコード紐付け", () => {
     it("Spec 06 AC-09: VAAPI video decode binding uses feature names effective on Chrome 131+ and forces the detected render node", () => {
       const base = {
@@ -870,6 +1019,10 @@ describe("server/domains/browser (Spec 06)", () => {
         "auto",
         "important",
       ]);
+      // フルスクリーンボタンは薄く隠れても常時 opacity 1 へ復元される。
+      expect(
+        (harness.ytpButton as unknown as { style?: { opacity?: string } }).style?.opacity,
+      ).toBe("1");
       // プレイヤー内部 toggleFullscreen は仮想フルスクリーンへ接続される（実機同様 定義済みでも上書き接続）。
       const ytPlayerWithToggle = harness.ytPlayer as { toggleFullscreen?: unknown };
       expect(typeof ytPlayerWithToggle.toggleFullscreen).toBe("function");
@@ -920,6 +1073,27 @@ describe("server/domains/browser (Spec 06)", () => {
       // SPA 遷移（yt-navigate-start）で仮想フルスクリーンを自動解除する。
       harness.triggerDocumentEvent("yt-navigate-start");
       expect(harness.playerElement.classList.has("tesroid-vfs-target")).toBe(false);
+    });
+  });
+  describe("Spec 06 AC-20 レイアウト再フロー通知", () => {
+    it("仮想フルスクリーンの進入/解除とズーム再適用で window resize が発火し YouTube setFauxFullscreen が同期される", () => {
+      const harness = createSyntheticDomHarness();
+      vm.runInContext(buildVirtualFullscreenScript(), harness.context);
+      vm.runInContext(buildDisplayScaleScript(150), harness.context);
+
+      const resizeCount = (): number => harness.windowEvents.filter((t) => t === "resize").length;
+      // ズームの初期適用でも resize は発火する。
+      expect(resizeCount()).toBeGreaterThanOrEqual(1);
+
+      const target = harness.playerElement as { requestFullscreen?(): Promise<void> };
+      void target.requestFullscreen?.();
+      expect(resizeCount()).toBeGreaterThanOrEqual(2);
+      expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true]);
+
+      const docObj = harness.docObj as { exitFullscreen?(): Promise<void> };
+      void docObj.exitFullscreen?.();
+      expect(resizeCount()).toBeGreaterThanOrEqual(3);
+      expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true, false]);
     });
   });
   describe("Spec 06 AC-02 タッチ注入と切断時安全破棄", () => {

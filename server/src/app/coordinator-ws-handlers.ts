@@ -48,6 +48,7 @@ export interface WsHandlersDeps {
   recordMetricsSample(sample: ReturnType<typeof decodeMetricsFrame>): void;
   /** encoder の現在 epoch 読み取り（facade が結線、ドメイン跨ぎの直接参照を防ぐ）。 */
   getCurrentEpoch(): number;
+  reemitCachedAudioConfig(): void;
 }
 
 export class WsHandlers {
@@ -282,6 +283,7 @@ export class WsHandlers {
       if (outcome.requiresDualEncoderReset) {
         const newEpoch = await this.deps.resetDualEncoderPipeline();
         this.deps.streaming.handleStreamReset(newEpoch);
+        this.deps.reemitCachedAudioConfig();
         if (outcome.demotedActingPrimaryId !== undefined) {
           const demoted = this.deps.session.getSession(outcome.demotedActingPrimaryId);
           demoted?.transport.sendBinary(
@@ -326,6 +328,9 @@ export class WsHandlers {
           ? this.deps.session.getPrimaryConfirmedPtsUs(activeEpoch)
           : null;
         this.deps.streaming.handleSessionActivated(outcome.session.id, activeEpoch, lastAckPtsUs);
+        if (isPrimaryAuthorityRole) {
+          this.deps.reemitCachedAudioConfig();
+        }
       }
     } finally {
       this.authInFlight.delete(connectionId);

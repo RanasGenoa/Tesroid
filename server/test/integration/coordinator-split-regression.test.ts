@@ -109,6 +109,7 @@ function createEncoderFake() {
     applySettingsUpdate: async () => {},
     restartVideoOnly: async () => {},
     restartAudioOnly: async () => {},
+    reemitCachedAudioConfig: () => {},
     subscribePackets: (_listener: EncoderPacketListener) => () => {},
   };
 
