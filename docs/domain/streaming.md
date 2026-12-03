@@ -36,6 +36,7 @@
 | LIVE ヒステリシス | `SocketLiveHysteresis`（GOP ドロップモード、`calculateLiveWatermarks`） | ソケット残量に基づくビットレート連動 2 段水位。音声は GOP ドロップ対象外 | — |
 | サーバーリングバッファ | `MediaRingBuffer`（既定 60 秒 / 48 MiB） | GOP 単位退避・CONFIG 別保持の履歴バッファ | — |
 | 追っかけ排水 | `CatchupPacer`（`getFlowProfile`, `recordProgress`, `recordSocketStall`) | リンク認識フロー制御で CATCHUP キューを排水 | `pause`, `stall`（BUFFER_HOLD の別称として） |
+| 供給窓（実効ウィンドウ） | `CatchupFlowProfile.effectiveWindowMs`（`calculateCatchupFlowProfile`） | CATCHUP 送出ゲート `max(entry PTS − 基準点, クライアント滞留) ≤ 実効ウィンドウ` の上界。目標バッファ深度以下であり、クライアントの破棄窓（不変条件 11）より厳密に小さい | 「送出バッファ」「目標深度」との混用 |
 | 未消費占有率 | `calculateBufferHoldOccupancy` + 基準点 `getPrimaryConfirmedPtsUs` | 最新生成 PTS・プライマリ確認済み PTS・未消費バイトから算出する生成停止判定指標 | ソケット送出カーソルと混在不可 |
 | 確認済み PTS | `getPrimaryConfirmedPtsUs`（`SessionRegistry` 所有） | 現世代プライマリ（不在時 `ACTING_PRIMARY`）の音声実再生地点。streaming は参照のみ | — |
 | 生成一時停止 | `BUFFER_HOLD` | 未消費占有率 `>= 85%` でサーバー生成のみ停止（送出継続）。解除は `<= 10%` 排水または操作・リセット・奪取 | `pause`, `stall` |
@@ -85,6 +86,7 @@
 8. 電源タイマー非所有: `autoSleepTimer` / `holdExpireTimer`（同時稼働禁止・`autoSleepMinutes = 0` でも Hold 中断線で `holdExpireTimer` 再武装）は `domains/power` の `PowerTimers` のみが保持し、本集約は宣言的 `REQUEST_POWER_HOLD` / `REQUEST_POWER_RESUME` を発行するのみ。本集約内の唯一のタイマーは `INTERACTION_TIMEOUT_MS` の `interactionTimer`（仕様 10 §2.4 / AC-02）。
 9. `CATCHUP` キュー破棄は世代更新と原子的: `USER_INTERACTION` / `STREAM_RESET` 遷移では `FLUSH_CATCHUP_QUEUE` と `ADVANCE_EPOCH_AND_RESET` が対で宣言され、`catchupPacer.flush()` と `clearBufferAndQueues()`（ringBuffer クリア・ヒステリシス reset・フィードバック基準クリア）が同一 `commitTransition` 内で実行される（仕様 03 AC-12）。
 10. 破棄の冪等性: `disposed = true` 後は全入力口が即 return し、pacer flush・ringBuffer clear・設定購読解除・ヒステリシス削除を行う。
+11. **供給窓とクライアント破棄窓の厳密分離と 1.0x 保存則**: CATCHUP 送出ゲート窓（`CatchupFlowProfile.effectiveWindowMs` ≤ 目標バッファ深度）とクライアント圧縮蓄積の破棄窓（`calculateClientAccumulateMaxDepthMs`、shared SSOT = 目標 + 蓄積ヘッドルーム）は厳密に分離し、破棄窓 > 供給窓 ≥ 2 GOP を常に維持する（同一境界の共有による 0ms 衝突は GOP 粒度制御の定常発振を生むため不可）。生成 1.0x × 再生 1.0x のもとではリングバックログは自然に変化せず、`B > targetBufferMs` の平衡で `CATCHUP_DRAINED` は発火しない——追っかけは無欠落タイムシフト再生として継続し、復帰は明示的な遷移経路のみ（仕様 03 §2.4 / AC-22、docs/plans/004-catchup-equilibrium.md）。
 - 状態変更経路: ルート経由 / 遷移関数へのイベント投入のみ（bool フラグでの状態表現は不可）
 
 ## 5. 値オブジェクトと公開契約

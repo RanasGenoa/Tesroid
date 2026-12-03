@@ -43,6 +43,7 @@
 | デコード前圧縮パケットキュー | `PreDecodePacketQueue`（Plan 003 設計名・未実装） | 圧縮 AVCC パケットのみ保持する一時保持層。CATCHUP 先読み蓄積の唯一の所在（仕様 04 §2.1 改定） | 「圧縮バッファ」「pre-buffer」 |
 | 圧縮映像パケット | `EncodedVideoPacket`（Plan 003 設計名・未実装） | 不変 VO `{ streamEpoch, ptsUs, isKeyframe, payload(AVCC), byteLength }`。復号オブジェクトは構造的に含まれない | 「raw フレーム」「chunk」 |
 | 総投入深度 | `calculateVideoFeedDepthLimit(targetFps)`（Plan 003 設計名・`shared/src/geometry/watermarks.ts` へ移設予定） | LIVE 側の pre-decode 滞留 + `decodeQueueSize` の一律上限基準（30fps=14、60fps は `[14,24]` クランプ） | 「デコードキュー上限」、サーバー側 `maxQueueFrames` との混同 |
+| 蓄積ヘッドルーム | `clientAccumulateHeadroomMs` / `calculateClientAccumulateMaxDepthMs`（`shared/src/geometry/watermarks.ts`） | CATCHUP/BUFFER_HOLD の圧縮蓄積破棄窓がサーバー供給窓（実効ウィンドウ）を超える余裕。サポート FPS すべてで GOP 2 本分以上（既定 `4,000 ms`）。供給窓との 0ms 衝突による GOP 間引きの定常発振を解消（Plan 004） | 「拡張バッファ」「追加マージン」 |
 
 ## 3. ドメインイベントとコマンド
 
@@ -112,7 +113,7 @@
 - 入口ゲート（D5）: intake の `routeMediaFrame` は epoch ゲート評価・CONFIG パケットの即時 `configure` 適用（enqueue しない）・キーフレームゲートのみを担当し、キューはアクティブ epoch のキーフレーム以降のパケットのみ保持する。`epochChanged` では既存パイプライン reset と同一経路で `reset(newStreamEpoch)`。
 - 蓄積・投入方針（純粋セレクタ入力。状態そのものは共有 `StreamingState` FSM が保持）:
   - `LIVE` / `INTERACTIVE`: pre-decode 滞留 + `decodeQueueSize` の総投入深度 ≤ `calculateVideoFeedDepthLimit(targetFps)`（30fps=14、60fps は `round(fps/3)` を `[14,24]` へクランプ）。定数と純粋計算は `shared/src/geometry/watermarks.ts` へ移設し、client 側 `avcc-parse.ts` の `VIDEO_DECODER_CONSTANTS` と `video-decoder-pipeline.ts` の `getMaxQueueLimit` 内計算は同時削除（SSOT）。
-  - `CATCHUP` / `BUFFER_HOLD`: 圧縮パケットを `targetBufferMs`（PTS 深度）と `ringBufferMaxBytes`（48 MiB・実 byte）まで蓄積し、復号後描画スロットの空きへ GOP 境界から順次投入する。
+  - `CATCHUP` / `BUFFER_HOLD`: 圧縮パケットを破棄窓 `calculateClientAccumulateMaxDepthMs(targetBufferMs)`（PTS 深度 = 目標バッファ深度 + 蓄積ヘッドルーム、shared SSOT）と `ringBufferMaxBytes`（48 MiB・実 byte）まで蓄積し、復号後描画スロットの空きへ GOP 境界から順次投入する。
 - 不変条件（常に真でなければならない制約）:
 1. キューは圧縮 payload のみ保持し、復号オブジェクト（`VideoFrameLike`）は構造的に存在しない（AC-20）。
 2. `CATCHUP` / `BUFFER_HOLD` 蓄積の予算超過の破棄は次のキーフレーム境界までの GOP 単位のみ。キーフレーム未着の間は待機し途中破棄は起きない（AC-13 改定）。このポリシーを LIVE 側に適用しない（次項が LIVE の飽和政策）。
@@ -121,6 +122,7 @@
 5. live-jump は圧縮層（最新キー以降のみ保持）と描画スロット（`dropOlderThan(latestKeyPtsUs)`）の両層へ適用される。
 6. `PLAYBACK_FEEDBACK.videoBufferedMs` = pre-decode PTS 深度 + 復号後キュー PTS 深度。サーバー側の追っかけ間隔・BUFFER_HOLD占有率評価（仕様 03 §2.6）は無変更。
 7. デコーダエラー回復（150 ms 再生成・SPS/PPS 再構成）中は圧縮蓄積を保持し、最終キーフレーム境界から再投入する。epoch 変更時はリセット経路で全層を閉じる。
+8. **供給窓と破棄窓の厳密分離**: 破棄窓 `calculateClientAccumulateMaxDepthMs` はサーバー供給窓（`CatchupFlowProfile.effectiveWindowMs`、仕様 03 §2.4）より常に厳密に大きい（差 ≥ 2 GOP）。供給・再生ともに 1.0x の平衡状態では蓄積 PTS 深度は実効ウィンドウ直下で収束し破棄窓に到達しないため、予算超過による GOP 破棄は 0 件となる（仕様 04 AC-23、docs/plans/004-catchup-equilibrium.md）。
 - 状態変更経路: キューのメソッド（`enqueue` / `planFeeds` / `discardOldestGops` / `liveJump` / `reset`）経由のみ。視聴状態の遷移は共有 FSM の単一遷移関数のまま本集約はセレクタ入力としてのみ読む。
 - 随伴変更（D4）: 復号後 `CatchupVideoQueue` は byte/duration 上限管理を本層へ移管し、フレーム数上限のみの浅い描画スロットへ縮小する。`LiveVideoQueue` の 16 枠上限と同期ステップ・PLL・strict 1x 給源設計は無変更。
 
@@ -198,3 +200,9 @@
 11. **既存のデコード飽和ドロップ（D3）**: intake 側「delta かつ `decodeQueueSize` ≥ max で即破棄」特別ゲートは削除し、圧縮層の GOP 安全バックプレッシャへ統合する（症状パッチの廃止）。
 12. **復号後 `CatchupVideoQueue` の行方（D4）**: 構造は残し浅い描画スロットへ縮小する。byte/duration 上限管理は pre-decode 層へ移管し二重管理を撤去する。描画スケジュールの給源が復号フレームであることは変わらない。
 13. **epoch/CONFIG 評価の配置（D5）**: pre-decode 入口で epoch ゲート → CONFIG 即時適用 → キーフレームゲートへ一元化する。intake にゲートを残した後段に pre-decode を置く設計は採らない。
+
+### P5-D1 供給平衡是正裁定（Plan 004 案 (a-1)。オーナー承認は先行仕様 PR #187 で取得中）
+
+14. **窓分離（案 a-1 ①）**: accumulate 方針の `maxDepthMs = targetBufferMs` 直書きを廃し、`calculateClientAccumulateMaxDepthMs`（= 目標バッファ深度 + `clientAccumulateHeadroomMs` 固定 `4,000 ms`。サポート FPS すべてで GOP 2 本分以上）を参照する。ヘッドルームはゲート開閉の GOP 粒度・バースト（16 枚/tick）・フィードバック遅延による超過入りの吸収のみを担い、目標深度そのものは不変。サーバー供給側（`catchup-pacer.ts` / `slice-join-catchup.ts`）は変更しない。
+15. **CATCHUP 完了意味論（案 a-1 ②）**: `B > targetBufferMs` の平衡は無欠落タイムシフト継続とし、ライブ端復帰は明示操作のみ。`B ≤ targetBufferMs` は `CATCHUP_DRAINED` 自動遷移 + live-jump flush（音声同時追従は #186 の AC-22 機構、evictedCount 非計上、スキップ ≤ B+1 GOP）で自動復帰する。AGY 追加提案⑤（同一 epoch `LIVE` 通知を `CATCHUP_DRAINED` へマッピングし FLUSH を削除）は不採用: 効果なしの場合、backlog が LIVE 側総投入深度上限（14 枚）収束の GOP 間引き（ドロップ計上）で消化され欠落が増える。現行 `SESSION_ACTIVATED` マッピングを維持し意味論のみ仕様へ明文化する。
+16. **却下案**: (a-2) 無操作での強制 LIVE 復帰は `B − targetBufferMs` 分の強制スキップを伴い仕様 03 AC-03 / AC-17 の 25〜30 秒無欠落保護と衝突。(b) サーバー realtime レート切替検出による自己復帰は、保存則下でその信号が存在せず検出不能。(c) `targetBufferMs` を下げる帯域適応は 0ms 衝突と保存則を解消せず AC-17 保証を壊す。詳細は docs/plans/004-catchup-equilibrium.md §2.3。
