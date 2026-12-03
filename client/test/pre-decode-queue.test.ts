@@ -1,3 +1,4 @@
+import { calculateClientAccumulateMaxDepthMs, evaluateCatchupFlowGate } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 import type { EncodedVideoPacket } from "../src/media/pre-decode-policy.js";
 import {
@@ -180,5 +181,131 @@ describe("仕様 04 AC-21 飽和受理ゲートのモード横断（live_bound �
       dropped += queue.enqueue(pkt(600 + i * 33), livePolicy(14)).dropped;
     }
     expect(dropped).toBe(0);
+  });
+});
+
+describe("仕様 04 AC-23 窓分離による CATCHUP 平衡状態の無損失維持", () => {
+  const FRAME_MS = 50; // 20fps 合成ストリーム
+  const GOP_FRAMES = 40; // 2 秒 GOP
+  const TARGET_MS = 10_000; // 供給窓（正常リンクの実効ウィンドウ = targetBufferMs）
+  const BACKLOG_MS = 25_000; // target < B ≤ max(2×target, 30s) の時間シフト領域
+  const RUN_MS = 60_000;
+  const TICK_MS = 100;
+  const FEEDBACK_MS = 250; // フィードバック報告間隔（進捗 EWMA 最小窓と同じ）
+
+  interface EquilibriumResult {
+    dropped: number;
+    depthSamples: number[];
+    renderedPtsMs: number[];
+  }
+
+  /** 生成 1.0x・再生 1.0x の 60 秒平衡運転を再現する。供給ゲートはサーバー実装と同一の
+   *  evaluateCatchupFlowGate（基準=最新報告確認 PTS、窓=実効ウィンドウ）で評価する。 */
+  function runCatchupEquilibrium(maxDepthMs: number): EquilibriumResult {
+    const port = new FakeFeedPort();
+    const queue = new PreDecodePacketQueue(port);
+    const policy: PreDecodePolicy = {
+      mode: "accumulate",
+      maxBytes: 48 * 1024 * 1024,
+      maxDepthMs,
+      slotFrames: 16,
+    };
+    const packetAt = (ptsMs: number) => pkt(ptsMs, ptsMs % (GOP_FRAMES * FRAME_MS) === 0);
+
+    let dropped = 0;
+    const depthSamples: number[] = [];
+    const renderedPtsMs: number[] = [];
+    let nextGenPtsMs = 0;
+    let reportedConfirmedMs = 0; // 再接続の再開アンカー（確認 PTS 既知）を模す
+    let reportedBufferedMs = 0;
+    let lastReportMs = -FEEDBACK_MS;
+
+    for (let t = 0; t <= RUN_MS; t += TICK_MS) {
+      // 描画: pts ≤ t の送出済みフレームを 1.0x で消費する。
+      while (
+        renderedPtsMs.length < port.fed.length &&
+        (port.fed[renderedPtsMs.length]?.ptsUs ?? Number.POSITIVE_INFINITY) <= t * 1000
+      ) {
+        const p = port.fed[renderedPtsMs.length] as { ptsUs: number };
+        renderedPtsMs.push(p.ptsUs / 1000);
+      }
+      const unrenderedFedFrames = Math.max(0, port.fed.length - renderedPtsMs.length);
+      port.queueSize = 0; // デコーダは即時通過を仮定（パケット蓄積は pre-decode に集中）
+      port.slotOccupancy = Math.min(16, unrenderedFedFrames);
+
+      // フィードバック: FEEDBACK_MS 間隔で実測値を報告する（ゲートが見るのは最新報告値）。
+      if (t - lastReportMs >= FEEDBACK_MS) {
+        lastReportMs = t;
+        reportedConfirmedMs = renderedPtsMs[renderedPtsMs.length - 1] ?? 0;
+        reportedBufferedMs = queue.ptsDepthMs() + unrenderedFedFrames * FRAME_MS;
+      }
+
+      // 供給: 生成は 1.0x で継続（時刻 t までに BACKLOG_MS + t まで生成済み）。
+      const generatedUntilMs = BACKLOG_MS + t;
+      for (let sent = 0; sent < 16 && nextGenPtsMs < generatedUntilMs; sent += 1) {
+        const allowed = evaluateCatchupFlowGate({
+          entryPtsUs: BigInt(nextGenPtsMs * 1000),
+          anchorPtsUs: BigInt(reportedConfirmedMs * 1000),
+          clientBufferedMs: reportedBufferedMs,
+          effectiveWindowMs: TARGET_MS,
+        });
+        if (!allowed) break;
+        dropped += queue.enqueue(packetAt(nextGenPtsMs), policy).dropped;
+        nextGenPtsMs += FRAME_MS;
+      }
+
+      if (t >= RUN_MS - 30_000 && t % 1_000 === 0) depthSamples.push(queue.ptsDepthMs());
+    }
+    return { dropped, depthSamples, renderedPtsMs };
+  }
+
+  it("供給と再生を 1.0x で 60 秒継続すると、蓄積深度は実効ウィンドウの [85%,100%] に収まり、予算超過 GOP 破棄は 0 件で全フレームが連続描画される", () => {
+    const result = runCatchupEquilibrium(calculateClientAccumulateMaxDepthMs(TARGET_MS));
+
+    expect(result.dropped).toBe(0);
+    expect(result.depthSamples.length).toBeGreaterThanOrEqual(25);
+    for (const depth of result.depthSamples) {
+      expect(depth).toBeGreaterThanOrEqual(Math.floor(TARGET_MS * 0.85));
+      expect(depth).toBeLessThanOrEqual(TARGET_MS);
+    }
+
+    // 無損失: 0〜RUN_MS の全フレームが間隙なく生成順に描画される。
+    const expectedCount = RUN_MS / FRAME_MS + 1;
+    expect(result.renderedPtsMs.length).toBe(expectedCount);
+    for (let i = 0; i < result.renderedPtsMs.length; i += 1) {
+      expect(result.renderedPtsMs[i]).toBe(i * FRAME_MS);
+    }
+  });
+
+  it("供給窓超・破棄窓内の backlog では分離語義は GOP 破棄 0、供給窓=破棄窓の同値結合物語は先頭 GOP を落とす", () => {
+    const separated: PreDecodePolicy = {
+      mode: "accumulate",
+      maxBytes: 48 * 1024 * 1024,
+      maxDepthMs: calculateClientAccumulateMaxDepthMs(TARGET_MS),
+      slotFrames: 16,
+    };
+    const collided: PreDecodePolicy = { ...separated, maxDepthMs: TARGET_MS };
+
+    // 実効ウィンドウ超・破棄窓内（12 秒）の backlog を同一内容で流し込む。
+    const backlogFrames = Math.floor((TARGET_MS + FRAME_MS * 40) / FRAME_MS);
+
+    const port = new FakeFeedPort();
+    port.slotOccupancy = 16; // デコード済み枠が満杯: pre-decode へのみ蓄積する
+    const queue = new PreDecodePacketQueue(port);
+    let droppedSeparated = 0;
+    for (let i = 0; i < backlogFrames; i += 1) {
+      droppedSeparated += queue.enqueue(pkt(i * FRAME_MS, i % GOP_FRAMES === 0), separated).dropped;
+    }
+    expect(droppedSeparated).toBe(0);
+    expect(queue.ptsDepthMs()).toBeGreaterThan(TARGET_MS);
+
+    const freshPort = new FakeFeedPort();
+    freshPort.slotOccupancy = 16; // 同一条件: pre-decode へのみ蓄積する
+    const fresh = new PreDecodePacketQueue(freshPort);
+    let droppedCollided = 0;
+    for (let i = 0; i < backlogFrames; i += 1) {
+      droppedCollided += fresh.enqueue(pkt(i * FRAME_MS, i % GOP_FRAMES === 0), collided).dropped;
+    }
+    expect(droppedCollided).toBeGreaterThanOrEqual(GOP_FRAMES);
   });
 });

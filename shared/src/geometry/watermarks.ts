@@ -33,6 +33,9 @@ export const CATCHUP_FLOW_CONSTANTS = {
   keyframeLookbackMaxMs: 5_000,
   backlogDurationMultiplier: 2,
   minBacklogDurationMs: 30_000,
+  // 供給窓（実効ウィンドウ）と破棄窓の厳密分離幅。ゲート粒度・バースト・フィードバック遅延による
+  // 超過は GOP 2 本分以内に収まるため、この範囲の先取りでは GOP を落とさない（Plan 004 案 (a-1)）。
+  clientAccumulateHeadroomMs: 4_000,
 } as const;
 
 export const BUFFER_HOLD_CONSTANTS = {
@@ -185,6 +188,12 @@ export function calculateCatchupMaxBacklogMs(targetBufferMs: number): number {
     CATCHUP_FLOW_CONSTANTS.backlogDurationMultiplier * nonNegativeFinite(targetBufferMs),
     CATCHUP_FLOW_CONSTANTS.minBacklogDurationMs,
   );
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export function calculateClientAccumulateMaxDepthMs(targetBufferMs: number): number {
+  const baseTarget = Number.isFinite(targetBufferMs) ? Math.max(0, targetBufferMs) : 0;
+  return baseTarget + CATCHUP_FLOW_CONSTANTS.clientAccumulateHeadroomMs;
 }
 
 export interface CatchupQueueEntryMeta {

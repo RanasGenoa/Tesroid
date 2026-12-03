@@ -1,5 +1,10 @@
 // Spec: docs/specs/04-client-playback-avsync.md#2.1
-import { assertNever, CATCHUP_FLOW_CONSTANTS, selectQueueKind } from "@tesroid/shared";
+import {
+  assertNever,
+  CATCHUP_FLOW_CONSTANTS,
+  calculateClientAccumulateMaxDepthMs,
+  selectQueueKind,
+} from "@tesroid/shared";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import {
   type CatchupBudget,
@@ -32,7 +37,8 @@ export function derivePreDecodePolicy(k: PlaybackRuntimeKernel): PreDecodePolicy
     return {
       mode: "accumulate",
       maxBytes: CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes,
-      maxDepthMs: k.targetBufferMs(),
+      // 破棄窓は供給窓（実効ウィンドウ ≤ targetBufferMs）より厳密に大きく保つ（不変条件 11）。
+      maxDepthMs: calculateClientAccumulateMaxDepthMs(k.targetBufferMs()),
       slotFrames: CATCHUP_FLOW_CONSTANTS.renderSlotMaxFrames,
     };
   }
