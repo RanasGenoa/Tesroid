@@ -1,5 +1,6 @@
 // Spec: docs/specs/04-client-playback-avsync.md#2.1
-import { assertNever } from "@tesroid/shared";
+import { assertNever, CATCHUP_FLOW_CONSTANTS, selectQueueKind } from "@tesroid/shared";
+import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import {
   type CatchupBudget,
   compressedSpanMs,
@@ -12,14 +13,34 @@ import {
   liveJumpKeepIndex,
 } from "./pre-decode-policy.js";
 
-// デコード投入層への狭い出力 Port。集約は圧縮 payload のみを扱い、復号オブジェクトは保持しない（不変条件 1）。
+// デコード投入層・描画スロット層への狭い観測 Port。集約は圧縮 payload のみを扱い、復号オブジェクトは保持しない（不変条件 1）。
 export interface PreDecodeFeedPort {
   decodeQueueSize(): number;
+  renderSlotOccupancy(): number;
   feed(packet: EncodedVideoPacket): void;
 }
 
-// live_bound = LIVE/INTERACTIVE の総投入深度上限政策。passthrough = CATCHUP/BUFFER_HOLD の現状直投入（Plan 003 P3 で投入計画へ置換）。
-export type PreDecodeMode = "live_bound" | "passthrough";
+// 視聴状態セレクタから呼び出し側が導出する投入方針 VO。集約は StreamingState を読まない（docs/domain/client-media.md §集約）。
+export type PreDecodePolicy =
+  | { mode: "live_bound"; limitFrames: number }
+  | { mode: "accumulate"; maxBytes: number; maxDepthMs: number; slotFrames: number };
+
+// 方針 VO は視聴状態セレクタからのみ導出する（集約は StreamingState を読まない）。intake と同期ステップの
+// 両呼び出し側が同一関数を使うことで、遷移直後の古い方針による誤投入を防ぐ。
+export function derivePreDecodePolicy(k: PlaybackRuntimeKernel): PreDecodePolicy {
+  if (selectQueueKind(k.currentStreamingState()) === "CATCHUP") {
+    return {
+      mode: "accumulate",
+      maxBytes: CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes,
+      maxDepthMs: k.targetBufferMs(),
+      slotFrames: CATCHUP_FLOW_CONSTANTS.renderSlotMaxFrames,
+    };
+  }
+  return {
+    mode: "live_bound",
+    limitFrames: k.videoDecoder().getMaxQueueLimit(k.targetFps()),
+  };
+}
 
 export class PreDecodePacketQueue {
   private packets: EncodedVideoPacket[] = [];
@@ -27,55 +48,70 @@ export class PreDecodePacketQueue {
 
   constructor(private readonly feedPort: PreDecodeFeedPort) {}
 
-  enqueue(
-    packet: EncodedVideoPacket,
-    mode: PreDecodeMode,
-    limitFrames: number,
-  ): { dropped: number } {
-    if (mode === "passthrough") {
-      // 飽和で閉じた受理ゲートはモード横断で維持する。参照を欠く GOP のデルタを passthrough で
-      // 直投入するとデコード破綻するため、キーフレーム到達まで両モード共通で遮断する（AC-21）。
-      if (!this.gate.accepting) {
-        if (!packet.isKeyframe) {
-          return { dropped: 1 };
-        }
-        this.gate = LIVE_GATE_OPEN;
-      }
-      this.feedPort.feed(packet);
-      return { dropped: 0 };
-    }
-
-    const decision = decideLiveIntake({
-      gate: this.gate,
-      backlog: this.packets,
-      decodeQueueSize: this.feedPort.decodeQueueSize(),
-      limitFrames,
-      incoming: packet,
-    });
-
-    let dropped = 0;
-    switch (decision.decision) {
-      case "enqueue":
-        this.packets.push(packet);
-        break;
-      case "evict_then_enqueue":
-        dropped = this.discardOldestGop();
-        this.packets.push(packet);
-        break;
-      case "drop":
-        this.gate = decision.nextGate;
+  enqueue(packet: EncodedVideoPacket, policy: PreDecodePolicy): { dropped: number } {
+    // 飽和で閉じた受理ゲートはモード横断で維持する。参照を欠く GOP のデルタを投入すると
+    // デコード破綻するため、キーフレーム到達まで全モード共通で遮断する（AC-21）。
+    if (!this.gate.accepting) {
+      if (!packet.isKeyframe) {
         return { dropped: 1 };
-      default:
-        return assertNever(decision.decision);
+      }
+      this.gate = LIVE_GATE_OPEN;
     }
-    this.gate = decision.nextGate;
-    this.planFeeds(limitFrames);
-    return { dropped };
+
+    if (policy.mode === "accumulate") {
+      this.packets.push(packet);
+      const dropped = this.discardOldestGops({
+        maxBytes: policy.maxBytes,
+        maxDepthMs: policy.maxDepthMs,
+      });
+      this.planFeeds(policy);
+      return { dropped };
+    }
+
+    if (policy.mode === "live_bound") {
+      const decision = decideLiveIntake({
+        gate: this.gate,
+        backlog: this.packets,
+        decodeQueueSize: this.feedPort.decodeQueueSize(),
+        limitFrames: policy.limitFrames,
+        incoming: packet,
+      });
+      let dropped = 0;
+      switch (decision.decision) {
+        case "enqueue":
+          this.packets.push(packet);
+          break;
+        case "evict_then_enqueue":
+          dropped = this.discardOldestGop();
+          this.packets.push(packet);
+          break;
+        case "drop":
+          this.gate = decision.nextGate;
+          return { dropped: 1 };
+        default:
+          return assertNever(decision.decision);
+      }
+      this.gate = decision.nextGate;
+      this.planFeeds(policy);
+      return { dropped };
+    }
+
+    return assertNever(policy);
   }
 
-  // 投入は総投入深度（滞留 + decodeQueueSize）が上限に達するまで。デコーダ排水で空きが生じた分だけ滞留を送出する。
-  planFeeds(limitFrames: number): void {
-    while (this.packets.length > 0 && this.feedPort.decodeQueueSize() < limitFrames) {
+  // 投入は呼び出し側が導出した方針 VO に従う（集約は視聴状態を保持しない）。live_bound は
+  // 総投入深度（滞留 + decodeQueueSize）上限まで、accumulate は描画スロットの空きへ順次
+  //（連続頭出しで参照連鎖＝GOP 境界整合は保たれる）。
+  planFeeds(policy: PreDecodePolicy): void {
+    while (this.packets.length > 0) {
+      const occupied =
+        policy.mode === "live_bound"
+          ? this.feedPort.decodeQueueSize()
+          : this.feedPort.decodeQueueSize() + this.feedPort.renderSlotOccupancy();
+      const capacity = policy.mode === "live_bound" ? policy.limitFrames : policy.slotFrames;
+      if (occupied >= capacity) {
+        return;
+      }
       const head = this.packets[0];
       if (head === undefined) {
         return;

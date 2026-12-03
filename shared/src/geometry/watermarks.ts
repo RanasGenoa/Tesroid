@@ -12,6 +12,8 @@ export const LIVE_HYSTERESIS_BOUNDS = {
 export const CATCHUP_FLOW_CONSTANTS = {
   ringBufferMaxSeconds: 60,
   ringBufferMaxBytes: 48 * 1024 * 1024,
+  // 復号後描画スロットのフレーム数上限（浅いスロット。byte/duration 管理は pre-decode 層、Plan 003 D4・仕様 04 §2.1）。
+  renderSlotMaxFrames: 16,
   // セカンダリ参加時: プライマリの再生位置がライブ端からこの値以上後方なら、プライマリ確認済み PTS 付近から追っかけ開始（仕様 02 §2.2）。
   secondaryJoinCatchupMinLagMs: 300,
   maxQueueFrames: 6_600,

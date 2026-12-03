@@ -1,6 +1,5 @@
 import {
   assertNever,
-  CATCHUP_FLOW_CONSTANTS,
   createInitialStreamingState,
   type MediaFrame,
   type PrimarySyncMetadata,
@@ -70,10 +69,7 @@ export class PlaybackController implements PlaybackControllerPort {
   private readonly clock: ClientClock;
   private readonly epochGate = new StreamEpochGate();
   private readonly liveQueue = new LiveVideoQueue();
-  private readonly catchupQueue = new CatchupVideoQueue(
-    CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes,
-    STREAM_BOUNDS.targetBufferMs.max,
-  );
+  private readonly catchupQueue = new CatchupVideoQueue();
   private readonly syncClock = new MasterSyncClock();
   private readonly renderer: Canvas2DRenderer;
   private readonly videoDecoder: VideoDecoderPipeline;
@@ -135,6 +131,7 @@ export class PlaybackController implements PlaybackControllerPort {
     );
     this.preDecodeQueue = new PreDecodePacketQueue({
       decodeQueueSize: () => this.videoDecoder.getDecodeQueueSize(),
+      renderSlotOccupancy: () => this.catchupQueue.getMetrics().count,
       feed: (packet) => {
         this.videoDecoder.decode(
           packet.payload,
@@ -174,6 +171,7 @@ export class PlaybackController implements PlaybackControllerPort {
         this.latestAvDriftMs = driftMs;
       },
       targetFps: () => this.targetFps,
+      targetBufferMs: () => this.targetBufferMs,
       setStreamingState: (state) => {
         this.streamingState = state;
       },

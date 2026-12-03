@@ -88,9 +88,20 @@ export function resetForNewEpoch(k: PlaybackRuntimeKernel, newStreamEpoch: numbe
 
 function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffect): void {
   switch (effect.type) {
-    case "FLUSH_CATCHUP_QUEUE":
+    case "FLUSH_CATCHUP_QUEUE": {
+      // 仕様 04 §2.1・AC-13: live-jump は圧縮蓄積層を最新キーフレームへジャンプし、
+      // ジャンプ目標より後方のデコード済みフレームは描画スロットからあわせて破棄する（旧 GOP を LIVE へ継承しない）。
+      const droppedCompressed = k.preDecodeQueue().liveJump();
+      if (droppedCompressed > 0) {
+        k.noteDroppedFrames(droppedCompressed);
+      }
+      const droppedSlots = k.catchupQueue().getMetrics().count;
       k.catchupQueue().clearAndCloseAll();
+      if (droppedSlots > 0) {
+        k.noteDroppedFrames(droppedSlots);
+      }
       break;
+    }
     case "RESET_PLAYBACK_PIPELINE":
       // 仕様 04 AC-18: epoch は進めず、同一 epoch のままパイプラインのみ再初期化する。
       k.resetPipelinesForEpoch(k.currentStreamingState().streamEpoch);
