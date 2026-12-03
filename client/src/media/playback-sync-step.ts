@@ -3,6 +3,7 @@ import type { CatchupVideoQueue, LiveVideoQueue, QueuedVideoFrame } from "./fram
 import { sendFeedbackIfDue } from "./playback-feedback.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import type { VideoFrameLike } from "./ports.js";
+import { derivePreDecodePolicy } from "./pre-decode-queue.js";
 import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
 // 実車の音ズれ・映像停止を切り分けるため、閾値超の事象のみ throttled で送る（仕様 08 §2.2）。
@@ -68,6 +69,10 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
         assertNever(syncPolicy);
     }
   }
+
+  // 描画スロットの消費で空きが生じた分だけ pre-decode 滞留を投入する。新 packet を待たず
+  // BUFFER_HOLD 中も排水が継続するため、スロット枯渇による再生停止を防ぐ（Plan 003 P3）。
+  k.preDecodeQueue().planFeeds(derivePreDecodePolicy(k));
 
   sendFeedbackIfDue(k, nowMs, audioPtsUs);
 }

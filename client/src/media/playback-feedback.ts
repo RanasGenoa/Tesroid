@@ -16,7 +16,10 @@ export function sendFeedbackIfDue(
   }
 
   const activeQueue = k.activeQueue();
-  const videoBufferedMs = activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0;
+  // AC-20: 実効蓄積深度 = 復号後スロット + pre-decode 圧縮滞留（CATCHUP で targetBufferMs 到達を観測可能にする）。
+  const videoBufferedMs =
+    (activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0) +
+    k.preDecodeQueue().ptsDepthMs();
   const audioBufferedMs = k.audioEnabled() ? k.audioPlayer().getBufferedMs() : 0;
   const maxBufferMs = Math.max(videoBufferedMs, audioBufferedMs);
 

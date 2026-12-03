@@ -8,6 +8,7 @@ import {
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import { safeCloseVideoFrame } from "./playback-sync-step.js";
 import type { VideoFrameLike } from "./ports.js";
+import { derivePreDecodePolicy } from "./pre-decode-queue.js";
 
 // Spec: docs/specs/04-client-playback-avsync.md#2.1
 export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): void {
@@ -36,8 +37,6 @@ export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): vo
     const isKeyframe = (frame.flags & VIDEO_FLAG.KEYFRAME) !== 0;
     // 入口ゲート（epoch → CONFIG 即時適用 → キーフレームゲート）を通過した圧縮パケットは、
     // 視聴状態にかかわらず pre-decode 集約経由でのみデコーダへ供給する（Plan 003 D3・D5）。
-    const queueKind = selectQueueKind(k.currentStreamingState());
-    const mode = queueKind === "CATCHUP" ? "passthrough" : "live_bound";
     const { dropped } = k.preDecodeQueue().enqueue(
       {
         streamEpoch: frame.streamEpoch,
@@ -46,8 +45,7 @@ export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): vo
         payload: frame.payload,
         byteLength: frame.payload.byteLength,
       },
-      mode,
-      k.videoDecoder().getMaxQueueLimit(k.targetFps()),
+      derivePreDecodePolicy(k),
     );
     if (dropped > 0) {
       k.noteDroppedFrames(dropped);

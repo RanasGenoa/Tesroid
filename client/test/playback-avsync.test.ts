@@ -787,39 +787,25 @@ describe("client/media (Spec 04)", () => {
       liveQueue.clearAndCloseAll();
       expect(liveFrames.every((f) => f.closed)).toBe(true);
 
-      // CATCHUP の上限超過破棄は GOP 単位: 次のキーフレーム未着のあいだは待機し、到達時に先頭 GOP を一括破棄する。
-      const catchupQueue = new CatchupVideoQueue();
-      const bigFrameA = new TrackedVideoFrame(0, 1920, 1080, 33_333, 30 * 1024 * 1024);
-      const bigFrameB = new TrackedVideoFrame(33_333, 1920, 1080, 33_333, 30 * 1024 * 1024);
-      catchupQueue.push({
-        streamEpoch: 1,
-        ptsUs: 0,
-        isKeyframe: true,
-        frame: bigFrameA,
-        receivedAtMs: 0,
-      });
-      catchupQueue.push({
-        streamEpoch: 1,
-        ptsUs: 33_333,
-        isKeyframe: false,
-        frame: bigFrameB,
-        receivedAtMs: 33,
-      });
-      expect(bigFrameA.closed).toBe(false);
-      expect(bigFrameB.closed).toBe(false);
-      const nextKey = new TrackedVideoFrame(66_666, 1920, 1080, 33_333, 1024);
-      catchupQueue.push({
-        streamEpoch: 1,
-        ptsUs: 66_666,
-        isKeyframe: true,
-        frame: nextKey,
-        receivedAtMs: 66,
-      });
-      expect(bigFrameA.closed).toBe(true);
-      expect(bigFrameB.closed).toBe(true);
-      expect(catchupQueue.peek()?.ptsUs).toBe(66_666);
+      // 復号後 CATCHUP スロットはフレーム数上限のみの浅い管理（byte/duration は pre-decode 層、Plan 003 D4）。
+      const catchupQueue = new CatchupVideoQueue(3);
+      const smallFrames: TrackedVideoFrame[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const f = new TrackedVideoFrame(i * 33_333, 1920, 1080, 33_333, 1024);
+        smallFrames.push(f);
+        catchupQueue.push({
+          streamEpoch: 1,
+          ptsUs: i * 33_333,
+          isKeyframe: i === 0,
+          frame: f,
+          receivedAtMs: i * 33,
+        });
+      }
+      expect(catchupQueue.getMetrics().count).toBe(3);
+      expect(smallFrames.slice(0, 3).every((f) => f.closed)).toBe(true);
+      expect(catchupQueue.peek()?.ptsUs).toBe(3 * 33_333);
       catchupQueue.clearAndCloseAll();
-      expect(nextKey.closed).toBe(true);
+      expect(smallFrames.every((f) => f.closed)).toBe(true);
 
       // LIVE stays LIVE on SOCKET_CONGESTED; CATCHUP flushes on USER_INTERACTION.
       const clock = new FakeClock(30_000);
@@ -1605,8 +1591,8 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       expect(e3.waitMs).toBeLessThan(e2.waitMs);
     });
   });
-  describe("Spec 04 AC-13 CATCHUP 蓄積キューの GOP 単位破棄と live-jump flush", () => {
-    it("仕様 04 AC-13: CATCHUP 蓄積キューの上限超過破棄は GOP 単位（キーフレーム境界でのみ切り、途中破棄は構造的に起こらない）で、live-jump flush は蓄積内最新キーフレームへ直接ジャンプする", () => {
+  describe("Spec 04 AC-13 live-jump flush（復号後描画スロット層）", () => {
+    it("仕様 04 AC-13: live-jump flush はスロット内最新キーフレームへ直接ジャンプし、キーフレームが無い蓄積は全破棄する", () => {
       const pushFrame = (q: CatchupVideoQueue, ptsUs: number, isKeyframe: boolean) => {
         q.push({
           streamEpoch: 1,
@@ -1616,23 +1602,6 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
           receivedAtMs: ptsUs / 1_000,
         });
       };
-
-      // GOP 単位 trim: maxBytes を超えた地点で次キーフレーム到達まで待機し、到達時に先頭 GOP を一括破棄する。
-      const q = new CatchupVideoQueue(2 * 1024 * 1024, 60_000);
-      // 1 GOP（9 frame × 約345KB）で 2MB を超える。
-      pushFrame(q, 0, true);
-      for (let i = 1; i < 9; i += 1) {
-        pushFrame(q, i * 33_333, false);
-      }
-      // キーフレーム未着の超過: 待機（破棄しない）。
-      expect(q.getMetrics().estimatedBytes).toBeGreaterThan(2 * 1024 * 1024);
-      expect(q.getMetrics().count).toBe(9);
-      pushFrame(q, 9 * 33_333, true);
-      // 次キーフレーム到達 → 先頭 GOP（9 frame）を一括破棄、先頭はキーフレーム。
-      expect(q.getMetrics().count).toBe(1);
-      expect(q.peek()?.isKeyframe).toBe(true);
-      expect(q.peek()?.ptsUs).toBe(9 * 33_333);
-      expect(q.consumeEvictedCount()).toBe(9);
 
       // live-jump flush: 最新キーフレームより前の GOP を破棄し、以降を保持する。
       const jump = new CatchupVideoQueue();
@@ -1653,6 +1622,109 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       }
       expect(noKey.liveJumpToLatestKeyframe()).toBe(3);
       expect(noKey.getMetrics().count).toBe(0);
+    });
+  });
+  describe("Spec 04 AC-20 CATCHUP 実効蓄積深度の目標先行深度到達（feedback 観測）", () => {
+    it("仕様 04 AC-20: 描画スロットが満杯でも圧縮層が targetBufferMs まで蓄積し、PLAYBACK_FEEDBACK の実効深度が目標へ到達する", async () => {
+      const clock = new FakeClock(0);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.setTargetBufferMs(3_000);
+
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 1,
+        resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+      });
+      expect(controller.getStreamingState().kind).toBe("CATCHUP");
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+
+      // GOP=10・33.3ms で 4 s 分送出。スロット（16 枚）+ デコーダを埋めた残りは圧縮層へ蓄積する。
+      const GOP = 10;
+      for (let i = 1; i < 120; i += 1) {
+        const key = i % GOP === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      const sent = transport.sentFrames.length;
+      expect(sent).toBeGreaterThan(0);
+      const feedbackMsg = decodeClientControlFrame(
+        transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+      );
+      expect(feedbackMsg.type).toBe("PLAYBACK_FEEDBACK");
+      // 目標到達（≥3 s）かつ構造的上限（スロット+GOP 破棄粒度分の余裕 <4 s）で有界。
+      expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeGreaterThanOrEqual(
+        3_000,
+      );
+      expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeLessThan(4_000);
+      controller.dispose();
+    });
+  });
+  describe("Spec 04 AC-13 live-jump flush の圧縮蓄積層への適用（LIVE 復帰・同一 epoch）", () => {
+    it("仕様 04 AC-13: CATCHUP からの LIVE 復帰で FLUSH_CATCHUP_QUEUE が圧縮層へ及び、最新キーフレーム前の滞留破棄が droppedFrames に計上される", async () => {
+      const clock = new FakeClock(0);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.setTargetBufferMs(3_000);
+
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 1,
+        resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+      });
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      const GOP = 10;
+      for (let i = 1; i < 120; i += 1) {
+        const key = i % GOP === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+
+      // 同一 epoch のまま LIVE 復帰（epoch リセット無しの FLUSH 経路）。
+      const before = controller.getStatsSnapshot();
+      expect(before.droppedFramesDelta).toBeGreaterThanOrEqual(0);
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      expect(controller.getStreamingState().kind).toBe("LIVE");
+      // 圧縮層 live-jump: 最新キーフレームより前の滞留（≥8 GOP = 80 枚）が破棄として計上される。
+      // 旧実装（復号後キューのみ flush）では圧縮層のこの破棄は観測されない。
+      const afterFlush = controller.getStatsSnapshot();
+      expect(afterFlush.droppedFramesDelta).toBeGreaterThanOrEqual(80);
+
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      const sent = transport.sentFrames.length;
+      const feedbackMsg = decodeClientControlFrame(
+        transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+      );
+      expect(feedbackMsg.type).toBe("PLAYBACK_FEEDBACK");
+      // 保持された最新 GOP（スロット + 圧縮層）は LIVE キューへ継承されるが、深さは構造的上限内。
+      expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeLessThan(4_000);
+      controller.dispose();
     });
   });
   describe("Spec 04 AC-14 音声先走り保持と stale 一括破棄", () => {

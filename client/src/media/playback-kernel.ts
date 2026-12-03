@@ -28,6 +28,7 @@ export interface PlaybackRuntimeKernel {
   noteDroppedFrames(count: number): void;
   setAvDriftMs(driftMs: number): void;
   targetFps(): number;
+  targetBufferMs(): number;
   setStreamingState(state: StreamingState): void;
   syncStreamingStateEpoch(newStreamEpoch: number): void;
   resetPipelinesForEpoch(newStreamEpoch: number): void;

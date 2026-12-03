@@ -1,4 +1,4 @@
-import { CATCHUP_FLOW_CONSTANTS, STREAM_BOUNDS } from "@tesroid/shared";
+import { CATCHUP_FLOW_CONSTANTS } from "@tesroid/shared";
 import type { VideoFrameLike } from "./ports.js";
 
 export interface QueuedVideoFrame {
@@ -127,16 +127,6 @@ abstract class BaseVideoFrameQueue {
     safeCloseFrame(oldest.item.frame);
     this.evictedCount += 1;
   }
-
-  // 先頭 GOP の次キーフレーム境界（自己を除く最初の key）の添字。未着なら -1。
-  protected findNextKeyBoundaryIndex(): number {
-    for (let i = 1; i < this.entries.length; i += 1) {
-      if (this.entries[i]?.item.isKeyframe) {
-        return i;
-      }
-    }
-    return -1;
-  }
 }
 
 export class LiveVideoQueue extends BaseVideoFrameQueue {
@@ -161,53 +151,25 @@ export class LiveVideoQueue extends BaseVideoFrameQueue {
 }
 
 export class CatchupVideoQueue extends BaseVideoFrameQueue {
-  private readonly maxBytes: number;
-  private readonly maxDurationMs: number;
+  private readonly maxFrames: number;
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
-  constructor(
-    maxBytes: number = CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes,
-    maxDurationMs: number = STREAM_BOUNDS.targetBufferMs.max,
-  ) {
+  // byte/duration 上限管理は pre-decode 層へ移管済み（Plan 003 D4）。本層はフレーム数上限のみの浅い描画スロット。
+  constructor(maxFrames: number = CATCHUP_FLOW_CONSTANTS.renderSlotMaxFrames) {
     super();
-    this.maxBytes =
-      Number.isFinite(maxBytes) && maxBytes > 0
-        ? Math.round(maxBytes)
-        : CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes;
-    this.maxDurationMs =
-      Number.isFinite(maxDurationMs) && maxDurationMs > 0
-        ? Math.round(maxDurationMs)
-        : STREAM_BOUNDS.targetBufferMs.max;
+    this.maxFrames =
+      Number.isInteger(maxFrames) && maxFrames >= 1
+        ? maxFrames
+        : CATCHUP_FLOW_CONSTANTS.renderSlotMaxFrames;
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   push(item: QueuedVideoFrame): void {
     const bytes = estimateFrameBytes(item.frame);
-    if (bytes > this.maxBytes) {
-      safeCloseFrame(item.frame);
-      this.evictedCount += 1;
-      return;
-    }
-
     this.entries.push({ item, bytes });
     this.estimatedBytes += bytes;
-
-    // 破棄は必ず次のキーフレーム境界までの GOP 単位。キーフレーム未着の超過は到達まで待機する（仕様 04 AC-13）。
-    while (this.entries.length > 0) {
-      const overBytes = this.estimatedBytes > this.maxBytes;
-      const overDuration =
-        this.entries.length > 1 &&
-        computeQueueBufferedMs(this.entries.map((entry) => entry.item)) > this.maxDurationMs;
-      if (!overBytes && !overDuration) {
-        break;
-      }
-      const boundary = this.findNextKeyBoundaryIndex();
-      if (boundary === -1) {
-        break;
-      }
-      for (let i = 0; i < boundary; i += 1) {
-        this.evictHead();
-      }
+    while (this.entries.length > this.maxFrames) {
+      this.evictHead();
     }
   }
 
