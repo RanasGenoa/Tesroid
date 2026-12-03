@@ -3,11 +3,13 @@
 // commitTransition へ SESSION_ACTIVATED / CATCHUP_DRAINED を投入する。
 import {
   CATCHUP_FLOW_CONSTANTS,
+  calculateCatchupBacklogTrimCount,
+  evaluateCatchupFlowGate,
   isCurrentStreamEpoch,
+  resolveCatchupFlowAnchorPtsUs,
   shouldSuppressMediaSend,
   transitionStreamingState,
 } from "@tesroid/shared";
-import type { Clock } from "../../infra/index.js";
 import type { SessionConnectionId, SessionServicePort } from "../session/ports.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import type { CatchupPacer } from "./catchup-pacer.js";
@@ -17,13 +19,11 @@ import type { ControllerCore } from "./streaming-kernel.js";
 
 export interface JoinCatchupDeps {
   readonly core: ControllerCore;
-  readonly clock: Clock;
   readonly settings: SettingsRepository;
   readonly session: SessionServicePort;
   readonly ringBuffer: MediaRingBuffer;
   readonly catchupPacer: CatchupPacer;
   readonly lifecycle: StreamingLifecyclePort;
-  readonly idleToBufferMs: number;
 }
 
 export class JoinCatchup {
@@ -78,13 +78,12 @@ export class JoinCatchup {
     }
 
     this.sendCurrentConfigsToPrimary(sessionRecord.transport, streamEpoch);
+    // 一時切断からの再参加では切断前の古い滞留スナップショットを破棄して 0 から評価する（仕様 03 §2.4）。
+    this.deps.core.clearClientBufferSnapshot();
 
-    const lastInteractionAtMs = this.deps.core.lastInteractionAtMs();
-    const isIdle =
-      lastInteractionAtMs === null ||
-      this.deps.clock.nowMs() - lastInteractionAtMs > this.deps.idleToBufferMs;
+    // 継続引き継ぎ（lastAckPtsUs 保持）ではアイドル条件に関わらず resume catchup を発火する（仕様 03 §2.4 / AC-21）。
     const catchupEntries =
-      lastAckPtsUs !== null && isIdle
+      lastAckPtsUs !== null
         ? this.deps.ringBuffer
             .sliceFromKeyframe(lastAckPtsUs, CATCHUP_FLOW_CONSTANTS.keyframeLookbackMaxMs)
             .filter((entry) => entry.streamEpoch === streamEpoch)
@@ -92,12 +91,15 @@ export class JoinCatchup {
 
     if (catchupEntries.length > 0 && catchupEntries[0] !== undefined) {
       const targetBufferMs = this.deps.settings.getCurrent().stream.targetBufferMs;
+      // resumePtsUs は head 間引き後の先頭キーフレーム PTS（再開アンカー）とする。
+      const trimCount = calculateCatchupBacklogTrimCount(catchupEntries, targetBufferMs);
+      const resumeHead = catchupEntries[trimCount] ?? catchupEntries[0];
       this.deps.core.commit({
         type: "SESSION_ACTIVATED",
         streamEpoch,
         resumeCatchup: {
           targetBufferMs,
-          resumePtsUs: Number(catchupEntries[0].ptsUs),
+          resumePtsUs: Number(resumeHead.ptsUs),
         },
       });
       this.startCatchupDrain(catchupEntries, targetBufferMs);
@@ -147,16 +149,24 @@ export class JoinCatchup {
         }
 
         const confirmedPtsUs = this.deps.session.getPrimaryConfirmedPtsUs(state.streamEpoch);
+        const anchorPtsUs = resolveCatchupFlowAnchorPtsUs(
+          confirmedPtsUs,
+          this.deps.catchupPacer.getFlowAnchorPtsUs(),
+        );
         const clientBuffers = this.deps.core.clientBufferSnapshot(state.streamEpoch);
-        if (confirmedPtsUs !== null && clientBuffers !== null) {
-          const aheadPtsMs = (Number(entry.ptsUs) - Number(confirmedPtsUs)) / 1_000;
-          const clientBufferedMs = Math.max(
-            clientBuffers.videoBufferedMs,
-            clientBuffers.audioBufferedMs,
-          );
-          if (Math.max(aheadPtsMs, clientBufferedMs) > profile.effectiveWindowMs) {
-            return false;
-          }
+        const clientBufferedMs =
+          clientBuffers === null
+            ? null
+            : Math.max(clientBuffers.videoBufferedMs, clientBuffers.audioBufferedMs);
+        if (
+          !evaluateCatchupFlowGate({
+            entryPtsUs: entry.ptsUs,
+            anchorPtsUs,
+            clientBufferedMs,
+            effectiveWindowMs: profile.effectiveWindowMs,
+          })
+        ) {
+          return false;
         }
 
         primary.transport.sendBinary(entry.frameBytes);

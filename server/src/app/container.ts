@@ -229,7 +229,6 @@ export function createAppContainer(
           await coordinatorRef?.requestInteractiveEpochReset(atMs);
         },
       },
-      idleToBufferSeconds: env.idleToBufferSeconds,
     });
 
   let powerServiceRef: PowerService | undefined;

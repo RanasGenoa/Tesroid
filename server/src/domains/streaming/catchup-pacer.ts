@@ -1,6 +1,7 @@
 import {
   CATCHUP_FLOW_CONSTANTS,
   type CatchupFlowProfile,
+  calculateCatchupBacklogTrimCount,
   calculateCatchupFlowProfile,
 } from "@tesroid/shared";
 import type { Clock, TimerHandle } from "../../infra/index.js";
@@ -25,6 +26,8 @@ export class CatchupPacer {
   private drainRate = 1;
   private consecutiveStalls = 0;
   private lastSample: CatchupDrainSample | null = null;
+  // head 間引きで先頭 PTS が確認済み PTS より前方へ移動した際の実効基準点（仕様 03 §2.4 再開アンカー）。
+  private flowAnchorPtsUs: bigint | null = null;
   private pumpTimer: TimerHandle | null = null;
   private onEmit: ((entry: BufferedMediaEntry) => boolean) | null = null;
   private onDrained: (() => void) | null = null;
@@ -55,6 +58,8 @@ export class CatchupPacer {
       this.finishDrain();
       return;
     }
+    // 間引き後の先頭 PTS を再開アンカーの初期値とする（keyframeLookback 前方選択でもデッドロックしない）。
+    this.flowAnchorPtsUs = this.queue[0]?.ptsUs ?? null;
     this.pump();
   }
 
@@ -117,8 +122,14 @@ export class CatchupPacer {
     this.drainRate = 1;
     this.consecutiveStalls = 0;
     this.lastSample = null;
+    this.flowAnchorPtsUs = null;
     this.onEmit = null;
     this.onDrained = null;
+  }
+
+  // Spec: docs/specs/03-streaming-transport.md#2.4
+  getFlowAnchorPtsUs(): bigint | null {
+    return this.flowAnchorPtsUs;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.4
@@ -197,46 +208,15 @@ export class CatchupPacer {
   }
 
   private trimExcessBacklog(): void {
-    const maxDurationUs = BigInt(Math.max(2 * this.targetBufferMs, 30_000)) * 1_000n;
-    while (this.queue.length > 0) {
-      const oldest = this.queue[0];
-      const latest = this.queue[this.queue.length - 1];
-      const overFrameCap = this.queue.length > CATCHUP_FLOW_CONSTANTS.maxQueueFrames;
-      const overDuration =
-        oldest !== undefined && latest !== undefined && latest.ptsUs - oldest.ptsUs > maxDurationUs;
-
-      if (!overFrameCap && !overDuration) {
-        break;
-      }
-
-      let firstKeyframeIndex = -1;
-      let secondKeyframeIndex = -1;
-      for (let i = 0; i < this.queue.length; i += 1) {
-        const entry = this.queue[i];
-        if (entry === undefined || entry.mediaType !== "video" || !entry.isKeyframe) {
-          continue;
-        }
-        if (firstKeyframeIndex === -1) {
-          firstKeyframeIndex = i;
-        } else {
-          secondKeyframeIndex = i;
-          break;
-        }
-      }
-
-      if (secondKeyframeIndex !== -1) {
-        this.queue.splice(0, secondKeyframeIndex);
-        continue;
-      }
-      if (firstKeyframeIndex > 0) {
-        this.queue.splice(0, firstKeyframeIndex);
-        continue;
-      }
-      if (overFrameCap) {
-        this.queue.shift();
-        continue;
-      }
-      break;
+    const dropCount = calculateCatchupBacklogTrimCount(this.queue, this.targetBufferMs);
+    if (dropCount === 0) {
+      return;
     }
+    this.queue.splice(0, dropCount);
+    // 追加間引きでは再開アンカーを新先頭へ前進させ、PTS ジャンプ直後の進捗レート誤跳ねを防ぐ。
+    if (this.flowAnchorPtsUs !== null) {
+      this.flowAnchorPtsUs = this.queue[0]?.ptsUs ?? null;
+    }
+    this.lastSample = null;
   }
 }

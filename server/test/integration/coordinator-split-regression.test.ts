@@ -36,7 +36,6 @@ function makeEnv(dataDir: string): ServerEnvConfig {
     bufferHoldExpireMinutes: SERVER_ENV_DEFAULTS.bufferHoldExpireMinutes,
     playbackBufferSeconds: SERVER_ENV_DEFAULTS.playbackBufferSeconds,
     playbackBufferMaxBytes: SERVER_ENV_DEFAULTS.playbackBufferMaxBytes,
-    idleToBufferSeconds: SERVER_ENV_DEFAULTS.idleToBufferSeconds,
   };
 }
 
