@@ -1,0 +1,105 @@
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export interface EncodedVideoPacket {
+  readonly streamEpoch: number;
+  readonly ptsUs: number;
+  readonly isKeyframe: boolean;
+  readonly payload: Uint8Array;
+  readonly byteLength: number;
+}
+
+export interface CatchupBudget {
+  readonly maxBytes: number;
+  readonly maxDepthMs: number;
+}
+
+// 飽和時の受理ゲート。閉鎖後はキーフレーム到達 + 空きが生じるまで全パケットを破棄する（H.264 参照整合性の担保）。
+export interface LiveGateState {
+  readonly accepting: boolean;
+}
+
+export const LIVE_GATE_OPEN: LiveGateState = { accepting: true };
+
+export type LiveIntakeDecision = "enqueue" | "evict_then_enqueue" | "drop";
+
+export function compressedSpanMs(packets: readonly EncodedVideoPacket[]): number {
+  const first = packets[0];
+  const last = packets[packets.length - 1];
+  if (first === undefined || last === undefined || packets.length < 2) {
+    return 0;
+  }
+  return Math.max(0, (last.ptsUs - first.ptsUs) / 1000);
+}
+
+export function compressedByteLength(packets: readonly EncodedVideoPacket[]): number {
+  let total = 0;
+  for (const packet of packets) {
+    total += packet.byteLength;
+  }
+  return total;
+}
+
+// 先頭からの破棄単位が GOP として完結する添字（自己を除く最初の key）。未着なら -1。
+function firstKeyBoundaryIndex(packets: readonly EncodedVideoPacket[]): number {
+  for (let i = 1; i < packets.length; i += 1) {
+    if (packets[i]?.isKeyframe) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// 破棄は必ずキーフレーム境界の GOP 単位のみ。キーフレーム未着の超過は到達まで待機する（仕様 04 AC-13）。
+export function enforceCatchupBudget(
+  packets: readonly EncodedVideoPacket[],
+  budget: CatchupBudget,
+): { dropCount: number } {
+  let dropped = 0;
+  while (dropped < packets.length) {
+    const view = packets.slice(dropped);
+    const overBytes = compressedByteLength(view) > budget.maxBytes;
+    const overDepth = compressedSpanMs(view) > budget.maxDepthMs;
+    if (!overBytes && !overDepth) {
+      break;
+    }
+    const boundary = firstKeyBoundaryIndex(view);
+    if (boundary < 0) {
+      break;
+    }
+    dropped += boundary;
+  }
+  return { dropCount: dropped };
+}
+
+// live-jump flush の切点。キーが存在しない蓄積は全破棄（-1）。
+export function liveJumpKeepIndex(packets: readonly EncodedVideoPacket[]): number {
+  for (let i = packets.length - 1; i >= 0; i -= 1) {
+    if (packets[i]?.isKeyframe) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function decideLiveIntake(input: {
+  gate: LiveGateState;
+  backlog: readonly EncodedVideoPacket[];
+  decodeQueueSize: number;
+  limitFrames: number;
+  incoming: Pick<EncodedVideoPacket, "ptsUs" | "isKeyframe">;
+}): { decision: LiveIntakeDecision; nextGate: LiveGateState } {
+  const depth = input.backlog.length + input.decodeQueueSize;
+  if (input.gate.accepting) {
+    if (depth < input.limitFrames) {
+      return { decision: "enqueue", nextGate: input.gate };
+    }
+    // 未投入の完全 GOP を捨てることで総投入深度上限と GOP 構造を両立させる（仕様 04 AC-21）。
+    if (firstKeyBoundaryIndex(input.backlog) > 0) {
+      return { decision: "evict_then_enqueue", nextGate: input.gate };
+    }
+    return { decision: "drop", nextGate: { accepting: false } };
+  }
+  if (input.incoming.isKeyframe && depth < input.limitFrames) {
+    return { decision: "enqueue", nextGate: { accepting: true } };
+  }
+  return { decision: "drop", nextGate: input.gate };
+}

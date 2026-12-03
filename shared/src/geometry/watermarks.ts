@@ -39,6 +39,23 @@ export const BUFFER_HOLD_CONSTANTS = {
   minExpireMinutes: 1,
 } as const;
 
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export const VIDEO_FEED_DEPTH_CONSTANTS = {
+  minFrames: 14,
+  maxFrames: 24,
+  fpsDivisor: 3,
+  errorRecoveryDelayMs: 150,
+} as const;
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export function calculateVideoFeedDepthLimit(targetFps: number): number {
+  if (!Number.isFinite(targetFps) || targetFps <= 0) {
+    return VIDEO_FEED_DEPTH_CONSTANTS.minFrames;
+  }
+  const scaled = Math.round(targetFps / VIDEO_FEED_DEPTH_CONSTANTS.fpsDivisor);
+  return clamp(scaled, VIDEO_FEED_DEPTH_CONSTANTS.minFrames, VIDEO_FEED_DEPTH_CONSTANTS.maxFrames);
+}
+
 export interface LiveWatermarks {
   readonly highWaterBytes: number;
   readonly lowWaterBytes: number;
