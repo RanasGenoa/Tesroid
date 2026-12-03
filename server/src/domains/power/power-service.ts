@@ -5,7 +5,7 @@ import {
   type PowerState,
   type PowerStatusSnapshot,
 } from "@tesroid/shared";
-import type { Clock } from "../../infra/index.js";
+import type { Clock, StructuredLogger } from "../../infra/index.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import type {
   HoldExitReason,
@@ -28,6 +28,7 @@ export interface PowerServiceDeps {
   readonly session: PowerSessionPort;
   readonly timers: PowerTimers;
   readonly holdExpireMinutes: number;
+  readonly logger: StructuredLogger;
 }
 
 function clampHoldExpireMs(holdExpireMinutes: number): number {
@@ -168,8 +169,12 @@ export class PowerService implements PowerControllerPort {
   }
 
   private setState(nextState: PowerState): void {
+    const prevState = this.state;
     this.state = nextState;
     this.updatedAtMs = this.deps.clock.nowMs();
+    if (nextState !== prevState) {
+      this.deps.logger.info("power_transition", { from: prevState, to: nextState });
+    }
   }
 
   private applyFsm(event: PowerTransitionEvent): boolean {

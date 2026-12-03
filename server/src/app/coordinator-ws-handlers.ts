@@ -28,7 +28,7 @@ import type {
 } from "../domains/session/ports.js";
 import type { SettingsRepository } from "../domains/settings/ports.js";
 import type { StreamingControlPort } from "../domains/streaming/ports.js";
-import type { Clock } from "../infra/index.js";
+import type { Clock, StructuredLogger } from "../infra/index.js";
 
 export interface WsHandlersDeps {
   readonly clock: Clock;
@@ -38,6 +38,7 @@ export interface WsHandlersDeps {
   readonly streaming: StreamingControlPort;
   readonly power: PowerControllerPort;
   readonly telemetry: TelemetryServicePort;
+  readonly logger: StructuredLogger;
   /** RESIZE フレームの寸法保持・デバウンス（ResizeController へ委譲、裁定 4）。 */
   recordViewport(width: number, height: number, dprX100: number): void;
   alignViewport(width: number, height: number, dprX100: number, maxSize: number): AlignedDimensions;
@@ -168,7 +169,10 @@ export class WsHandlers {
   handleClose(connectionId: SessionConnectionId, closeCode: number): void {
     this.pendingTransports.delete(connectionId);
     this.authInFlight.delete(connectionId);
-    if (this.deps.session.getSession(connectionId) === null) {
+    const closingSession = this.deps.session.getSession(connectionId);
+    // Spec: docs/specs/08-observability.md#2.3 — 未認証ソケットの切断も区別して記録する（P5-B 切り分け）。
+    this.deps.logger.info("ws_close", { closeCode, authenticated: closingSession !== null });
+    if (closingSession === null) {
       return;
     }
     const outcome = this.deps.session.handleDisconnect(connectionId, closeCode);
@@ -266,6 +270,13 @@ export class WsHandlers {
       }
 
       if (!outcome.ok) {
+        // Spec: docs/specs/08-observability.md#2.3 — 生 PIN・トークンは fields に含めない（kind と reason のみ）。
+        this.deps.logger.info("ws_auth_lifecycle", {
+          kind: authPayload.kind,
+          ok: false,
+          reason: outcome.reason ?? null,
+          closeCode: outcome.closeCode ?? null,
+        });
         if (outcome.closeCode !== WS_CLOSE_CODE.SESSION_CONFLICT) {
           transport.sendBinary(
             encodeServerControlFrame({
@@ -305,6 +316,12 @@ export class WsHandlers {
         !outcome.requiresDualEncoderReset &&
         outcome.displacedSessionId === undefined;
       const connectMode: PrimaryConnectMode = preserveBufferHold ? "RECONNECT" : "NEW_SESSION";
+      this.deps.logger.info("ws_auth_lifecycle", {
+        kind: authPayload.kind,
+        ok: true,
+        role: outcome.session.role,
+        connectMode,
+      });
 
       if (isPrimaryAuthorityRole) {
         await this.deps.power.onPrimaryConnected(connectMode);

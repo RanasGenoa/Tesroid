@@ -10,6 +10,7 @@ import {
   transitionPowerState,
 } from "../../src/domains/power/index.js";
 import { SettingsService } from "../../src/domains/settings/index.js";
+import { NoopStructuredLogger } from "../../src/infra/logger.js";
 import { FakeAtomicJsonStore, FakeClock } from "../helpers/fakes.js";
 
 function createPowerPortFakes() {
@@ -211,6 +212,7 @@ async function createPowerHarness(options?: {
     session: fakes.session,
     timers,
     holdExpireMinutes: options?.holdExpireMinutes ?? 10,
+    logger: new NoopStructuredLogger(),
   });
   serviceRef = service;
 

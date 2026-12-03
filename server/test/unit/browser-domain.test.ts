@@ -32,6 +32,7 @@ import type {
   PowerStreamingPort,
 } from "../../src/domains/power/ports.js";
 import { SettingsService } from "../../src/domains/settings/settings-service.js";
+import { NoopStructuredLogger } from "../../src/infra/logger.js";
 import { NodeProcessTreeController, parseProcessListOutput } from "../../src/infra/process.js";
 import {
   FakeAtomicJsonStore,
@@ -1514,6 +1515,7 @@ describe("server/domains/browser (Spec 06)", () => {
         session: sessionPort,
         timers,
         holdExpireMinutes: 10,
+        logger: new NoopStructuredLogger(),
       });
       powerRef = power;
 
