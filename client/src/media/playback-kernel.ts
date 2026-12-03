@@ -4,6 +4,7 @@ import type { AudioPlayerPipeline } from "./audio-player.js";
 import type { StreamEpochGate } from "./epoch-gate.js";
 import type { CatchupVideoQueue, LiveVideoQueue } from "./frame-queues.js";
 import type { PlaybackControllerDeps } from "./playback-controller.js";
+import type { PreDecodePacketQueue } from "./pre-decode-queue.js";
 import type { MasterSyncClock } from "./sync-clock.js";
 import type { Canvas2DRenderer, VideoDecoderPipeline } from "./video-decoder.js";
 
@@ -19,6 +20,7 @@ export interface PlaybackRuntimeKernel {
   liveQueue(): LiveVideoQueue;
   catchupQueue(): CatchupVideoQueue;
   videoDecoder(): VideoDecoderPipeline;
+  preDecodeQueue(): PreDecodePacketQueue;
   syncClock(): MasterSyncClock;
   audioPlayer(): AudioPlayerPipeline;
   epochGate(): StreamEpochGate;

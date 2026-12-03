@@ -34,14 +34,24 @@ export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): vo
     k.syncClock().recordVideoArrival(k.clock().nowMs(), audioRunning);
 
     const isKeyframe = (frame.flags & VIDEO_FLAG.KEYFRAME) !== 0;
-    const maxQueue = k.videoDecoder().getMaxQueueLimit(k.targetFps());
-    if (!isKeyframe && k.videoDecoder().getDecodeQueueSize() >= maxQueue) {
-      k.noteDroppedFrames(1);
-      k.epochGate().reset();
-      return;
+    // 入口ゲート（epoch → CONFIG 即時適用 → キーフレームゲート）を通過した圧縮パケットは、
+    // 視聴状態にかかわらず pre-decode 集約経由でのみデコーダへ供給する（Plan 003 D3・D5）。
+    const queueKind = selectQueueKind(k.currentStreamingState());
+    const mode = queueKind === "CATCHUP" ? "passthrough" : "live_bound";
+    const { dropped } = k.preDecodeQueue().enqueue(
+      {
+        streamEpoch: frame.streamEpoch,
+        ptsUs: Number(frame.ptsUs),
+        isKeyframe,
+        payload: frame.payload,
+        byteLength: frame.payload.byteLength,
+      },
+      mode,
+      k.videoDecoder().getMaxQueueLimit(k.targetFps()),
+    );
+    if (dropped > 0) {
+      k.noteDroppedFrames(dropped);
     }
-
-    k.videoDecoder().decode(frame.payload, Number(frame.ptsUs), isKeyframe, frame.streamEpoch);
     return;
   }
 

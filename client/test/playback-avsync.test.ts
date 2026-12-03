@@ -651,7 +651,8 @@ describe("client/media (Spec 04)", () => {
       expect(canvas.drawnTimestamps).toEqual([]);
       expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(true);
 
-      // Keyframe unlocks delta decoding; decode queue overflow drops delta & resets keyframe gate without losing activeEpoch.
+      // Keyframe unlocks delta decoding; decode queue saturation drops the delta at the pre-decode
+      // GOP-safe gate and re-arms for the next keyframe without touching the epoch keyframe gate.
       controller.handleMediaFrame(makeVideoFrame(1, 66_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
       expect(canvas.drawnTimestamps).toEqual([66_666]);
       expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(false);
@@ -660,7 +661,7 @@ describe("client/media (Spec 04)", () => {
       controller.handleMediaFrame(makeVideoFrame(1, 100_000, VIDEO_FLAG.AVCC));
       videoFactory.simulatedQueueSize = 0;
       const overflowSnap = controller.getStatsSnapshot();
-      expect(overflowSnap.waitingForKeyframe).toBe(true);
+      expect(overflowSnap.waitingForKeyframe).toBe(false);
       expect(overflowSnap.droppedFramesDelta).toBe(1);
 
       // Subsequent delta in epoch 1 is blocked until next keyframe, and epoch 0 stale frames stay rejected.
