@@ -52,7 +52,7 @@ export class AudioPlayerPipeline {
   private readonly decoder: AudioDecoderSubsystem;
   private readonly observer: Pick<PlaybackObserverPort, "emitTelemetry"> | undefined;
 
-  // スライスへ渡す狭い context（private 結線限定。集約ルートの公開 API は 13 メソッドのまま）。
+  // スライスへ渡す狭い context（private 結線限定。集約ルートの公開 API は必要最小限のまま）。
   private readonly schedCtx: AudioSchedulingContext = {
     clock: () => this.clockImpl,
     lifecycle: () => this.scheduler.state(),
@@ -185,6 +185,14 @@ export class AudioPlayerPipeline {
       this.scheduler.releaseHoldManually();
       this.scheduler.drain();
     }
+  }
+
+  // Spec: docs/specs/04-client-playback-avsync.md#2.2 (AC-22)
+  jumpToLive(jumpTargetPtsUs: number): void {
+    if (!Number.isFinite(jumpTargetPtsUs)) {
+      return;
+    }
+    this.scheduler.jumpToLive(jumpTargetPtsUs);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
