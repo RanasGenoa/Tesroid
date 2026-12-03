@@ -273,6 +273,7 @@ export class PowerService implements PowerControllerPort {
 
     this.deps.streaming.clearBufferAndQueues();
     this.deps.session.clearPrimaryFeedback();
+    this.deps.session.clearSessionContinuationToken();
     this.deps.streaming.onPowerSleep();
     this.setState(transition.nextState);
 

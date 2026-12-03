@@ -300,7 +300,7 @@ export class WsHandlers {
         outcome.session.role === "PRIMARY" || outcome.session.role === "ACTING_PRIMARY";
       // 裁定 3: preserveBufferHold / PrimaryConnectMode 判定は transport 配線と密着するため app に残留。
       const preserveBufferHold =
-        authPayload.kind === "TOKEN" &&
+        (authPayload.kind === "TOKEN" || outcome.sessionContinued === true) &&
         isPrimaryAuthorityRole &&
         !outcome.requiresDualEncoderReset &&
         outcome.displacedSessionId === undefined;

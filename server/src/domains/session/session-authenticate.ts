@@ -1,5 +1,6 @@
 import {
   encodeServerControlFrame,
+  evaluateSessionContinuation,
   isValidPin,
   type SessionRole,
   WS_CLOSE_CODE,
@@ -58,6 +59,13 @@ export async function authenticatePrimaryPin(
     token = result.token;
   }
 
+  // 継続判定はリロード猶予キャンセル前のセッション状態から行う（仕様 02 §2.2）。
+  const continuationDecision = evaluateSessionContinuation({
+    hasConnectedPrimaryAuthority: k.deps.registry.getPrimaryAuthority() !== null,
+    isReloadGraceActive: k.deps.registry.isReloadGraceActive(),
+    sessionContinuationTokenHeld: k.activePrimaryToken() !== null,
+  });
+
   k.deps.registry.cancelReloadGrace();
   const pendingToken = k.pendingGracePrimaryToken();
   if (pendingToken !== null) {
@@ -91,8 +99,14 @@ export async function authenticatePrimaryPin(
     }
   }
 
+  let sessionContinued = false;
   const activeToken = k.activePrimaryToken();
-  if (activeToken !== null && activeToken !== token) {
+  if (continuationDecision === "CONTINUE" && activeToken !== null) {
+    // 発行済みトークンをそのまま新接続へ引き継ぎ、この PIN 認証で新規発行されたトークンは破棄する（仕様 02 §2.2）。
+    k.deps.auth.revokeToken(token);
+    token = activeToken;
+    sessionContinued = true;
+  } else if (activeToken !== null && activeToken !== token) {
     k.revokeAndForgetToken(activeToken);
   }
 
@@ -106,7 +120,9 @@ export async function authenticatePrimaryPin(
   k.deps.registry.register(session);
   k.setActivePrimaryToken(token);
   k.setTokenLastRole(token, "PRIMARY");
-  k.deps.registry.clearPrimaryFeedback();
+  if (!sessionContinued) {
+    k.deps.registry.clearPrimaryFeedback();
+  }
 
   return {
     ok: true,
@@ -114,6 +130,7 @@ export async function authenticatePrimaryPin(
     displacedSessionId,
     demotedActingPrimaryId,
     requiresDualEncoderReset,
+    sessionContinued,
   };
 }
 
@@ -189,7 +206,6 @@ export async function authenticateToken(
   const sameTokenSessions = k.deps.registry.findByToken(token);
   if (sameTokenSessions.length > 0) {
     const inheritedRole = sameTokenSessions[0]?.role ?? tokenRecord.role;
-    const displacedSessionId = sameTokenSessions[0]?.id;
     for (const oldSession of sameTokenSessions) {
       k.deps.registry.remove(oldSession.id);
       oldSession.transport.close(
@@ -213,11 +229,12 @@ export async function authenticateToken(
     };
     k.deps.registry.register(session);
     k.setTokenLastRole(token, inheritedRole);
+    // 同一トークン置換（4000）は他セッション競合（4009）と異なり継続引き継ぎであり、resume supply を抑制しない（仕様 02 AC-11）。
     return {
       ok: true,
       session,
-      displacedSessionId,
       requiresDualEncoderReset: false,
+      sessionContinued: inheritedRole === "PRIMARY",
     };
   }
 

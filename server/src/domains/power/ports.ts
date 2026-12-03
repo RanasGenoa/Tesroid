@@ -34,6 +34,8 @@ export interface PowerSessionPort {
   demoteAllStreamingToStandby(streamEpoch: number): void;
   promoteStandbyToStreaming(streamEpoch: number): void;
   clearPrimaryFeedback(): void;
+  // スリープ移行でセッション継続引き継ぎを無効化する（仕様 02 AC-09: 自動スリープ移行後は新規切替）。
+  clearSessionContinuationToken(): void;
 }
 
 export type HoldExitReason = "DRAINED" | "INTERACTION" | "NEW_PRIMARY" | "LIVE_FALLBACK" | "RESET";

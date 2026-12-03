@@ -160,6 +160,7 @@ function createBoundarySessionFake(): {
       getAllSessions: () => [],
       recordPrimaryFeedback: () => {},
       clearPrimaryFeedback: () => {},
+      clearSessionContinuationToken: () => {},
       getPrimaryConfirmedPtsUs: () => null,
       getPrimarySyncMetadata: () => ({
         primaryRenderedPts: null,

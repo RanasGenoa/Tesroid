@@ -281,6 +281,11 @@ export class SessionService implements SessionServicePort {
     return this.deps.registry.getPrimaryAuthority() !== null;
   }
 
+  // Spec: docs/specs/02-session-multidisplay.md#5 (AC-09)
+  clearSessionContinuationToken(): void {
+    this.activePrimaryToken = null;
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   demoteAllStreamingToStandby(streamEpoch: number): void {
     const streaming = this.deps.registry.getStreamingSecondaries();
