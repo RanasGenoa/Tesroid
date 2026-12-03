@@ -97,9 +97,13 @@ export function handleDecodedVideoFrame(
     frame,
     receivedAtMs: k.clock().nowMs(),
   });
-  const evicted = activeQueue.consumeEvictedCount();
-  if (evicted > 0) {
-    k.noteDroppedFrames(evicted, "slot_evict");
+  const evictions = activeQueue.consumeEvictions();
+  if (evictions.count > 0) {
+    k.noteDroppedFrames(evictions.count, "slot_evict");
+    // 予定フレームが描画されずに除去された可能性があるため、増分連鎖をマスタクロック導出へ戻す（仕様 04 AC-24）。
+    if (evictions.maxPtsUs !== null) {
+      k.syncClock().invalidateRenderPlanUpTo(evictions.maxPtsUs);
+    }
   }
   k.runSyncStep();
 }

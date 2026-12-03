@@ -782,7 +782,7 @@ describe("client/media (Spec 04)", () => {
         });
       }
       expect(liveQueue.getMetrics().count).toBe(4);
-      expect(liveQueue.consumeEvictedCount()).toBe(3);
+      expect(liveQueue.consumeEvictions()).toEqual({ count: 3, maxPtsUs: 2 * 33_333 });
       expect(liveFrames.slice(0, 3).every((f) => f.closed)).toBe(true);
       liveQueue.clearAndCloseAll();
       expect(liveFrames.every((f) => f.closed)).toBe(true);
@@ -2366,5 +2366,68 @@ describe("仕様 08 AC-08 av_drift イベントの付帯診断フィールド", 
       expect(data).toHaveProperty(key);
     }
     controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-24 描画スロット eviction による計画無効化", () => {
+  it("仕様 04 AC-24: 予定フレームが非描画経路で除去されたら計画状態が無効化され、次評価はマスタクロック導出で再導出される", async () => {
+    const clock = new MasterSyncClock();
+    clock.updateLocalAudioClock(0, 0);
+    const first = clock.evaluateVideoFrame(100_000, 0);
+    expect(first.action).toBe("WAIT");
+    expect(clock.getDiagnostics(0).plannedLeadMs).not.toBeNull();
+
+    clock.invalidateRenderPlanUpTo(100_000);
+    expect(clock.getDiagnostics(0).plannedLeadMs).toBeNull();
+
+    // 再導出: マスタクロック基準（drift 43 ms はデッドゾーン内 → 補正なし）で予定が決まる。
+    const next = clock.evaluateVideoFrame(133_000, 90);
+    expect(next.action).toBe("WAIT");
+    expect(next.waitMs).toBeCloseTo(43, 6);
+    expect(clock.getDiagnostics(90).plannedLeadMs).not.toBeNull();
+
+    // 队列側の除去情報は PTS 上限を伴う（eviction は先頭から起きるため maxPtsUs で十分表現できる）。
+    const slot = new CatchupVideoQueue(2);
+    const pushFrame = (q: CatchupVideoQueue, ptsUs: number) => {
+      q.push({
+        streamEpoch: 1,
+        ptsUs,
+        isKeyframe: false,
+        frame: new TrackedVideoFrame(ptsUs, 640, 360, 33_333),
+        receivedAtMs: ptsUs / 1_000,
+      });
+    };
+    pushFrame(slot, 200_000);
+    pushFrame(slot, 233_000);
+    pushFrame(slot, 266_000);
+    const evictions = slot.consumeEvictions();
+    expect(evictions.count).toBe(1);
+    expect(evictions.maxPtsUs).toBe(200_000);
+
+    const clock2 = new MasterSyncClock();
+    clock2.updateLocalAudioClock(0, 0);
+    expect(clock2.evaluateVideoFrame(233_000, 0).action).toBe("WAIT");
+    clock2.invalidateRenderPlanUpTo((evictions.maxPtsUs as number) ?? 0);
+    // 除去されたのは予定より古いフレームのみ → 予定（233 ms 対象）は保持される。
+    expect(clock2.getDiagnostics(0).plannedLeadMs).not.toBeNull();
+  });
+});
+
+describe("仕様 04 AC-25 DROP_LATE 時の計画リセット対称性", () => {
+  it("仕様 04 AC-25: 音声アンカー前方移動で予定フレームが DROP_LATE になると計画は無効化され、次フレームは旧連鎖を継承せず即描画窓になる", async () => {
+    const clock = new MasterSyncClock();
+    clock.updateLocalAudioClock(0, 0);
+    const planned = clock.evaluateVideoFrame(100_000, 0);
+    expect(planned.action).toBe("WAIT");
+
+    // 音声レジューム相当: アンカーが前方へ飛ぶ（実機 P6-diag で観測された underrun→resume 状態）。
+    clock.updateLocalAudioClock(400_000, 50);
+    const dropped = clock.evaluateVideoFrame(100_000, 60);
+    expect(dropped.action).toBe("DROP_LATE");
+    expect(clock.getDiagnostics(60).plannedLeadMs).toBeNull();
+
+    // 旧計画（100 ms 台）へ PTS 差分 310 ms を継承なら WAIT ~350 ms。無効化済みなら即描画窓。
+    const next = clock.evaluateVideoFrame(410_000, 60);
+    expect(next.action).toBe("RENDER_NOW");
   });
 });
