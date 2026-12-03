@@ -93,3 +93,30 @@ describe("仕様 04 AC-21 PreDecodePacketQueue 総投入深度上限と GOP 安�
     expect(dropped).toBe(0);
   });
 });
+
+describe("仕様 04 AC-21 飽和受理ゲートのモード横断（live_bound ⇄ passthrough）", () => {
+  it("live_bound 飽和で閉じたゲートは passthrough でも GOP 安全を保ち、キーフレームで両モード共通に再開する", () => {
+    const port = new FakeFeedPort();
+    const queue = new PreDecodePacketQueue(port);
+
+    // live_bound を飽和させ、ゲートを閉じる（15 枚目デルタが破棄される）。
+    for (let i = 0; i < 15; i += 1) {
+      queue.enqueue(pkt(i * 33, i === 0), "live_bound", 14);
+    }
+
+    // 同一 epoch のまま CATCHUP（passthrough）へ遷移: 参照を欠く GOP 後続デルタは投入しない。
+    expect(queue.enqueue(pkt(500), "passthrough", 14).dropped).toBe(1);
+    // キーフレームで受理を再開し、その後のデルタは passthrough では上限非拘束で直投入される。
+    expect(queue.enqueue(pkt(533, true), "passthrough", 14).dropped).toBe(0);
+    expect(queue.enqueue(pkt(566), "passthrough", 14).dropped).toBe(0);
+    expect(port.fed.at(-2)?.isKeyframe).toBe(true);
+
+    // 同一 epoch で LIVE（live_bound）へ復帰: ゲートは既に開いており、正常デルタは誤破棄されない。
+    port.queueSize = 5;
+    let dropped = 0;
+    for (let i = 0; i < 8; i += 1) {
+      dropped += queue.enqueue(pkt(600 + i * 33), "live_bound", 14).dropped;
+    }
+    expect(dropped).toBe(0);
+  });
+});

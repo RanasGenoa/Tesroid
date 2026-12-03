@@ -33,6 +33,14 @@ export class PreDecodePacketQueue {
     limitFrames: number,
   ): { dropped: number } {
     if (mode === "passthrough") {
+      // 飽和で閉じた受理ゲートはモード横断で維持する。参照を欠く GOP のデルタを passthrough で
+      // 直投入するとデコード破綻するため、キーフレーム到達まで両モード共通で遮断する（AC-21）。
+      if (!this.gate.accepting) {
+        if (!packet.isKeyframe) {
+          return { dropped: 1 };
+        }
+        this.gate = LIVE_GATE_OPEN;
+      }
       this.feedPort.feed(packet);
       return { dropped: 0 };
     }
