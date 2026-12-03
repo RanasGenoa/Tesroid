@@ -1709,12 +1709,16 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       // 同一 epoch のまま LIVE 復帰（epoch リセット無しの FLUSH 経路）。
       const before = controller.getStatsSnapshot();
       expect(before.droppedFramesDelta).toBeGreaterThanOrEqual(0);
+      const decodedBeforeFlush = [...videoFactory.createdFrames];
       controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
       expect(controller.getStreamingState().kind).toBe("LIVE");
       // 圧縮層 live-jump: 最新キーフレームより前の滞留（≥8 GOP = 80 枚）が破棄として計上される。
-      // 旧実装（復号後キューのみ flush）では圧縮層のこの破棄は観測されない。
       const afterFlush = controller.getStatsSnapshot();
       expect(afterFlush.droppedFramesDelta).toBeGreaterThanOrEqual(80);
+      // 非リーク不変条件: 描画スロット内のデコード済み VideoFrame は FLUSH 直後に全て close され、
+      // catchupQueue に未解放で滞留しない。
+      expect(decodedBeforeFlush.length).toBeGreaterThan(0);
+      expect(decodedBeforeFlush.every((f) => f.closed)).toBe(true);
 
       clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
       const sent = transport.sentFrames.length;
@@ -1722,8 +1726,9 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
         transport.sentFrames[sent - 1] ?? new Uint8Array(0),
       );
       expect(feedbackMsg.type).toBe("PLAYBACK_FEEDBACK");
-      // 保持された最新 GOP（スロット + 圧縮層）は LIVE キューへ継承されるが、深さは構造的上限内。
-      expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeLessThan(4_000);
+      // 描画スロットの旧 GOP は LIVE へ継承されず、再生は圧縮層の最新キーフレームから再開する。
+      // 実効深度は保持 GOP（≤GOP 分）のみで、LIVE 中に VOD 型の大量滞留は発生しない（AC-21）。
+      expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeLessThan(1_000);
       controller.dispose();
     });
   });

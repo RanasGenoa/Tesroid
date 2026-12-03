@@ -64,7 +64,7 @@
 | `ENCODED_PACKET` | command | intake 入口ゲート（epoch→CONFIG→キーフレームゲート）受理 → pre-decode 投入（Plan 003） | `EncodedVideoPacket` | PreDecodePacketQueue（新） | 不可（デコード投入層の下位。共有 FSM は経由しない） |
 | `FEED_DECODER` | effect | 投入計画純関数 `planPreDecodeFeeds` の宣言的決定（Plan 003） | `ptsUs`, `isKeyframe` | 映像デコーダパイプライン | 不可 |
 | `PRE_DECODE_OVERFLOW` | event | 圧縮層の byte/duration 予算超過（Plan 003） | 超過 GOP 境界 | PreDecodePacketQueue | 不可（破棄は GOP 単位のみ、AC-13 改定） |
-| `LIVE_JUMP` | effect | 既存共有 FSM 効果 `FLUSH_CATCHUP_QUEUE` の実行シェル拡張。圧縮層 + 描画スロットの両層へ適用（Plan 003） | 最新 key `ptsUs` | PreDecodePacketQueue + 復号後キュー | 集約済（FSM のイベント・効果名は無変更、実行対象のみ拡張） |
+| `LIVE_JUMP` | effect | 既存共有 FSM 効果 `FLUSH_CATCHUP_QUEUE` の実行シェル拡張。圧縮層は最新キーフレームへジャンプ保持、復号後キューは目標より後方の全フレームを破棄（Plan 003・仕様 04 §2.1） | 最新 key `ptsUs` | PreDecodePacketQueue + 復号後キュー | 集約済（FSM のイベント・効果名は無変更、実行対象のみ拡張） |
 
 - 宣言的副作用（遷移関数が返し、薄いシェルだけが実行）: `RESUME_AUDIO_CONTEXT` / `SCHEDULE_CHUNK(whenSec, fadeIn)` / `STOP_ALL_SOURCES` / `CLEAR_PCM_QUEUE` / `DISCARD_STALE(resyncTargetUs)` / `ARM_HOLD_TIMER` / `CANCEL_HOLD_TIMER` / `REBUILD_DECODER` / `EMIT_TELEMETRY(underrun|resume|stale_drop)`。
 - `executeStreamingEffect` の既存 effects（`FLUSH_CATCHUP_QUEUE`, `ADVANCE_EPOCH_AND_RESET`, `ARM/CANCEL_INTERACTION_TIMER`, `BROADCAST_STATE` 等、`playback-controller.ts` L428-452）は変更しない。
