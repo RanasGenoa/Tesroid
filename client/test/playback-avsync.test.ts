@@ -2223,3 +2223,148 @@ describe("仕様 04 AC-19 映像フォールバック外挿の境界付き再ア
     expect(followUp.action).not.toBe("WAIT");
   });
 });
+
+describe("仕様 08 AC-07 破棄理由別内訳の計上一致", () => {
+  it("AC-07: drop_late / live_jump の理由別カウンタ合計が droppedFrames 総計と完全一致する", async () => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    let observerDropTotal = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        onFrameRendered: () => {},
+        onDroppedFrames: (count) => {
+          observerDropTotal += count;
+        },
+        onDecoderError: () => {},
+        emitTelemetry: () => {},
+        recordThrottledSync: () => {},
+      },
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    for (let i = 0; i < 5; i += 1) {
+      const flags = i === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC;
+      controller.handleMediaFrame(makeVideoFrame(1, i * 33_333, flags));
+      clock.advanceBy(10);
+    }
+    audioFactory.defaultFormat = "f32";
+    for (let i = 0; i < 50; i += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+    }
+
+    // 音声位置を 300 ms 先行させ、次フレーム評価で後方 DROP（-150 ms 超）を発火させる。
+    audioHarness.currentTimeSec = 0.5;
+    clock.advanceBy(50);
+    controller.handleMediaFrame(makeVideoFrame(1, 200_000, VIDEO_FLAG.AVCC));
+    await flushMicrotasks();
+
+    // live-jump flush（CATCHUP 経由の LIVE 復帰）で live_jump 内訳を発生させる。
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 1,
+      resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+    });
+    for (let i = 6; i < 66; i += 1) {
+      const key = i % 10 === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+    }
+    await flushMicrotasks();
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+
+    const breakdown = controller.getDropBreakdown();
+    expect(breakdown.drop_late).toBeGreaterThanOrEqual(1);
+    expect(breakdown.live_jump).toBeGreaterThanOrEqual(1);
+    const sum = Object.values(breakdown).reduce((acc, n) => acc + n, 0);
+    expect(sum).toBe(observerDropTotal);
+    controller.dispose();
+  });
+});
+
+describe("仕様 08 AC-08 av_drift イベントの付帯診断フィールド", () => {
+  it("AC-08: av_drift イベント data に action / streamingKind / slotCount / preDecodeCount / decodeQueueSize / sinceLastRenderMs / plannedLeadMs / drops が含まれる", async () => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const telemetry = new ClientTelemetryReporter({ transport, clock });
+    telemetry.setEnabled(true);
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        onFrameRendered: () => {},
+        onDroppedFrames: () => {},
+        onDecoderError: () => {},
+        emitTelemetry: (
+          category: TelemetryCategory,
+          event: string,
+          data?: Record<string, unknown>,
+        ) => telemetry.record(category, event, data),
+        recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+          telemetry.recordThrottledSync(event, data),
+      },
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    for (let i = 0; i < 5; i += 1) {
+      const flags = i === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC;
+      controller.handleMediaFrame(makeVideoFrame(1, i * 33_333, flags));
+      clock.advanceBy(10);
+    }
+    audioFactory.defaultFormat = "f32";
+    for (let i = 0; i < 50; i += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+    }
+    audioHarness.currentTimeSec = 0.5;
+    clock.advanceBy(50);
+    controller.handleMediaFrame(makeVideoFrame(1, 200_000, VIDEO_FLAG.AVCC));
+    clock.advanceBy(1_000);
+
+    const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
+    expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
+    const batch = decodeTelemetryFrame(
+      telemetryFrames[telemetryFrames.length - 1] ?? new Uint8Array(0),
+    );
+    const events = batch.events;
+    const avDrift = events.find((e) => e.event === "av_drift");
+    expect(avDrift).toBeDefined();
+    const data = avDrift?.data as Record<string, unknown>;
+    expect(data.action).toBe("DROP_LATE");
+    for (const key of [
+      "streamingKind",
+      "slotCount",
+      "preDecodeCount",
+      "decodeQueueSize",
+      "sinceLastRenderMs",
+      "plannedLeadMs",
+      "drops",
+    ]) {
+      expect(data).toHaveProperty(key);
+    }
+    controller.dispose();
+  });
+});

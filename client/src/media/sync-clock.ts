@@ -9,6 +9,14 @@ export interface FrameSyncEvaluation {
   readonly signedDriftMs: number;
 }
 
+// getDiagnostics が返す読み取り専用診断（同期計画の実態を P6-diag で切り分けるためだけの付帯情報）。
+export interface SyncClockDiagnostics {
+  readonly plannedLeadMs: number | null;
+  readonly plannedPtsUs: number | null;
+  readonly sinceLastRenderMs: number | null;
+  readonly masterSource: MasterClockSnapshot["source"];
+}
+
 export interface JitterState {
   readonly adaptiveDelayMs: number;
   readonly stallCushionMs: number;
@@ -285,6 +293,16 @@ export class MasterSyncClock {
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   computeSignedAvDriftMs(videoPtsUs: number, audioPtsUs: number): number {
     return (videoPtsUs - audioPtsUs) / 1_000;
+  }
+
+  // 同期計画の内部状態を読み取り専用で露出する（付帯診断のみ。制御経路は evaluateVideoFrame のまま）。
+  getDiagnostics(nowMs: number): SyncClockDiagnostics {
+    return {
+      plannedLeadMs: this.plannedRenderAtMs === null ? null : this.plannedRenderAtMs - nowMs,
+      plannedPtsUs: this.plannedPtsUs,
+      sinceLastRenderMs: this.lastRenderAtMs === null ? null : nowMs - this.lastRenderAtMs,
+      masterSource: this.getMasterClockSnapshot(nowMs).source,
+    };
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3

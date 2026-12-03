@@ -48,7 +48,7 @@ export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): vo
       derivePreDecodePolicy(k),
     );
     if (dropped > 0) {
-      k.noteDroppedFrames(dropped);
+      k.noteDroppedFrames(dropped, "pre_decode");
     }
     return;
   }
@@ -99,7 +99,7 @@ export function handleDecodedVideoFrame(
   });
   const evicted = activeQueue.consumeEvictedCount();
   if (evicted > 0) {
-    k.noteDroppedFrames(evicted);
+    k.noteDroppedFrames(evicted, "slot_evict");
   }
   k.runSyncStep();
 }

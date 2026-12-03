@@ -19,7 +19,11 @@ import { StreamEpochGate } from "./epoch-gate.js";
 import { CatchupVideoQueue, LiveVideoQueue } from "./frame-queues.js";
 import { cancelFeedbackTimer } from "./playback-feedback.js";
 import { handleDecodedVideoFrame, routeMediaFrame } from "./playback-frame-intake.js";
-import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
+import type {
+  DropBreakdownSnapshot,
+  DropReason,
+  PlaybackRuntimeKernel,
+} from "./playback-kernel.js";
 import { buildStatsSnapshot, pruneFpsWindow } from "./playback-stats.js";
 import {
   cancelInteractionTimer,
@@ -95,6 +99,13 @@ export class PlaybackController implements PlaybackControllerPort {
   private latestAvDriftMs = 0;
   private droppedFramesDelta = 0;
   private decoderErrorsDelta = 0;
+  private readonly dropBreakdown: Record<DropReason, number> = {
+    drop_late: 0,
+    slot_evict: 0,
+    pre_decode: 0,
+    direct_latest: 0,
+    live_jump: 0,
+  };
 
   private lastFeedbackAtMs: number | null = null;
   private lastFeedbackBufferMs = 0;
@@ -163,10 +174,12 @@ export class PlaybackController implements PlaybackControllerPort {
       audioPlayer: () => this.audioPlayer,
       epochGate: () => this.epochGate,
       renderer: () => this.renderer,
-      noteDroppedFrames: (count) => {
+      noteDroppedFrames: (count, reason) => {
         this.droppedFramesDelta += count;
+        this.dropBreakdown[reason] += count;
         this.deps.observer?.onDroppedFrames(count);
       },
+      snapshotDropBreakdown: () => ({ ...this.dropBreakdown }),
       setAvDriftMs: (driftMs) => {
         this.latestAvDriftMs = driftMs;
       },
@@ -322,6 +335,11 @@ export class PlaybackController implements PlaybackControllerPort {
   // Spec: docs/specs/08-observability.md#2.1
   getStatsSnapshot(): PlaybackStatsSnapshot {
     return buildStatsSnapshot(this.kernel);
+  }
+
+  // 層別破棄内訳（合計契約は droppedFramesDelta のまま不変、付帯診断のみ）。
+  getDropBreakdown(): DropBreakdownSnapshot {
+    return this.kernel.snapshotDropBreakdown();
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#3

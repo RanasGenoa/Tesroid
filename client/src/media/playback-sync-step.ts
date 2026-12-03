@@ -88,7 +88,7 @@ function stepDirectLowLatency(
       break;
     }
     safeCloseVideoFrame(older.frame);
-    k.noteDroppedFrames(1);
+    k.noteDroppedFrames(1, "direct_latest");
   }
 
   const latest = activeQueue.peek();
@@ -140,15 +140,24 @@ function stepMasterClockSync(
     const evaluation = k.syncClock().evaluateVideoFrame(head.ptsUs, nowMs);
     k.setAvDriftMs(evaluation.signedDriftMs);
     if (Math.abs(evaluation.signedDriftMs) >= OBSERVER_AV_DRIFT_TELEMETRY_MS) {
+      const diag = k.syncClock().getDiagnostics(nowMs);
       k.deps.observer?.recordThrottledSync("av_drift", {
         signedDriftMs: Math.round(evaluation.signedDriftMs),
+        action: evaluation.action,
+        streamingKind: k.currentStreamingState().kind,
+        slotCount: activeQueue.getMetrics().count,
+        preDecodeCount: k.preDecodeQueue().backlogSize(),
+        decodeQueueSize: k.videoDecoder().getDecodeQueueSize(),
+        sinceLastRenderMs: diag.sinceLastRenderMs,
+        plannedLeadMs: diag.plannedLeadMs,
+        drops: k.snapshotDropBreakdown(),
       });
     }
 
     if (evaluation.action === "DROP_LATE") {
       activeQueue.shift();
       safeCloseVideoFrame(head.frame);
-      k.noteDroppedFrames(1);
+      k.noteDroppedFrames(1, "drop_late");
       continue;
     }
 

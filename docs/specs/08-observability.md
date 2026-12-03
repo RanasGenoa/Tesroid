@@ -29,6 +29,8 @@
   - 既定は **無効（OFF）** とし、有効/無効フラグはサーバー設定に一元保存する（`localStorage` 不使用）。無効時はイベント記録・コンソールフック・フラッシュを行わずゼロオーバーヘッドとする。
   - 有効化時は `1,000 ms` 周期（キュー上限 `500` 件）で WS `0x15` チャンネルへ送信し、`console.warn` / `console.error` も再帰ガードおよび循環参照安全なシリアライズ付きで記録する。無効化時は停止前に最終イベント（`telemetry_disabled`）をフラッシュする。
   - 高頻度の同期微調整イベントは `500 ms` スロットル＋抑止件数カウンタで記録量を抑制する。
+  - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、および破棄内訳 `drops` を読み取り専用の付帯診断として含む。付帯診断は制御経路へ一切影響しない。
+  - クライアントの破棄計上は、既存の総計契約（`droppedFrames`）を不変に保ったまま、排他的な理由別内訳（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）を保持する。理由別カウンタの合計は常に総計と一致しなければならない。
 - **サーバー永続化 & ローテーション**:
   - セッション開始時はメモリ上で一意なセッション ID（`session-YYYYMMDD-HHMMSS-<ランダム>`）を発行するのみとし、**最初のイベントが実際に到着するまでディスク I/O を行わない（遅延ファイル作成）**。
   - 有効イベント検証: 非配列オブジェクトであり、文字列 `event` および許可種別（`av_sync`, `buffering`, `decoder`, `pacer`, `audio`, `network`, `log` — プロトコル型定義と完全整合）に一致するもののみ受理し、`sessionId` と `serverTimestamp` を付与してセッション単位の直列化書き込みキューで JSONL 追記する。
@@ -100,9 +102,18 @@
   - **Given** 記録用 `StructuredLogger` を注入したサーバー
   - **When** PIN 認証で ACTIVE 化し、客户端切断を行う
   - **Then** `ws_auth_lifecycle`（成功）・`power_transition` 遷移連鎖・`streaming_transition`（`STANDBY` 起点の遷移）・`ws_close` が 1 行 JSON イベントとして記録され、出力文字列に生 PIN・トークン文字列が一切含まれない。
+- **AC-07 (破棄理由別内訳の計上一致)**:
+  - **Given** 音声・映像ストリームが稼働中のクライアント再生エンジン
+  - **When** 音声先行による後方破棄（`drop_late`）と CATCHUP 経由 LIVE 復帰による `live_jump` 破棄を層別に発生させる
+  - **Then** 理由別カウンタ `drop_late` / `live_jump` が各 1 件以上であり、全理由の合計が観測者へ報告された破棄総計と完全一致する。
+- **AC-08 (av_drift イベントの付帯診断フィールド)**:
+  - **Given** テレメトリを有効化したクライアント
+  - **When** A/V ドリフトが検出閾値（150 ms）を超えて `av_drift` を発火させる
+  - **Then** イベント data に `signedDriftMs` のほか `action`・`streamingKind`・`slotCount`・`preDecodeCount`・`decodeQueueSize`・`sinceLastRenderMs`・`plannedLeadMs`・`drops` が含まれる。
 
 ---
 
 ## 6. 要確認事項
 
 - クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）は、実車の音声ぶつ切りと映像停止を切り分けるための暫定値である。収集イベント量と切り分け結果を受けて見直す。
+- 深い CATCHUP 平衡での再生停止（D1b）原因切り分けのため、`av_drift` 付帯診断（AC-08 のフィールド一覧）と破棄理由別内訳（AC-07）を追加した。P6-diag 実機計測で根本原因を確定後、観測継続すべきフィールドと閾値を見直す。

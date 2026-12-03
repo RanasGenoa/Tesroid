@@ -34,7 +34,7 @@ export function dispatchStreamingEvent(k: PlaybackRuntimeKernel, event: Streamin
         // 仕様 04 AC-13: LIVE 復帰は蓄積内最新キーフレームへの live-jump flush。以降の GOP は LIVE キューへ継承する。
         const flushed = k.catchupQueue().liveJumpToLatestKeyframe();
         if (flushed > 0) {
-          k.noteDroppedFrames(flushed);
+          k.noteDroppedFrames(flushed, "live_jump");
         }
         for (
           let carried = k.catchupQueue().shift();
@@ -93,12 +93,12 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
       // ジャンプ目標より後方のデコード済みフレームは描画スロットからあわせて破棄する（旧 GOP を LIVE へ継承しない）。
       const { dropped: droppedCompressed, jumpTargetPtsUs } = k.preDecodeQueue().liveJump();
       if (droppedCompressed > 0) {
-        k.noteDroppedFrames(droppedCompressed);
+        k.noteDroppedFrames(droppedCompressed, "live_jump");
       }
       const droppedSlots = k.catchupQueue().getMetrics().count;
       k.catchupQueue().clearAndCloseAll();
       if (droppedSlots > 0) {
-        k.noteDroppedFrames(droppedSlots);
+        k.noteDroppedFrames(droppedSlots, "live_jump");
       }
       // 仕様 04 §2.2・AC-22: 音声は映像と同一ジャンプ目標へ同時追従する（旧音声バックログを LIVE へ継承しない）。
       if (jumpTargetPtsUs !== null) {
