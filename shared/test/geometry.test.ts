@@ -9,6 +9,7 @@ import {
   calculateCatchupBacklogTrimCount,
   calculateCatchupFlowProfile,
   calculateCatchupMaxBacklogMs,
+  calculateClientAccumulateMaxDepthMs,
   calculateLiveWatermarks,
   calculateServerRemainingBufferMs,
   computeContainRect,
@@ -343,5 +344,33 @@ describe("shared/geometry (Spec 03 AC-19 再開アンカー基準フローゲー
     expect(gate(sec(17), sec(16), 12_000, 10_000)).toBe(false);
     expect(gate(sec(17), sec(16), -50, 10_000)).toBe(true);
     expect(gate(sec(999), null, null, 10_000)).toBe(true);
+  });
+});
+
+describe("shared/geometry (Spec 04 AC-23 クライアント蓄積破棄窓と供給窓の分離純関数)", () => {
+  it("Spec 04 AC-23: calculateClientAccumulateMaxDepthMs は目標バッファ深度 + 蓄積ヘッドルーム（GOP 2 本分 4,000 ms）を返し、target=0 でも供給窓下限を上回る", () => {
+    // サポート FPS の GOP は最大でも 60fps×1s 相当の 1 秒（GOP_FRAMES=60）。ヘッドルームは常に 2 GOP 以上。
+    expect(CATCHUP_FLOW_CONSTANTS.clientAccumulateHeadroomMs).toBe(4_000);
+    expect(calculateClientAccumulateMaxDepthMs(10_000)).toBe(14_000);
+    expect(calculateClientAccumulateMaxDepthMs(30_000)).toBe(34_000);
+    expect(calculateClientAccumulateMaxDepthMs(0)).toBe(
+      CATCHUP_FLOW_CONSTANTS.clientAccumulateHeadroomMs,
+    );
+    expect(calculateClientAccumulateMaxDepthMs(Number.NaN)).toBe(
+      CATCHUP_FLOW_CONSTANTS.clientAccumulateHeadroomMs,
+    );
+  });
+
+  it("Spec 04 AC-23: 破棄窓は任意の target・排水レート・stall 組合せで実効ウィンドウ（供給窓）より厳密に大きい", () => {
+    for (const target of [0, 400, 6_000, 10_000, 30_000]) {
+      for (const rate of [0, 0.5, 0.85, 1, 20]) {
+        for (const stalls of [0, 3]) {
+          const profile = calculateCatchupFlowProfile(target, rate, stalls);
+          expect(calculateClientAccumulateMaxDepthMs(target)).toBeGreaterThan(
+            profile.effectiveWindowMs,
+          );
+        }
+      }
+    }
   });
 });

@@ -878,4 +878,55 @@ describe("server/domains/streaming (Spec 03)", () => {
       }
     });
   });
+
+  describe("Spec 03 AC-22 1.0x 平衡下での CATCHUP 時間シフト継続と無損失供給", () => {
+    it("AC-22: 27 秒 backlog で生成・再生とも 1.0x を 60 秒継続すると、head 間引きも LIVE 自動遷移も起きず、供給は永久停止せず送出は PTS 順に連続する", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        feedBacklog(harness, 1, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        // target < B ≤ max(2×target, 30s): backlog は head 間引きが発生しない時間シフト領域。
+        feedBacklog(harness, 1, 3, 28);
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+
+        let prevSent = videoPts(primary2).length;
+        expect(prevSent).toBeGreaterThan(0);
+        for (let sec = 29; sec <= 88; sec += 1) {
+          feedBacklog(harness, 1, sec, sec); // 生成 1.0x
+          const confirmedUs = (sec - 27) * 1_000_000; // 再生 1.0x（確認 PTS は 1 秒から 1.0x で進行）
+          harness.controller.handlePrimaryFeedback("p-2", 1, confirmedUs, 9_000, 300);
+          harness.clock.advanceByMs(1_000);
+          const sent = videoPts(primary2);
+          expect(sent.length).toBeGreaterThan(prevSent); // 供給が継続する（永久停止しない）
+          prevSent = sent.length;
+        }
+
+        // head 間引きなし: 再開アンカー以降のフレームが間隙なく送出されている。
+        const sent = new Set(videoPts(primary2));
+        for (let sec = 1; sec <= 58; sec += 1) {
+          expect(sent.has(BigInt(sec) * 1_000_000n)).toBe(true);
+        }
+
+        // 1.0x 保存則: 残余が排水されないため CATCHUP が維持され、LIVE 自動遷移・epoch 変更は起きない。
+        const state = harness.controller.getState();
+        expect(state.kind).toBe("CATCHUP");
+        expect(state.streamEpoch).toBe(1);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
 });
