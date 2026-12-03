@@ -89,15 +89,16 @@ export class ResizeController {
   }
 
   private enqueue(aligned: AlignedDimensions): Promise<void> {
-    // ページリロード・再認証後の初期化で同一寸法の RESIZE が再送されても世代進行・リング消去を行わない（仕様 03 §2.4）。
-    if (
-      this.lastAppliedDimensions !== null &&
-      this.lastAppliedDimensions.width === aligned.width &&
-      this.lastAppliedDimensions.height === aligned.height
-    ) {
-      return Promise.resolve();
-    }
     const run = this.resizeQueue.then(async () => {
+      // ページリロード・再認証後の初期化で同一寸法の RESIZE が再送されても世代進行・リング消去を行わない（仕様 03 §2.4）。
+      // 判定は直列キュー内で確定値に対して行う（進行中のリサイズとの競合で最新寸法を取りこぼさない）。
+      if (
+        this.lastAppliedDimensions !== null &&
+        this.lastAppliedDimensions.width === aligned.width &&
+        this.lastAppliedDimensions.height === aligned.height
+      ) {
+        return;
+      }
       await this.deps.browser.resizeViewport(aligned);
       const newEpoch = this.deps.encoder.advanceEpochAndResetClock();
       this.deps.session.clearPrimaryFeedback();
