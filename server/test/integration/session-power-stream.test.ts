@@ -1292,4 +1292,350 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
+
+  describe("Spec 02 AC-08 一時断からの PIN 再認証によるセッション継続引き継ぎ", () => {
+    it("Spec 02 AC-08: 1006 断後の同一 PIN 再認証は同一トークン・同一 streamEpoch で再登録し確認済み PTS を保持する", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+        expect(harness.container.session.getPrimaryConfirmedPtsUs(authP.streamEpoch)).toBe(
+          1_000_000n,
+        );
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        const relogin = await harness.connectClient();
+        await relogin.nextControl("AUTH_REQUIRED");
+        relogin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await relogin.nextControl("AUTH_OK");
+
+        expect(authR.token).toBe(authP.token);
+        expect(authR.streamEpoch).toBe(authP.streamEpoch);
+        expect(harness.container.session.getPrimaryConfirmedPtsUs(authP.streamEpoch)).toBe(
+          1_000_000n,
+        );
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 02 AC-09 自動スリープ移行後の PIN ログインは新規切替", () => {
+    it("Spec 02 AC-09: スリープ移行後の同一 PIN ログインは別トークンで新 epoch を発行する", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        primary.ws.terminate();
+        await primary.closed;
+        await harness.container.power.sleep();
+        expect(harness.container.power.getStatus().state).not.toBe("ACTIVE");
+
+        const relogin = await harness.connectClient();
+        await relogin.nextControl("AUTH_REQUIRED");
+        relogin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await relogin.nextControl("AUTH_OK");
+
+        expect(authR.token).not.toBe(authP.token);
+        expect(authR.streamEpoch).toBeGreaterThan(authP.streamEpoch);
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 02 AC-10 明示的切断後の再ログインは新規切替", () => {
+    it("Spec 02 AC-10: 明示的切断（close 1000）後の同一 PIN ログインは別トークンで、前セッション確認済み PTS の引き継ぎと追っかけを行わない", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+
+        await primary.close(1000);
+
+        const relogin = await harness.connectClient();
+        await relogin.nextControl("AUTH_REQUIRED");
+        relogin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await relogin.nextControl("AUTH_OK");
+
+        expect(authR.token).not.toBe(authP.token);
+        expect(harness.container.session.getPrimaryConfirmedPtsUs(authR.streamEpoch)).toBeNull();
+        expect(harness.container.streaming.getState().kind).not.toBe("CATCHUP");
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 02 AC-11 残存ソケットからの TOKEN 再接続は 4009 を発さない", () => {
+    it("Spec 02 AC-11: 旧ソケット残存中の同一 TOKEN 再接続は 4000 で引き継がれ、SESSION_CONFLICT を発さず epoch が不変で CATCHUP 供給が続く", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 1_000_000n,
+          payload: new Uint8Array([1, 2, 3]),
+        });
+        await primary.nextMedia();
+        await primary.nextMedia();
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 5_000_000n,
+          payload: new Uint8Array([7, 8, 9]),
+        });
+
+        const rejoin = await harness.connectClient();
+        await rejoin.nextControl("AUTH_REQUIRED");
+        rejoin.sendBinary(encodeAuthFrame({ kind: "TOKEN", token: authP.token }));
+        const controls = await rejoin.nextControl();
+        expect(controls.type).toBe("AUTH_OK");
+        const authR = controls as Extract<ServerControlMessage, { type: "AUTH_OK" }>;
+        expect(authR.streamEpoch).toBe(authP.streamEpoch);
+
+        const closedOld = await primary.closed;
+        expect(closedOld.code).toBe(WS_CLOSE_CODE.SESSION_SUPERSEDED);
+
+        const seen: MediaFrame[] = [];
+        for (let i = 0; i < 20; i += 1) {
+          seen.push(...rejoin.drainMediaFrames());
+          if (seen.some((f) => f.channel === CHANNEL_ID.VIDEO && f.ptsUs === 1_000_000n)) {
+            break;
+          }
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        expect(seen.some((f) => f.channel === CHANNEL_ID.VIDEO && f.ptsUs === 1_000_000n)).toBe(
+          true,
+        );
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-17 一時断再認証からの CATCHUP 発火と世代不変", () => {
+    it("Spec 03 AC-17: 25 秒分のリング保持後の PIN 再認証で確認済み PTS 付近キーフレームからバックログ配送が始まり、同寸法 RESIZE 再送でも epoch は進まない", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        await primary.nextControl("AUTH_OK");
+
+        // 初回 RESIZE（実寸法変更）で E1 を確立する。
+        primary.sendBinary(encodeResizeFrame({ width: 900, height: 600, dprX100: 100 }));
+        await flushMicrotasks();
+        harness.clock.advanceByMs(PROTOCOL_TIMING.serverResizeDebounceMs);
+        await flushMicrotasks();
+        const epochE1 = harness.container.encoder.getCurrentEpoch();
+
+        primary.sendBinary(encodeResizeFrame({ width: 900, height: 600, dprX100: 100 }));
+        await flushMicrotasks();
+        harness.clock.advanceByMs(PROTOCOL_TIMING.serverResizeDebounceMs);
+        await flushMicrotasks();
+        expect(harness.container.encoder.getCurrentEpoch()).toBe(epochE1);
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: epochE1,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        // 切断区間 25 秒分の映像をリングへ投入（保持 60 秒内）。
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: epochE1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        for (let sec = 1; sec <= 26; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: epochE1,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        await flushMicrotasks();
+
+        const rejoin = await harness.connectClient();
+        await rejoin.nextControl("AUTH_REQUIRED");
+        rejoin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await rejoin.nextControl("AUTH_OK");
+        expect(authR.streamEpoch).toBe(epochE1);
+
+        const seen: MediaFrame[] = [];
+        for (let i = 0; i < 30; i += 1) {
+          seen.push(...rejoin.drainMediaFrames());
+          if (seen.some((f) => f.channel === CHANNEL_ID.VIDEO && f.ptsUs === 1_000_000n)) {
+            break;
+          }
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        expect(seen.some((f) => f.channel === CHANNEL_ID.VIDEO && f.ptsUs === 1_000_000n)).toBe(
+          true,
+        );
+
+        // 再認証後の初期化で同一寸法 RESIZE が再送されても世代進行・CATCHUP 中断は起きない。
+        rejoin.sendBinary(encodeResizeFrame({ width: 900, height: 600, dprX100: 100 }));
+        await flushMicrotasks();
+        harness.clock.advanceByMs(PROTOCOL_TIMING.serverResizeDebounceMs);
+        await flushMicrotasks();
+        expect(harness.container.encoder.getCurrentEpoch()).toBe(epochE1);
+        expect(harness.container.streaming.getState().streamEpoch).toBe(epochE1);
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-18 リング保持超過の一時断復帰は追っかけない", () => {
+    it("Spec 03 AC-18: 確認済み PTS がリングから退避済みの PIN 再認証では CATCHUP にならず、epoch 不変のままライブエッジ同期となる", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        // 90 秒分を投入し GOP 単位退避で確認済み PTS（1 秒）以降をリングから退避させる。
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        for (let sec = 1; sec <= 90; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec % 256]),
+          });
+        }
+        await flushMicrotasks();
+
+        const rejoin = await harness.connectClient();
+        await rejoin.nextControl("AUTH_REQUIRED");
+        rejoin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await rejoin.nextControl("AUTH_OK");
+        expect(authR.streamEpoch).toBe(authP.streamEpoch);
+
+        const seen: MediaFrame[] = [];
+        for (let i = 0; i < 10; i += 1) {
+          seen.push(...rejoin.drainMediaFrames());
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        expect(
+          seen.some(
+            (f) =>
+              f.channel === CHANNEL_ID.VIDEO &&
+              (f.flags & VIDEO_FLAG.CONFIG) === 0 &&
+              f.ptsUs <= 5_000_000n,
+          ),
+        ).toBe(false);
+        expect(harness.container.streaming.getState().kind).not.toBe("CATCHUP");
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
 });
