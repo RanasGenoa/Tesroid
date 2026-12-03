@@ -37,6 +37,7 @@ import type {
   PlaybackStatsSnapshot,
   VideoDecoderFactory,
 } from "./ports.js";
+import { PreDecodePacketQueue } from "./pre-decode-queue.js";
 import { MasterSyncClock } from "./sync-clock.js";
 import { Canvas2DRenderer, VideoDecoderPipeline } from "./video-decoder.js";
 
@@ -76,6 +77,7 @@ export class PlaybackController implements PlaybackControllerPort {
   private readonly syncClock = new MasterSyncClock();
   private readonly renderer: Canvas2DRenderer;
   private readonly videoDecoder: VideoDecoderPipeline;
+  private readonly preDecodeQueue: PreDecodePacketQueue;
   private readonly audioPlayer: AudioPlayerPipeline;
 
   // Single authoritative streaming state (No Boolean Soup).
@@ -131,6 +133,17 @@ export class PlaybackController implements PlaybackControllerPort {
         decoderFactory: deps.videoDecoderFactory,
       },
     );
+    this.preDecodeQueue = new PreDecodePacketQueue({
+      decodeQueueSize: () => this.videoDecoder.getDecodeQueueSize(),
+      feed: (packet) => {
+        this.videoDecoder.decode(
+          packet.payload,
+          packet.ptsUs,
+          packet.isKeyframe,
+          packet.streamEpoch,
+        );
+      },
+    });
     this.audioPlayer = new AudioPlayerPipeline({
       clock: this.clock,
       decoderFactory: deps.audioDecoderFactory,
@@ -148,6 +161,7 @@ export class PlaybackController implements PlaybackControllerPort {
       liveQueue: () => this.liveQueue,
       catchupQueue: () => this.catchupQueue,
       videoDecoder: () => this.videoDecoder,
+      preDecodeQueue: () => this.preDecodeQueue,
       syncClock: () => this.syncClock,
       audioPlayer: () => this.audioPlayer,
       epochGate: () => this.epochGate,
@@ -367,6 +381,7 @@ export class PlaybackController implements PlaybackControllerPort {
     this.cancelRenderTimer();
     this.liveQueue.clearAndCloseAll();
     this.catchupQueue.clearAndCloseAll();
+    this.preDecodeQueue.reset();
     this.videoDecoder.reset(newStreamEpoch);
     this.audioPlayer.resetForNewEpoch(newStreamEpoch);
     this.syncClock.reset();

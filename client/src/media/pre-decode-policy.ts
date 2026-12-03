@@ -39,7 +39,7 @@ export function compressedByteLength(packets: readonly EncodedVideoPacket[]): nu
 }
 
 // 先頭からの破棄単位が GOP として完結する添字（自己を除く最初の key）。未着なら -1。
-function firstKeyBoundaryIndex(packets: readonly EncodedVideoPacket[]): number {
+export function firstKeyBoundaryIndex(packets: readonly EncodedVideoPacket[]): number {
   for (let i = 1; i < packets.length; i += 1) {
     if (packets[i]?.isKeyframe) {
       return i;

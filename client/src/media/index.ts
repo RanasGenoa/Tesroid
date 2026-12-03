@@ -10,5 +10,6 @@ export * from "./frame-queues.js";
 export * from "./playback-controller.js";
 export * from "./ports.js";
 export * from "./pre-decode-policy.js";
+export * from "./pre-decode-queue.js";
 export * from "./sync-clock.js";
 export * from "./video-decoder.js";
