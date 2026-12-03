@@ -1732,6 +1732,77 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       controller.dispose();
     });
   });
+  describe("仕様 04 AC-22 live-jump flush への音声同時追従", () => {
+    it("仕様 04 AC-22: CATCHUP からの LIVE 復帰でスケジュール済み source が全停止され、ジャンプ目標より古い PCM が全破棄されて audioBufferedMs は再バッファ閾値 80 ms を超えない（旧音声バックログを LIVE へ継承しない）", async () => {
+      const clock = new FakeClock(0);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.setTargetBufferMs(3_000);
+
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 1,
+        resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+      });
+      await controller.unlockAudioOnGesture();
+      audioFactory.defaultFormat = "f32";
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+
+      // 映像は GOP=10 で pts 4 s まで、音声は 3 s まで供給し、バックログ全体が
+      // 最新キーフレームより古い状態（AC-22 Given）を作る。
+      const GOP = 10;
+      for (let i = 1; i < 120; i += 1) {
+        const key = i % GOP === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      for (let j = 1; j <= 150; j += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, j * 20_000));
+      }
+      await flushMicrotasks();
+
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      let sent = transport.sentFrames.length;
+      let feedback = decodeClientControlFrame(
+        transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+      ) as unknown as { type: string; audioBufferedMs: number };
+      expect(feedback.type).toBe("PLAYBACK_FEEDBACK");
+      // Given 成立: 復帰前に音声スケジュールが開始し、≥1 s の音声バックログが存在する。
+      expect(audioHarness.scheduledSources.length).toBeGreaterThan(0);
+      expect(feedback.audioBufferedMs).toBeGreaterThanOrEqual(1_000);
+
+      // 同一 epoch のまま LIVE 復帰（live-jump flush）。
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      expect(controller.getStreamingState().kind).toBe("LIVE");
+
+      // Then: 旧位置から再生中のスケジュール済み source は全停止される。
+      expect(audioHarness.scheduledSources.every((entry) => entry.isStopped())).toBe(true);
+
+      clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+      sent = transport.sentFrames.length;
+      feedback = decodeClientControlFrame(
+        transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+      ) as unknown as { type: string; audioBufferedMs: number };
+      expect(feedback.type).toBe("PLAYBACK_FEEDBACK");
+      // Then: ジャンプ目標より古い PCM は全破棄され、旧音声バックログは LIVE へ継承されない。
+      expect(feedback.audioBufferedMs).toBeLessThanOrEqual(80);
+      controller.dispose();
+    });
+  });
   describe("Spec 04 AC-14 音声先走り保持と stale 一括破棄", () => {
     it("仕様 04 AC-14: 音声は映像進行より 8 s 超先行して再生スケジュールされず、stale 破棄は再生地点より 1.5 s 超遅れた断片を起点に再生地点+60 ms まで一括で起きる（≤1.5 s では絶対に破棄しない）", async () => {
       const clock = new FakeClock(0);

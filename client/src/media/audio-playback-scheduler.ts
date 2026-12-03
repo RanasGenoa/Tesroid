@@ -134,6 +134,26 @@ export class AudioPlaybackScheduler {
     this.activeSources.clear();
   }
 
+  // --- live-jump flush への音声同時追従（仕様 04 §2.2・AC-22。判定は遷移関数、本メソッドは実行シェル） ---
+
+  jumpToLive(jumpTargetPtsUs: number): void {
+    if (this.isClosed()) {
+      return;
+    }
+    // 旧位置から再生中のスケジュール済み source を全停止し、ジャンプ目標より完全に古い PCM を頭から破棄する。
+    // 目標を跨ぐ断片は継ぎ目の無音窓を避けるため保持する。
+    this.stopAllSources();
+    while (this.pcmQueue.length > 0) {
+      const head = this.pcmQueue[0];
+      if (head === undefined || head.ptsUs + head.durationUs >= jumpTargetPtsUs) {
+        break;
+      }
+      this.pcmQueue.shift();
+      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - head.durationUs);
+    }
+    this.transition({ type: "LIVE_JUMP_RESYNC" });
+  }
+
   // --- スケジューリング本体（判定は遷移関数、本メソッドは実行シェル） ---
 
   drain(): void {

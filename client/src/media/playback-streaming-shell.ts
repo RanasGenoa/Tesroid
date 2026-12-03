@@ -91,7 +91,7 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
     case "FLUSH_CATCHUP_QUEUE": {
       // 仕様 04 §2.1・AC-13: live-jump は圧縮蓄積層を最新キーフレームへジャンプし、
       // ジャンプ目標より後方のデコード済みフレームは描画スロットからあわせて破棄する（旧 GOP を LIVE へ継承しない）。
-      const droppedCompressed = k.preDecodeQueue().liveJump();
+      const { dropped: droppedCompressed, jumpTargetPtsUs } = k.preDecodeQueue().liveJump();
       if (droppedCompressed > 0) {
         k.noteDroppedFrames(droppedCompressed);
       }
@@ -99,6 +99,10 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
       k.catchupQueue().clearAndCloseAll();
       if (droppedSlots > 0) {
         k.noteDroppedFrames(droppedSlots);
+      }
+      // 仕様 04 §2.2・AC-22: 音声は映像と同一ジャンプ目標へ同時追従する（旧音声バックログを LIVE へ継承しない）。
+      if (jumpTargetPtsUs !== null) {
+        k.audioPlayer().jumpToLive(jumpTargetPtsUs);
       }
       break;
     }

@@ -65,6 +65,7 @@ export type AudioPlayerEvent =
   | { type: "HOLD_EXPIRED"; nowMs: number }
   | { type: "UNDERRUN_DETECTED"; gapMs: number }
   | { type: "SMALL_GAP"; gapMs: number; nowCtxTimeSec: number }
+  | { type: "LIVE_JUMP_RESYNC" }
   | { type: "CUSHION_REACHED"; nowCtxTimeSec: number; firstChunkPtsUs: number }
   | {
       type: "SCHEDULE_TICK";
@@ -128,6 +129,19 @@ const holdExpired = (
     return unchanged(state);
   }
   return releaseHold(state);
+};
+
+const liveJumpResync = (state: AudioPlayerOpenState): AudioPlayerTransitionResult => {
+  // 仕様 04 §2.2・AC-22: live-jump flush への同時追従。映像と同一ジャンプ目標より古い PCM は
+  // シェル側で既に破棄済みであり、ライフサイクルは 80 ms 再バッファ（underrun と同一閾値）で停止する。
+  return {
+    state: {
+      kind: "STOPPED",
+      rebufferThresholdMs: AUDIO_PLAYER_CONSTANTS.underrunRebufferMs,
+      hold: state.hold,
+    },
+    effects: [],
+  };
 };
 
 const cushionReached = (
@@ -263,6 +277,8 @@ export function transitionAudioPlayerState(
       return underrunDetected(state as AudioPlayerOpenState, event, observed.bufferedMs);
     case "SMALL_GAP":
       return smallGap(state as AudioPlayerOpenState, event);
+    case "LIVE_JUMP_RESYNC":
+      return liveJumpResync(state as AudioPlayerOpenState);
     case "CUSHION_REACHED":
       return cushionReached(state as AudioPlayerOpenState, event, observed.bufferedMs);
     case "SCHEDULE_TICK":
