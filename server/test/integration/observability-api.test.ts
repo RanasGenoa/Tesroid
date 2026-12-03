@@ -21,7 +21,7 @@ import {
 } from "@tesroid/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { createAppContainer } from "../../src/app/container.js";
+import { type AppContainerOverrides, createAppContainer } from "../../src/app/container.js";
 import type { BrowserControlPort } from "../../src/domains/browser/ports.js";
 import type {
   EncodedMediaPacket,
@@ -29,6 +29,7 @@ import type {
   EncoderPacketListener,
 } from "../../src/domains/encoder/ports.js";
 import { SERVER_ENV_DEFAULTS, type ServerEnvConfig } from "../../src/infra/env.js";
+import type { StructuredLogger } from "../../src/infra/logger.js";
 import { createHttpServer } from "../../src/interfaces/http/server.js";
 import { FakeClock } from "../helpers/fakes.js";
 
@@ -253,7 +254,7 @@ function makeSample(overrides: Partial<ClientMetricsSample> = {}): ClientMetrics
   };
 }
 
-async function startHarness() {
+async function startHarness(overrides?: AppContainerOverrides) {
   const dataDir = await makeTempDataDir();
   const clock = new FakeClock(Date.UTC(2026, 10, 27, 9, 0, 0));
   const encoderFake = createBoundaryEncoderFake();
@@ -261,6 +262,7 @@ async function startHarness() {
     clock,
     browser: createBoundaryBrowserFake(),
     encoder: encoderFake.port,
+    ...overrides,
   });
   await container.coordinator.initialize();
   const app = createHttpServer(container);
@@ -598,6 +600,97 @@ describe("Integration: Observability HTTP & WS API (Spec 08)", () => {
         });
         expect(loopbackRes.statusCode).not.toBe(401);
       }
+    } finally {
+      await harness.cleanup();
+    }
+  });
+});
+
+describe("仕様 08 AC-05 /api/health 配信診断ブロック", () => {
+  it("exposes streaming state, ring usage and catchup queue length via public /api/health without session identifiers", async () => {
+    const harness = await startHarness();
+    try {
+      const client = await harness.connectClient();
+      await client.nextControl("AUTH_REQUIRED");
+      client.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+      const authOk = await client.nextControl("AUTH_OK");
+
+      const beforeRes = await harness.app.inject({ method: "GET", url: "/api/health" });
+      expect(beforeRes.statusCode).toBe(200);
+      const before = beforeRes.json() as HealthResponse;
+      expect(before.streaming.stateKind).toBe("LIVE");
+      expect(before.streaming.streamEpoch).toBe(authOk.streamEpoch);
+      expect(before.streaming.ringBytes).toBe(0);
+      expect(before.streaming.ringMaxBytes).toBe(SERVER_ENV_DEFAULTS.playbackBufferMaxBytes);
+      expect(before.streaming.ringEntryCount).toBe(0);
+      expect(before.streaming.catchupQueueSize).toBe(0);
+
+      harness.encoderFake.emitPacket({
+        mediaType: "video",
+        flags: VIDEO_FLAG.KEYFRAME,
+        streamEpoch: authOk.streamEpoch,
+        ptsUs: 1_000n,
+        payload: new Uint8Array(500),
+      });
+      await flushAsync();
+
+      const afterRes = await harness.app.inject({ method: "GET", url: "/api/health" });
+      expect(afterRes.statusCode).toBe(200);
+      const after = afterRes.json() as HealthResponse;
+      expect(after.streaming.ringBytes).toBeGreaterThanOrEqual(500);
+      expect(after.streaming.ringEntryCount).toBeGreaterThanOrEqual(1);
+      expect(Number.isFinite(after.streaming.unconsumedOccupancyRatio)).toBe(true);
+      expect(afterRes.body).not.toContain("1234");
+      expect(afterRes.body).not.toContain(authOk.token);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+});
+
+describe("仕様 08 AC-06 構造化遷移ログ・機密非出力", () => {
+  it("records auth, power and streaming transitions as structured events with no raw PIN or token", async () => {
+    const logged: Array<{ event: string; fields: Record<string, unknown> }> = [];
+    const recorder: StructuredLogger = {
+      info: (event, fields) => {
+        logged.push({ event, fields: { ...fields } });
+      },
+    };
+    const harness = await startHarness({ logger: recorder });
+    try {
+      const client = await harness.connectClient();
+      await client.nextControl("AUTH_REQUIRED");
+      client.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+      const authOk = await client.nextControl("AUTH_OK");
+      await flushAsync();
+
+      client.ws.close();
+      await flushAsync();
+
+      const authLog = logged.find((entry) => entry.event === "ws_auth_lifecycle");
+      expect(authLog?.fields.kind).toBe("PRIMARY_PIN");
+      expect(authLog?.fields.ok).toBe(true);
+      expect(authLog?.fields.role).toBe("PRIMARY");
+
+      const powerPairs = logged
+        .filter((entry) => entry.event === "power_transition")
+        .map((entry) => `${String(entry.fields.from)}->${String(entry.fields.to)}`);
+      expect(powerPairs).toContain("STOPPED->STARTING");
+      expect(powerPairs.some((pair) => pair.endsWith("->ACTIVE"))).toBe(true);
+
+      const streamingTransitions = logged.filter((entry) => entry.event === "streaming_transition");
+      expect(
+        streamingTransitions.some(
+          (entry) => entry.fields.from === "STANDBY" && entry.fields.to === "LIVE",
+        ),
+      ).toBe(true);
+
+      const closeLog = logged.find((entry) => entry.event === "ws_close");
+      expect(closeLog?.fields.authenticated).toBe(true);
+
+      const serialized = JSON.stringify(logged);
+      expect(serialized).not.toContain("1234");
+      expect(serialized).not.toContain(authOk.token);
     } finally {
       await harness.cleanup();
     }

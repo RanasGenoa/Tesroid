@@ -1,3 +1,4 @@
+import type { StreamingStateKind } from "../state/streaming-fsm-types.js";
 import type { PowerState } from "./power.js";
 
 export const ENCODER_MODES = ["auto", "nvenc", "vaapi", "software"] as const;
@@ -51,10 +52,22 @@ export interface EncoderHealthStatus {
   readonly encodeResolution: EncoderResolution;
 }
 
+// Spec: docs/specs/08-observability.md#2.1（AC-05）— /api/health へ露出する配信診断ブロック。
+export interface StreamingHealthStatus {
+  readonly stateKind: StreamingStateKind;
+  readonly streamEpoch: number;
+  readonly ringBytes: number;
+  readonly ringMaxBytes: number;
+  readonly ringEntryCount: number;
+  readonly unconsumedOccupancyRatio: number;
+  readonly catchupQueueSize: number;
+}
+
 export interface HealthResponse {
   readonly ok: boolean;
   readonly uptimeSec: number;
   readonly timestamp: string;
   readonly powerState: PowerState;
   readonly encoder: EncoderHealthStatus;
+  readonly streaming: StreamingHealthStatus;
 }

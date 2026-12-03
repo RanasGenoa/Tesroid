@@ -26,6 +26,7 @@ import {
   SocketLiveHysteresis,
   StreamingController,
 } from "../../src/domains/streaming/index.js";
+import { NoopStructuredLogger } from "../../src/infra/logger.js";
 import {
   FakeAtomicJsonStore,
   FakeClock,
@@ -131,6 +132,7 @@ async function createStreamingHarness(options?: {
     session,
     ringBuffer,
     catchupPacer,
+    logger: new NoopStructuredLogger(),
     lifecycle: {
       requestBufferHold: async () => {
         lifecycleEvents.push("HOLD");

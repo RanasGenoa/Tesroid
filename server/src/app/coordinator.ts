@@ -23,7 +23,7 @@ import type {
 } from "../domains/session/ports.js";
 import type { SettingsRepository } from "../domains/settings/ports.js";
 import type { StreamingControlPort, StreamingLifecyclePort } from "../domains/streaming/ports.js";
-import type { Clock, ServerEnvConfig } from "../infra/index.js";
+import type { Clock, ServerEnvConfig, StructuredLogger } from "../infra/index.js";
 import { ResizeController } from "./coordinator-resize.js";
 import { AppSagas } from "./coordinator-saga.js";
 import { SettingsHandlers } from "./coordinator-settings-handlers.js";
@@ -41,6 +41,7 @@ export interface CoordinatorDeps {
   readonly power: PowerControllerPort;
   readonly metrics: MetricsServicePort;
   readonly telemetry: TelemetryServicePort;
+  readonly logger: StructuredLogger;
 }
 
 export class ServerCoordinator implements StreamingLifecyclePort {
@@ -79,6 +80,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       streaming: deps.streaming,
       power: deps.power,
       telemetry: deps.telemetry,
+      logger: deps.logger,
       recordViewport: (width, height, dprX100) =>
         this.resize.recordRawViewport(width, height, dprX100),
       alignViewport: (width, height, dprX100, maxSize) =>
@@ -195,6 +197,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       timestamp: new Date(this.deps.clock.nowMs()).toISOString(),
       powerState,
       encoder: this.deps.encoder.getHealthStatus(),
+      streaming: this.deps.streaming.getHealthSnapshot(),
     };
   }
 

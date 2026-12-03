@@ -9,10 +9,11 @@ import {
   isInputAllowed,
   type PowerState,
   type StreamingEvent,
+  type StreamingHealthStatus,
   type StreamingState,
   transitionStreamingState,
 } from "@tesroid/shared";
-import type { Clock, TimerHandle } from "../../infra/index.js";
+import type { Clock, StructuredLogger, TimerHandle } from "../../infra/index.js";
 import type { EncodedMediaPacket } from "../encoder/ports.js";
 import type { HoldExitReason } from "../power/ports.js";
 import type { SessionConnectionId, SessionServicePort } from "../session/ports.js";
@@ -34,6 +35,7 @@ export interface StreamingControllerDeps {
   readonly ringBuffer: MediaRingBuffer;
   readonly catchupPacer: CatchupPacer;
   readonly lifecycle: StreamingLifecyclePort;
+  readonly logger: StructuredLogger;
 }
 
 export class StreamingController implements StreamingControlPort {
@@ -93,12 +95,27 @@ export class StreamingController implements StreamingControlPort {
       ringBuffer: deps.ringBuffer,
       catchupPacer: deps.catchupPacer,
       lifecycle: deps.lifecycle,
+      logger: deps.logger,
     });
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.2
   getState(): StreamingState {
     return this.state;
+  }
+
+  // Spec: docs/specs/08-observability.md#2.1
+  getHealthSnapshot(): StreamingHealthStatus {
+    const stats = this.deps.ringBuffer.getStats();
+    return {
+      stateKind: this.state.kind,
+      streamEpoch: this.state.streamEpoch,
+      ringBytes: stats.totalBytes,
+      ringMaxBytes: this.deps.ringBuffer.getMaxBytes(),
+      ringEntryCount: stats.entryCount,
+      unconsumedOccupancyRatio: this.feedback.currentOccupancyRatio(),
+      catchupQueueSize: this.deps.catchupPacer.getQueueSize(),
+    };
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.2
@@ -259,6 +276,15 @@ export class StreamingController implements StreamingControlPort {
     const prevEpoch = this.state.streamEpoch;
     const { nextState, effects } = transitionStreamingState(this.state, event);
     this.state = nextState;
+
+    if (nextState.kind !== prevKind || nextState.streamEpoch !== prevEpoch) {
+      this.deps.logger.info("streaming_transition", {
+        trigger: event.type,
+        from: prevKind,
+        to: nextState.kind,
+        streamEpoch: nextState.streamEpoch,
+      });
+    }
 
     if (nextState.streamEpoch !== prevEpoch) {
       this.feedback.clearSnapshot();

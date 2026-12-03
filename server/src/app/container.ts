@@ -37,10 +37,12 @@ import {
   NodeProcessExit,
   NodeProcessRunner,
   NodeProcessTreeController,
+  NodeStructuredLogger,
   type ProcessExitPort,
   type ProcessRunner,
   type ProcessTreeController,
   type ServerEnvConfig,
+  type StructuredLogger,
   SystemClock,
 } from "../infra/index.js";
 import { ServerCoordinator } from "./coordinator.js";
@@ -70,6 +72,7 @@ export interface AppContainerOverrides {
   readonly power?: PowerControllerPort;
   readonly metrics?: MetricsServicePort;
   readonly telemetry?: TelemetryServicePort;
+  readonly logger?: StructuredLogger;
   readonly lockoutShutdownHandler?: LockoutShutdownHandler;
 }
 
@@ -95,6 +98,7 @@ export function createAppContainer(
   overrides?: AppContainerOverrides,
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
+  const logger = overrides?.logger ?? new NodeStructuredLogger();
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();
   const processRunner = overrides?.processRunner ?? new NodeProcessRunner();
@@ -218,6 +222,7 @@ export function createAppContainer(
         maxBytes: env.playbackBufferMaxBytes,
       }),
       catchupPacer: new CatchupPacer({ clock }),
+      logger,
       lifecycle: {
         requestBufferHold: async () => {
           await coordinatorRef?.requestBufferHold();
@@ -253,6 +258,7 @@ export function createAppContainer(
         session,
         timers,
         holdExpireMinutes: env.bufferHoldExpireMinutes,
+        logger,
       });
       powerServiceRef = service;
       return service;
@@ -271,6 +277,7 @@ export function createAppContainer(
     power,
     metrics,
     telemetry,
+    logger,
   });
   coordinatorRef = coordinator;
 

@@ -10,6 +10,7 @@ import {
   shouldSuppressMediaSend,
   transitionStreamingState,
 } from "@tesroid/shared";
+import type { StructuredLogger } from "../../infra/index.js";
 import type { SessionConnectionId, SessionServicePort } from "../session/ports.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import type { CatchupPacer } from "./catchup-pacer.js";
@@ -24,6 +25,7 @@ export interface JoinCatchupDeps {
   readonly ringBuffer: MediaRingBuffer;
   readonly catchupPacer: CatchupPacer;
   readonly lifecycle: StreamingLifecyclePort;
+  readonly logger: StructuredLogger;
 }
 
 export class JoinCatchup {
@@ -123,6 +125,11 @@ export class JoinCatchup {
     if (this.deps.core.isDisposed()) {
       return;
     }
+    this.deps.logger.info("catchup_lifecycle", {
+      phase: "start",
+      backlogEntries: entries.length,
+      targetBufferMs,
+    });
     this.deps.catchupPacer.start(
       entries,
       targetBufferMs,
@@ -173,6 +180,7 @@ export class JoinCatchup {
         return true;
       },
       () => {
+        this.deps.logger.info("catchup_lifecycle", { phase: "drained" });
         this.deps.core.commit({ type: "CATCHUP_DRAINED" });
       },
     );

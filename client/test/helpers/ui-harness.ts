@@ -380,6 +380,15 @@ export class FakeRestClient implements RestApiClientPort {
         captureResolution: { width: 1280, height: 720 },
         encodeResolution: { width: 1280, height: 720 },
       },
+      streaming: {
+        stateKind: "LIVE",
+        streamEpoch: 1,
+        ringBytes: 0,
+        ringMaxBytes: 48 * 1024 * 1024,
+        ringEntryCount: 0,
+        unconsumedOccupancyRatio: 0,
+        catchupQueueSize: 0,
+      },
     },
   };
   settingsData: PublicAppSettings = toPublicSettings(DEFAULT_APP_SETTINGS);

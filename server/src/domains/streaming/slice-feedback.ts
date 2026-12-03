@@ -93,24 +93,24 @@ export class FeedbackTracker {
     this.evaluateBufferHoldOccupancy();
   }
 
+  // Spec: docs/specs/08-observability.md#2.1 — 同一占有率式（calculateBufferHoldOccupancy）の読み取り専用評価。
+  currentOccupancyRatio(): number {
+    return (
+      this.computeOccupancy(
+        this.deps.session.getPrimaryConfirmedPtsUs(this.deps.core.state().streamEpoch),
+      ) ?? 0
+    );
+  }
+
   // Spec: docs/specs/03-streaming-transport.md#2.4
   private evaluateBufferHoldOccupancy(confirmedPtsUsOverride?: bigint): void {
     const primaryConfirmedPtsUs =
       confirmedPtsUsOverride ??
       this.deps.session.getPrimaryConfirmedPtsUs(this.deps.core.state().streamEpoch);
-    if (primaryConfirmedPtsUs === null) {
+    const occupancy = this.computeOccupancy(primaryConfirmedPtsUs);
+    if (occupancy === null) {
       return;
     }
-
-    const latestGeneratedPtsUs = this.deps.ringBuffer.getStats().latestMediaPtsUs;
-    const unconsumedBytes = this.deps.ringBuffer.getUnconsumedBytesAfter(primaryConfirmedPtsUs);
-    const occupancy = calculateBufferHoldOccupancy({
-      latestGeneratedPtsUs,
-      primaryConfirmedPtsUs,
-      unconsumedBytes,
-      maxSeconds: this.deps.ringBuffer.getMaxSeconds(),
-      maxBytes: this.deps.ringBuffer.getMaxBytes(),
-    });
 
     const state = this.deps.core.state();
     switch (state.kind) {
@@ -136,5 +136,20 @@ export class FeedbackTracker {
       default:
         assertNever(state);
     }
+  }
+
+  private computeOccupancy(primaryConfirmedPtsUs: bigint | null): number | null {
+    if (primaryConfirmedPtsUs === null) {
+      return null;
+    }
+    const latestGeneratedPtsUs = this.deps.ringBuffer.getStats().latestMediaPtsUs;
+    const unconsumedBytes = this.deps.ringBuffer.getUnconsumedBytesAfter(primaryConfirmedPtsUs);
+    return calculateBufferHoldOccupancy({
+      latestGeneratedPtsUs,
+      primaryConfirmedPtsUs,
+      unconsumedBytes,
+      maxSeconds: this.deps.ringBuffer.getMaxSeconds(),
+      maxBytes: this.deps.ringBuffer.getMaxBytes(),
+    });
   }
 }

@@ -20,7 +20,7 @@
 - **REST API（閲覧・診断用）**:
   - `GET /api/metrics/summary`: 全保持サンプルの統計サマリ（サンプル数、計測時間秒、現在/平均/最小/最大 FPS、平均/最大 RTT、**10 秒窓差分値の合算による正確な総ドロップ数・総デコーダエラー数**、平均ビットレート、**符号付き平均 A/V ドリフトおよび先行/遅延が判別可能な統計値**、最終更新時刻）を返却（未計測時はすべて 0 値の空サマリ）。
   - `GET /api/metrics/history?limit=`: 時系列履歴を返却（既定 `60` 件、正の整数へサニタイズ）。
-  - `GET /api/health`（公開）: 稼働状態、稼働時間、現在時刻、およびエンコーダ稼働状態（実行有無、バックエンド、動作モード、圧縮設定、x264 プリセット、ドライバ名、直近フォールバック理由・時刻、キャプチャ解像度、エンコード解像度）を返却する。
+  - `GET /api/health`（公開）: 稼働状態、稼働時間、現在時刻、エンコーダ稼働状態（実行有無、バックエンド、動作モード、圧縮設定、x264 プリセット、ドライバ名、直近フォールバック理由・時刻、キャプチャ解像度、エンコード解像度）、および**配信診断ブロック `streaming`**（ストリーミング状態 `stateKind`、現在 `streamEpoch`、リングバッファ使用バイト数 `ringBytes` と上限 `ringMaxBytes`・エントリ数 `ringEntryCount`、未消費占有率 `unconsumedOccupancyRatio`（[仕様書 03 §2.4](03-streaming-transport.md) の `calculateBufferHoldOccupancy` と同一式、確認済み PTS 未確立時は `0`）、CATCHUP 送出キュー長 `catchupQueueSize`）を返却する。セッション ID・IP・トークン等の識別子は含めない。
   - ※ メトリクスおよびテレメトリ REST API は、機密情報やサービス停止を伴わないためループバック接続の認証免除を維持し、外部 IP からの接続には Bearer トークンを必須とする。
   - ※ テスト音声出力機能（`POST /api/audio/test`）は不要のため仕様から完全削除する。
 
@@ -41,6 +41,18 @@
   - `GET /api/telemetry/sessions`: セッション一覧（ID、ファイルサイズ、行数、作成/更新時刻）を返却。
   - `GET /api/telemetry/sessions/latest/download` / `GET /api/telemetry/sessions/:sessionId/download`: NDJSON 形式（`application/x-ndjson`）でダウンロード。未存在時は HTTP `404`。
   - `DELETE /api/telemetry/sessions`: 全テレメトリセッションログを削除。
+
+### 2.3 構造化遷移ログ（サーバー stdout）
+
+- サーバーは状態遷移と認証成否を **1 イベント 1 行の JSON**（`event` と `at` を含む固定キー＋事象別フィールド）として標準出力へ出力する。人間向け自由文字列ログは追加しない。
+- 許可イベントとフィールド（値は列挙子・数値・真偽値・`null` のみ）:
+  - `power_transition`: 電源 FSM の確定遷移のみ（`from`, `to`）。
+  - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
+  - `catchup_lifecycle`: CATCHUP 排水の開始と完了（`phase`（`start`/`drained`）、開始時のみ `backlogEntries`, `targetBufferMs`）。
+  - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
+  - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。
+- **機密非出力（絶対）**: 生 PIN・トークン文字列・セッション ID・IP アドレスをフィールドに含めない（型レベルでも渡さない）。
+- 遷移が発生しない定常稼働時の出力はゼロとし、ログ由来の処理負荷・スロットリング機構は持たない。
 
 ---
 
@@ -80,6 +92,14 @@
   - **Given** 未認証クライアント・外部 IP・ループバック IP からのリクエスト
   - **When** 512 KiB 超のテレメトリ送信、未認証 WS からの送信、外部 IP vs ループバックからの `/api/metrics/*`・`/api/telemetry/*` 呼び出しを行う
   - **Then** 512 KiB 超および未認証 WS 送信は破棄され、外部からの無認証 API 呼び出しは HTTP `401` で拒否され、ループバックからの参照は許可される。
+- **AC-05 (/api/health 配信診断ブロック)**:
+  - **Given** 稼働中のサーバー（認証不要の公開エンドポイント）
+  - **When** プライマリセッション認証後に映像パケットをリングへ投入した状態で `GET /api/health` を呼ぶ
+  - **Then** `streaming` ブロックが `stateKind`・`streamEpoch`・`ringBytes`（投入分が増加）・`ringMaxBytes`・`ringEntryCount`・`unconsumedOccupancyRatio`（数値）・`catchupQueueSize` を含み、レスポンスにセッション ID・トークン等の識別子が含まれない。
+- **AC-06 (構造化遷移ログ・機密非出力)**:
+  - **Given** 記録用 `StructuredLogger` を注入したサーバー
+  - **When** PIN 認証で ACTIVE 化し、客户端切断を行う
+  - **Then** `ws_auth_lifecycle`（成功）・`power_transition` 遷移連鎖・`streaming_transition`（`STANDBY` 起点の遷移）・`ws_close` が 1 行 JSON イベントとして記録され、出力文字列に生 PIN・トークン文字列が一切含まれない。
 
 ---
 

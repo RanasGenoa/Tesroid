@@ -1,4 +1,9 @@
-import type { PowerState, StreamingEvent, StreamingState } from "@tesroid/shared";
+import type {
+  PowerState,
+  StreamingEvent,
+  StreamingHealthStatus,
+  StreamingState,
+} from "@tesroid/shared";
 import type { EncodedMediaPacket } from "../encoder/ports.js";
 import type { PowerStreamingPort } from "../power/ports.js";
 import type { SessionConnectionId } from "../session/ports.js";
@@ -23,6 +28,8 @@ export interface StreamingLifecyclePort {
 
 export interface StreamingControlPort extends PowerStreamingPort {
   getState(): StreamingState;
+  // Spec: docs/specs/08-observability.md#2.1
+  getHealthSnapshot(): StreamingHealthStatus;
   dispatchEvent(event: StreamingEvent): void;
   ingestEncodedPacket(packet: EncodedMediaPacket): void;
   handlePrimaryFeedback(
