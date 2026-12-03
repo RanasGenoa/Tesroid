@@ -1,15 +1,14 @@
-import { STREAM_EPOCH_INITIAL } from "@tesroid/shared";
+import {
+  calculateVideoFeedDepthLimit,
+  STREAM_EPOCH_INITIAL,
+  VIDEO_FEED_DEPTH_CONSTANTS,
+} from "@tesroid/shared";
 import {
   type ClientClock,
   type ClientTimerHandle,
   createBrowserClock,
 } from "../transport/ports.js";
-import {
-  buildProbeCandidates,
-  bytesEqual,
-  parseAvccConfigRecord,
-  VIDEO_DECODER_CONSTANTS,
-} from "./avcc-parse.js";
+import { buildProbeCandidates, bytesEqual, parseAvccConfigRecord } from "./avcc-parse.js";
 import type {
   VideoDecoderAdapter,
   VideoDecoderConfigProbe,
@@ -235,14 +234,7 @@ export class VideoDecoderPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   getMaxQueueLimit(targetFps: number): number {
-    if (!Number.isFinite(targetFps) || targetFps <= 0) {
-      return VIDEO_DECODER_CONSTANTS.minQueueLimit;
-    }
-    const scaled = Math.round(targetFps / VIDEO_DECODER_CONSTANTS.fpsQueueDivisor);
-    return Math.min(
-      VIDEO_DECODER_CONSTANTS.maxQueueLimit,
-      Math.max(VIDEO_DECODER_CONSTANTS.minQueueLimit, scaled),
-    );
+    return calculateVideoFeedDepthLimit(targetFps);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
@@ -295,7 +287,7 @@ export class VideoDecoderPipeline {
     this.recoveryTimer = this.clock.setTimeout(() => {
       this.recoveryTimer = null;
       void this.runErrorRecovery(recoveryEpoch, recoveryResetSeq);
-    }, VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
+    }, VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs);
   }
 
   private async runErrorRecovery(recoveryEpoch: number, recoveryResetSeq: number): Promise<void> {

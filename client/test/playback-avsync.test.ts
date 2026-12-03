@@ -8,6 +8,7 @@ import {
   type MediaFrame,
   PROTOCOL_TIMING,
   type TelemetryCategory,
+  VIDEO_FEED_DEPTH_CONSTANTS,
   VIDEO_FLAG,
   type WsCloseCode,
 } from "@tesroid/shared";
@@ -36,7 +37,6 @@ import {
   StreamEpochGate,
   SYNC_CLOCK_CONSTANTS,
   selectSyncPolicy,
-  VIDEO_DECODER_CONSTANTS,
   type VideoDecoderAdapter,
   type VideoDecoderConfigProbe,
   type VideoDecoderFactory,
@@ -705,7 +705,7 @@ describe("client/media (Spec 04)", () => {
       expect(epoch2Decoder?.state).toBe("closed");
       expect(controller.getStatsSnapshot().decoderErrorsDelta).toBe(1);
 
-      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs - 1);
+      clock.advanceBy(VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs - 1);
       expect(eventLog).toEqual([]);
 
       clock.advanceBy(1);
@@ -723,7 +723,7 @@ describe("client/media (Spec 04)", () => {
       videoFactory.getLatestInstance()?.emitError(new Error("second fault"));
       controller.dispatchStreamingEvent({ type: "POWER_SLEEP" });
       expect(audioHarness.scheduledSources.every((s) => s.isStopped())).toBe(true);
-      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs + 50);
+      clock.advanceBy(VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs + 50);
       await flushMicrotasks();
       expect(eventLog).toEqual([]);
 
@@ -896,7 +896,7 @@ describe("client/media (Spec 04)", () => {
       clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
       expect(transport.sentFrames.length).toBe(sentWhileMuted);
       videoFactory.getLatestInstance()?.emitError(new Error("secondary fault"));
-      clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
+      clock.advanceBy(VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs);
       await flushMicrotasks();
       expect(resetCalls).toBe(0);
 

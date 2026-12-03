@@ -1,12 +1,5 @@
 import type { VideoDecoderConfigProbe } from "./ports.js";
 
-export const VIDEO_DECODER_CONSTANTS = {
-  errorRecoveryDelayMs: 150,
-  minQueueLimit: 14,
-  maxQueueLimit: 24,
-  fpsQueueDivisor: 3,
-} as const;
-
 export interface ParsedAvccConfig {
   readonly codec: string;
   readonly description: Uint8Array<ArrayBuffer>;

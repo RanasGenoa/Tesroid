@@ -1,10 +1,15 @@
-import { CHANNEL_ID, type MediaFrame, PROTOCOL_TIMING, VIDEO_FLAG } from "@tesroid/shared";
+import {
+  CHANNEL_ID,
+  type MediaFrame,
+  PROTOCOL_TIMING,
+  VIDEO_FEED_DEPTH_CONSTANTS,
+  VIDEO_FLAG,
+} from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 import {
   type Canvas2DContextLike,
   type CanvasElementLike,
   PlaybackController,
-  VIDEO_DECODER_CONSTANTS,
   type VideoDecoderAdapter,
   type VideoDecoderConfigProbe,
   type VideoDecoderFactory,
@@ -281,8 +286,8 @@ describe("仕様 04 AC-11 配信権威の排他送出", () => {
 
     primary.videoFactory.getLatestInstance()?.emitError(new Error("primary fault"));
     secondary.videoFactory.getLatestInstance()?.emitError(new Error("secondary fault"));
-    primary.clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
-    secondary.clock.advanceBy(VIDEO_DECODER_CONSTANTS.errorRecoveryDelayMs);
+    primary.clock.advanceBy(VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs);
+    secondary.clock.advanceBy(VIDEO_FEED_DEPTH_CONSTANTS.errorRecoveryDelayMs);
     await flushMicrotasks();
     expect(primary.resetCalls).toBeGreaterThan(0);
     expect(secondary.resetCalls).toBe(0);

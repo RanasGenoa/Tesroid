@@ -1,8 +1,5 @@
 export type { ParsedAvccConfig } from "./avcc-parse.js";
-export {
-  parseAvccConfigRecord,
-  VIDEO_DECODER_CONSTANTS,
-} from "./avcc-parse.js";
+export { parseAvccConfigRecord } from "./avcc-parse.js";
 export { Canvas2DRenderer } from "./canvas-renderer.js";
 export type {
   VideoDecoderCallbacks,
