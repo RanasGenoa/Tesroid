@@ -125,6 +125,7 @@ function createPowerPortFakes() {
     clearPrimaryFeedback: () => {
       confirmedPtsUs = null;
     },
+    clearSessionContinuationToken: () => {},
   };
 
   return {

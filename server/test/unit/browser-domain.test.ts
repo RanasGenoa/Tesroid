@@ -1492,6 +1492,7 @@ describe("server/domains/browser (Spec 06)", () => {
         demoteAllStreamingToStandby: () => {},
         promoteStandbyToStreaming: () => {},
         clearPrimaryFeedback: () => {},
+        clearSessionContinuationToken: () => {},
       };
 
       let powerRef: PowerService | undefined;

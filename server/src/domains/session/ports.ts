@@ -30,6 +30,8 @@ export type SessionAuthOutcome =
       readonly displacedSessionId?: SessionConnectionId;
       readonly demotedActingPrimaryId?: SessionConnectionId;
       readonly requiresDualEncoderReset: boolean;
+      // 仕様 02 §2.2 の一時切断中のセッション継続引き継ぎが成立したことを表す（配信側の resume supply 判定にのみ用いる）。
+      readonly sessionContinued?: boolean;
     }
   | {
       readonly ok: false;
