@@ -59,7 +59,6 @@ async function createStreamingHarness(options?: {
   targetBufferMs?: number;
   maxSeconds?: number;
   maxBytes?: number;
-  idleToBufferSeconds?: number;
   asyncResetGate?: () => Promise<void>;
 }) {
   const clock = new FakeClock(1_700_000_000_000);
@@ -132,7 +131,6 @@ async function createStreamingHarness(options?: {
     session,
     ringBuffer,
     catchupPacer,
-    idleToBufferSeconds: options?.idleToBufferSeconds,
     lifecycle: {
       requestBufferHold: async () => {
         lifecycleEvents.push("HOLD");
@@ -439,7 +437,6 @@ describe("server/domains/streaming (Spec 03)", () => {
 
       const harness = await createStreamingHarness({
         targetBufferMs: 10_000,
-        idleToBufferSeconds: 5,
       });
       const { transport: primary1, outcome: auth1 } = await harness.connectPrimary("p-1");
       harness.controller.ingestEncodedPacket({
@@ -748,6 +745,135 @@ describe("server/domains/streaming (Spec 03)", () => {
       await harness.controller.handleUserInteraction(harness.clock.nowMs());
       harness.clock.advanceByMs(10_000);
       expect(harness.controller.getState().kind).toBe("INTERACTIVE");
+    });
+  });
+
+  const feedBacklog = (
+    harness: Awaited<ReturnType<typeof createStreamingHarness>>,
+    epoch: number,
+    fromSec: number,
+    toSec: number,
+  ) => {
+    for (let sec = fromSec; sec <= toSec; sec += 1) {
+      harness.controller.ingestEncodedPacket({
+        mediaType: "video",
+        flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+        streamEpoch: epoch,
+        ptsUs: BigInt(sec) * 1_000_000n,
+        payload: new Uint8Array([sec % 256]),
+      });
+    }
+  };
+
+  const videoPts = (transport: FakeSessionTransport): bigint[] =>
+    decodeMediaFrames(transport)
+      .filter((f) => f.channel === CHANNEL_ID.VIDEO && f.ptsUs > 0n)
+      .map((f) => f.ptsUs);
+
+  describe("Spec 03 AC-19 30 秒超バックログの head 間引きと再開アンカー基準の CATCHUP 排水", () => {
+    it("AC-19: 44 秒断の再参加で間引き後先頭キーフレーム(16s)から窓(26s)まで即送出し、古い確認済み PTS でも永久停止しない", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        feedBacklog(harness, 1, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        feedBacklog(harness, 1, 3, 45);
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        const sent = videoPts(primary2);
+        expect(sent).toContain(16_000_000n);
+        expect(sent.filter((p) => p >= 2_000_000n && p < 16_000_000n)).toHaveLength(0);
+        expect(sent.filter((p) => p > 26_000_000n)).toHaveLength(0);
+
+        // 再生進捗で基準点は確認済み PTS へ合流し、残余が継続供給される。
+        harness.controller.handlePrimaryFeedback("p-2", 1, 20_000_000, 500, 500);
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        const afterProgress = videoPts(primary2);
+        expect(afterProgress).toContain(30_000_000n);
+        expect(afterProgress.filter((p) => p > 30_000_000n)).toHaveLength(0);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-19: 切断前に clientBufferedMs=12,000 を報告済みでも滞留スナップショットが破棄され排水が始まる", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        feedBacklog(harness, 1, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 12_000, 12_000);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        feedBacklog(harness, 1, 3, 45);
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        expect(videoPts(primary2)).toContain(16_000_000n);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-21 操作直後の瞬断でも resume catchup は発火する", () => {
+    it("AC-21: 操作直後（アイドル条件未充足）の継続引き継ぎ参加でも resume catchup は発火する", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        feedBacklog(harness, 1, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+
+        // 操作直後の瞬断を再現する（最終操作から idleToBufferSeconds=5 秒未満で再参加する）。
+        await harness.controller.handleUserInteraction(harness.clock.nowMs());
+        const resetEpoch = harness.getEpoch();
+        feedBacklog(harness, resetEpoch, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", resetEpoch, 1_000_000, 300, 300);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        feedBacklog(harness, resetEpoch, 3, 20);
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", resetEpoch, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        expect(videoPts(primary2)).toContain(1_000_000n);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
     });
   });
 });

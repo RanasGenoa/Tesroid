@@ -5,7 +5,6 @@
 // ControllerCore の狭い中介契約経由でのみ結線する（計画 002 Phase 5C、§7 裁定 5〜7）。
 import {
   assertNever,
-  CATCHUP_FLOW_CONSTANTS,
   createInitialStreamingState,
   isInputAllowed,
   type PowerState,
@@ -35,7 +34,6 @@ export interface StreamingControllerDeps {
   readonly ringBuffer: MediaRingBuffer;
   readonly catchupPacer: CatchupPacer;
   readonly lifecycle: StreamingLifecyclePort;
-  readonly idleToBufferSeconds?: number;
 }
 
 export class StreamingController implements StreamingControlPort {
@@ -43,7 +41,6 @@ export class StreamingController implements StreamingControlPort {
 
   private state: StreamingState = createInitialStreamingState();
   private interactionTimer: TimerHandle | null = null;
-  private lastInteractionAtMs: number | null = null;
   private disposed = false;
 
   private readonly registry: HysteresisRegistry;
@@ -59,7 +56,7 @@ export class StreamingController implements StreamingControlPort {
     commit: (event) => this.commitTransition(event),
     dispatchAsyncLifecycle: (task) => this.dispatchAsyncLifecycle(task),
     clientBufferSnapshot: (streamEpoch) => this.feedback.snapshot(streamEpoch),
-    lastInteractionAtMs: () => this.lastInteractionAtMs,
+    clearClientBufferSnapshot: () => this.feedback.clearSnapshot(),
     evaluateOccupancy: () => this.feedback.evaluateOccupancy(),
     hysteresisFor: (sessionId) => this.registry.getOrCreate(sessionId),
   };
@@ -67,14 +64,6 @@ export class StreamingController implements StreamingControlPort {
   // Spec: docs/specs/03-streaming-transport.md#2.2
   constructor(deps: StreamingControllerDeps) {
     this.deps = deps;
-    const idleSeconds =
-      deps.idleToBufferSeconds !== undefined &&
-      Number.isFinite(deps.idleToBufferSeconds) &&
-      deps.idleToBufferSeconds >= 0
-        ? deps.idleToBufferSeconds
-        : CATCHUP_FLOW_CONSTANTS.idleToBufferSeconds;
-    const idleToBufferMs = Math.round(idleSeconds * 1_000);
-
     this.registry = new HysteresisRegistry(deps.settings);
     this.feedback = new FeedbackTracker({
       core: this.core,
@@ -99,13 +88,11 @@ export class StreamingController implements StreamingControlPort {
     });
     this.join = new JoinCatchup({
       core: this.core,
-      clock: deps.clock,
       settings: deps.settings,
       session: deps.session,
       ringBuffer: deps.ringBuffer,
       catchupPacer: deps.catchupPacer,
       lifecycle: deps.lifecycle,
-      idleToBufferMs,
     });
   }
 
@@ -146,7 +133,6 @@ export class StreamingController implements StreamingControlPort {
     if (this.disposed || !isInputAllowed(this.state)) {
       return;
     }
-    this.lastInteractionAtMs = atMs;
     const preview = transitionStreamingState(this.state, {
       type: "USER_INTERACTION",
       atMs,

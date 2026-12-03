@@ -30,8 +30,9 @@ export const CATCHUP_FLOW_CONSTANTS = {
   progressWindowMinMs: 250,
   progressWindowMaxMs: 5_000,
   maxDrainRate: 20,
-  idleToBufferSeconds: 5,
   keyframeLookbackMaxMs: 5_000,
+  backlogDurationMultiplier: 2,
+  minBacklogDurationMs: 30_000,
 } as const;
 
 export const BUFFER_HOLD_CONSTANTS = {
@@ -176,6 +177,108 @@ export function calculateCatchupFlowProfile(
     socketGuardBytes,
     burstIntervalMs: CATCHUP_FLOW_CONSTANTS.congestedBurstIntervalMs,
   };
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.4
+export function calculateCatchupMaxBacklogMs(targetBufferMs: number): number {
+  return Math.max(
+    CATCHUP_FLOW_CONSTANTS.backlogDurationMultiplier * nonNegativeFinite(targetBufferMs),
+    CATCHUP_FLOW_CONSTANTS.minBacklogDurationMs,
+  );
+}
+
+export interface CatchupQueueEntryMeta {
+  readonly mediaType: "video" | "audio";
+  readonly isKeyframe: boolean;
+  readonly ptsUs: bigint;
+}
+
+// head 側 GOP 単位間引きの削除件数（0 = 間引き不要）。フレーム絶対上限と
+// max(2×目標バッファ, 30 秒) 超過を、キーフレーム境界で先頭から詰める既存意味論の純関数化。
+// Spec: docs/specs/03-streaming-transport.md#2.4
+export function calculateCatchupBacklogTrimCount(
+  entries: readonly CatchupQueueEntryMeta[],
+  targetBufferMs: number,
+): number {
+  const maxDurationUs = BigInt(calculateCatchupMaxBacklogMs(targetBufferMs)) * 1_000n;
+  let head = 0;
+  while (head < entries.length) {
+    const oldest = entries[head];
+    const latest = entries[entries.length - 1];
+    const overFrameCap = entries.length - head > CATCHUP_FLOW_CONSTANTS.maxQueueFrames;
+    const overDuration =
+      oldest !== undefined && latest !== undefined && latest.ptsUs - oldest.ptsUs > maxDurationUs;
+
+    if (!overFrameCap && !overDuration) {
+      break;
+    }
+
+    let firstKeyframeIndex = -1;
+    let secondKeyframeIndex = -1;
+    for (let i = head; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (entry === undefined || entry.mediaType !== "video" || !entry.isKeyframe) {
+        continue;
+      }
+      if (firstKeyframeIndex === -1) {
+        firstKeyframeIndex = i;
+      } else {
+        secondKeyframeIndex = i;
+        break;
+      }
+    }
+
+    if (secondKeyframeIndex !== -1) {
+      head = secondKeyframeIndex;
+      continue;
+    }
+    if (firstKeyframeIndex > head) {
+      head = firstKeyframeIndex;
+      continue;
+    }
+    if (overFrameCap) {
+      head += 1;
+      continue;
+    }
+    break;
+  }
+  return head;
+}
+
+// 実効フローゲート基準点。trim 非発動（resume anchor ≤ confirmed）時は confirmed と一致し従来挙動と同一。
+// Spec: docs/specs/03-streaming-transport.md#2.4
+export function resolveCatchupFlowAnchorPtsUs(
+  confirmedPtsUs: bigint | null,
+  resumeAnchorPtsUs: bigint | null,
+): bigint | null {
+  if (confirmedPtsUs === null) {
+    return resumeAnchorPtsUs;
+  }
+  if (resumeAnchorPtsUs === null) {
+    return confirmedPtsUs;
+  }
+  return confirmedPtsUs > resumeAnchorPtsUs ? confirmedPtsUs : resumeAnchorPtsUs;
+}
+
+// 送出可否 = max(entry PTS − 基準点, クライアント滞留) ≤ 実効ウィンドウ。
+// 基準点未知（drain 未開始）のみ素通しし、滞留未知でも entry PTS 上限は適用する。
+// Spec: docs/specs/03-streaming-transport.md#2.4
+export interface CatchupFlowGateInput {
+  readonly entryPtsUs: bigint;
+  readonly anchorPtsUs: bigint | null;
+  readonly clientBufferedMs: number | null;
+  readonly effectiveWindowMs: number;
+}
+
+export function evaluateCatchupFlowGate(input: CatchupFlowGateInput): boolean {
+  if (input.anchorPtsUs === null) {
+    return true;
+  }
+  const aheadPtsMs =
+    input.entryPtsUs > input.anchorPtsUs ? Number(input.entryPtsUs - input.anchorPtsUs) / 1_000 : 0;
+  const clientBufferedMs =
+    input.clientBufferedMs === null ? 0 : nonNegativeFinite(input.clientBufferedMs);
+  return Math.max(aheadPtsMs, clientBufferedMs) <= input.effectiveWindowMs;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.6

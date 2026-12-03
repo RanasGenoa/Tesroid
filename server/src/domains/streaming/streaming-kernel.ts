@@ -24,7 +24,7 @@ export interface ControllerCore {
   commit(event: StreamingEvent): void;
   dispatchAsyncLifecycle(task: () => Promise<void>): void;
   clientBufferSnapshot(streamEpoch: number): ClientBufferSnapshot | null;
-  lastInteractionAtMs(): number | null;
+  clearClientBufferSnapshot(): void;
   evaluateOccupancy(): void;
   hysteresisFor(sessionId: SessionConnectionId): SocketLiveHysteresis;
 }

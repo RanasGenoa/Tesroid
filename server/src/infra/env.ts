@@ -15,7 +15,6 @@ export interface ServerEnvConfig {
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
   readonly playbackBufferMaxBytes: number;
-  readonly idleToBufferSeconds: number;
 }
 
 export const SERVER_ENV_DEFAULTS = {
@@ -28,7 +27,6 @@ export const SERVER_ENV_DEFAULTS = {
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
-  idleToBufferSeconds: 5,
 } as const;
 
 export interface EnvReader {
@@ -117,12 +115,6 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
       raw.PLAYBACK_BUFFER_MAX_BYTES,
       SERVER_ENV_DEFAULTS.playbackBufferMaxBytes,
       1,
-      Number.MAX_SAFE_INTEGER,
-    ),
-    idleToBufferSeconds: parseBoundedInt(
-      raw.IDLE_TO_BUFFER_SECONDS,
-      SERVER_ENV_DEFAULTS.idleToBufferSeconds,
-      0,
       Number.MAX_SAFE_INTEGER,
     ),
   };

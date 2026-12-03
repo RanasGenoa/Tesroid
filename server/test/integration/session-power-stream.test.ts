@@ -61,7 +61,6 @@ function makeEnv(dataDir: string): ServerEnvConfig {
     bufferHoldExpireMinutes: SERVER_ENV_DEFAULTS.bufferHoldExpireMinutes,
     playbackBufferSeconds: SERVER_ENV_DEFAULTS.playbackBufferSeconds,
     playbackBufferMaxBytes: SERVER_ENV_DEFAULTS.playbackBufferMaxBytes,
-    idleToBufferSeconds: SERVER_ENV_DEFAULTS.idleToBufferSeconds,
   };
 }
 
@@ -1633,6 +1632,222 @@ describe("Integration: Session, Power & Stream Reset", () => {
           ),
         ).toBe(false);
         expect(harness.container.streaming.getState().kind).not.toBe("CATCHUP");
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-19 30 秒超一時断の PIN 再認証からの CATCHUP 排水", () => {
+    it("Spec 03 AC-19: 44 秒分のバックログで間引き後先頭キーフレーム(16s)から窓内の実到着が始まり、epoch は進まず再生進捗で残余が継続供給される", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        for (let sec = 1; sec <= 2; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 300,
+          audioBufferedMs: 300,
+        });
+        await flushMicrotasks();
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        // 切断区間 44 秒分（max(2×目標バッファ, 30 秒) 超過）をリングへ投入する。
+        for (let sec = 3; sec <= 45; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec % 256]),
+          });
+        }
+        await flushMicrotasks();
+
+        const rejoin = await harness.connectClient();
+        await rejoin.nextControl("AUTH_REQUIRED");
+        rejoin.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authR = await rejoin.nextControl("AUTH_OK");
+        expect(authR.streamEpoch).toBe(authP.streamEpoch);
+
+        const videoPtsOf = (frames: MediaFrame[]): bigint[] =>
+          frames
+            .filter(
+              (f) =>
+                f.channel === CHANNEL_ID.VIDEO &&
+                (f.flags & VIDEO_FLAG.CONFIG) === 0 &&
+                f.ptsUs > 0n,
+            )
+            .map((f) => f.ptsUs);
+
+        const seen: bigint[] = [];
+        for (let i = 0; i < 30; i += 1) {
+          seen.push(...videoPtsOf(rejoin.drainMediaFrames()));
+          if (seen.includes(16_000_000n)) {
+            break;
+          }
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        // 間引きで 16s 手前まで捨てられた先頭キーフレームから配送が始まる。
+        expect(seen).toContain(16_000_000n);
+        expect(seen.filter((p) => p >= 2_000_000n && p < 16_000_000n)).toHaveLength(0);
+
+        // 実受信に基づく再生進捗で残余キューが継続供給される。
+        rejoin.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 20_000_000,
+          videoBufferedMs: 500,
+          audioBufferedMs: 500,
+        });
+        const progressed: bigint[] = [...seen];
+        for (let i = 0; i < 30; i += 1) {
+          progressed.push(...videoPtsOf(rejoin.drainMediaFrames()));
+          if (progressed.includes(30_000_000n)) {
+            break;
+          }
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        expect(progressed).toContain(30_000_000n);
+        expect(authR.streamEpoch).toBe(authP.streamEpoch);
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-20 BUFFER_HOLD 維持中の 30 秒超バックログ実排水と生成自動再開", () => {
+    it("Spec 03 AC-20: BUFFER_HOLD 再参加で間引き後アンカーから窓分の実送出が始まり、占有率 ≤10% で ACTIVE/LIVE へ自動復帰する", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        for (let sec = 1; sec <= 2; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 400,
+          audioBufferedMs: 2_800,
+        });
+        await flushMicrotasks();
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+
+        // 51 秒分の生成で未消費占有率 ≥85% とし、BUFFER_HOLD（生成凍結）で 30 秒超バックログを保持する。
+        for (let sec = 3; sec <= 52; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec % 256]),
+          });
+        }
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+
+        const rejoin = await harness.connectClient();
+        await rejoin.nextControl("AUTH_REQUIRED");
+        rejoin.sendBinary(encodeAuthFrame({ kind: "TOKEN", token: authP.token }));
+        const authR = await rejoin.nextControl("AUTH_OK");
+        expect(authR.powerState).toBe("BUFFER_HOLD");
+
+        const videoPtsOf = (frames: MediaFrame[]): bigint[] =>
+          frames
+            .filter(
+              (f) =>
+                f.channel === CHANNEL_ID.VIDEO &&
+                (f.flags & VIDEO_FLAG.CONFIG) === 0 &&
+                f.ptsUs > 0n,
+            )
+            .map((f) => f.ptsUs);
+
+        // フィードバック到着前でも、間引き後アンカー(26s)から窓内(36s まで)の実送出が始まる。
+        const seen: bigint[] = [];
+        for (let i = 0; i < 30; i += 1) {
+          seen.push(...videoPtsOf(rejoin.drainMediaFrames()));
+          if (seen.includes(26_000_000n)) {
+            break;
+          }
+          harness.clock.advanceByMs(500);
+          await flushMicrotasks();
+        }
+        expect(seen).toContain(26_000_000n);
+        expect(seen.filter((p) => p >= 2_000_000n && p < 26_000_000n)).toHaveLength(0);
+
+        // 実受信フレームの再生進捗報告で占有率 ≤10% に達し、生成再開・新 epoch LIVE へ移行する。
+        rejoin.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 48_000_000,
+          videoBufferedMs: 100,
+          audioBufferedMs: 100,
+        });
+        await flushMicrotasks();
+        harness.clock.advanceByMs(200);
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("ACTIVE");
+        expect(harness.container.streaming.getState().kind).toBe("LIVE");
+        expect(harness.container.streaming.getState().streamEpoch).not.toBe(authP.streamEpoch);
       } finally {
         await harness.cleanup();
       }

@@ -2,13 +2,19 @@ import {
   alignEncodeDimensions,
   alignLayoutDimensions,
   BUFFER_HOLD_CONSTANTS,
+  CATCHUP_FLOW_CONSTANTS,
+  type CatchupQueueEntryMeta,
   calculateAutoSleepDelayMs,
   calculateBufferHoldOccupancy,
+  calculateCatchupBacklogTrimCount,
   calculateCatchupFlowProfile,
+  calculateCatchupMaxBacklogMs,
   calculateLiveWatermarks,
   calculateServerRemainingBufferMs,
   computeContainRect,
+  evaluateCatchupFlowGate,
   mapTouchToStreamCoordinates,
+  resolveCatchupFlowAnchorPtsUs,
 } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 
@@ -255,5 +261,87 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
     expect(calculateAutoSleepDelayMs(-1)).toBeNull();
     expect(calculateAutoSleepDelayMs(0.1)).toBe(15_000);
     expect(calculateAutoSleepDelayMs(3)).toBe(180_000);
+  });
+});
+
+describe("shared/geometry (Spec 03 AC-19 再開アンカー基準フローゲート純関数)", () => {
+  const v = (ptsUs: number, keyframe = false): CatchupQueueEntryMeta => ({
+    mediaType: "video",
+    isKeyframe: keyframe,
+    ptsUs: BigInt(Math.round(ptsUs)),
+  });
+  const a = (ptsUs: number): CatchupQueueEntryMeta => ({
+    mediaType: "audio",
+    isKeyframe: false,
+    ptsUs: BigInt(Math.round(ptsUs)),
+  });
+  const sec = (s: number): bigint => v(s * 1_000_000).ptsUs;
+
+  it("Spec 03 AC-19: calculateCatchupMaxBacklogMs は max(2×target, 30_000) を返す", () => {
+    expect(calculateCatchupMaxBacklogMs(0)).toBe(30_000);
+    expect(calculateCatchupMaxBacklogMs(10_000)).toBe(30_000);
+    expect(calculateCatchupMaxBacklogMs(20_000)).toBe(40_000);
+    expect(calculateCatchupMaxBacklogMs(30_000)).toBe(60_000);
+  });
+
+  it("Spec 03 AC-19: calculateCatchupBacklogTrimCount は 30 秒境界で 0、超過時は GOP 単位で先頭キーフレームまで間引く", () => {
+    const build = (lastSec: number): CatchupQueueEntryMeta[] => {
+      const entries: CatchupQueueEntryMeta[] = [];
+      for (let s = 1; s <= lastSec; s += 1) {
+        entries.push(v(s * 1_000_000, s % 5 === 1));
+      }
+      return entries;
+    };
+    expect(calculateCatchupBacklogTrimCount(build(30), 10_000)).toBe(0);
+    // 44 秒 backlog: 1s 起点 → 6s → 11s → 16s で 29 秒 ≤ 30 秒に収まる。
+    const fortyFour = build(45);
+    const drop = calculateCatchupBacklogTrimCount(fortyFour, 10_000);
+    expect(fortyFour[drop]?.ptsUs).toBe(sec(16));
+    // 先頭が部分 GOP（音声のみ）の場合は最初のキーフレームまでを一括で捨てる。
+    const withLeadAudio = [
+      a(1_000_000),
+      a(2_000_000),
+      v(3_000_000, true),
+      ...build(45).filter((e) => e.ptsUs >= sec(4)),
+    ];
+    const drop2 = calculateCatchupBacklogTrimCount(withLeadAudio, 10_000);
+    expect(withLeadAudio[drop2]?.isKeyframe ?? false).toBe(true);
+    // 単一巨大 GOP（キーフレーム 1 本のみ）はフレーム上限超過時のみ 1 件ずつ前進する。
+    const singleGop: CatchupQueueEntryMeta[] = [v(0, true)];
+    for (let i = 1; i <= CATCHUP_FLOW_CONSTANTS.maxQueueFrames + 5; i += 1) {
+      singleGop.push(v(i * 1_000, false));
+    }
+    const drop3 = calculateCatchupBacklogTrimCount(singleGop, 10_000);
+    expect(drop3).toBeGreaterThanOrEqual(1);
+    expect(drop3).toBeLessThanOrEqual(6);
+  });
+
+  it("Spec 03 AC-19: resolveCatchupFlowAnchorPtsUs は confirmed と resume anchor の最大値を基準点とし、null 側は他方へ合流する", () => {
+    expect(resolveCatchupFlowAnchorPtsUs(sec(10), sec(16))).toBe(sec(16));
+    expect(resolveCatchupFlowAnchorPtsUs(sec(20), sec(16))).toBe(sec(20));
+    expect(resolveCatchupFlowAnchorPtsUs(null, sec(16))).toBe(sec(16));
+    expect(resolveCatchupFlowAnchorPtsUs(sec(10), null)).toBe(sec(10));
+    expect(resolveCatchupFlowAnchorPtsUs(null, null)).toBeNull();
+  });
+
+  it("Spec 03 AC-19: evaluateCatchupFlowGate は基準点からの先行が実効ウィンドウ以内を通し、滞留未知でも上限を適用し、アンカー未知は素通しする", () => {
+    const gate = (
+      entryPtsUs: bigint,
+      anchorPtsUs: bigint | null,
+      bufferedMs: number | null,
+      windowMs: number,
+    ): boolean =>
+      evaluateCatchupFlowGate({
+        entryPtsUs,
+        anchorPtsUs,
+        clientBufferedMs: bufferedMs,
+        effectiveWindowMs: windowMs,
+      });
+    expect(gate(sec(26), sec(16), null, 10_000)).toBe(true);
+    expect(gate(v(26_500_000).ptsUs, sec(16), null, 10_000)).toBe(false);
+    expect(gate(sec(5), sec(16), null, 10_000)).toBe(true);
+    expect(gate(sec(17), sec(16), 12_000, 10_000)).toBe(false);
+    expect(gate(sec(17), sec(16), -50, 10_000)).toBe(true);
+    expect(gate(sec(999), null, null, 10_000)).toBe(true);
   });
 });
