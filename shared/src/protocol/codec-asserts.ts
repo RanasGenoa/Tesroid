@@ -137,7 +137,10 @@ export function assertValidServerControlMessage(
       }
       return;
     case "AUTH_FAILED":
-      if (!isString(value.reason) || !isFiniteNumber(value.remainingAttempts)) {
+      if (
+        !isString(value.reason) ||
+        !(value.remainingAttempts === null || isFiniteNumber(value.remainingAttempts))
+      ) {
         throw new ProtocolError("INVALID_CONTROL_JSON", "Invalid AUTH_FAILED fields");
       }
       return;

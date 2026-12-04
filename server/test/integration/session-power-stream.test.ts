@@ -599,6 +599,31 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
+  describe("Spec 02 AC-12 トークン失効 AUTH_FAILED の remainingAttempts: null 分離", () => {
+    it("Spec 02 AC-12: invalid TOKEN auth returns AUTH_FAILED with remainingAttempts null and does not decrement PIN lockout attempts", async () => {
+      const harness = await startHarness();
+      try {
+        const client = await harness.connectClient();
+        await client.nextControl("AUTH_REQUIRED");
+        client.sendBinary(encodeAuthFrame({ kind: "TOKEN", token: "f".repeat(64) }));
+
+        const failed = await client.nextControl("AUTH_FAILED");
+        expect(failed.reason).toBe("INVALID_TOKEN");
+        expect(failed.remainingAttempts).toBeNull();
+
+        const status = await harness.app.inject({ method: "GET", url: "/api/status" });
+        const statusBody = status.json() as {
+          consecutiveFailures: number;
+          remainingAttempts: number;
+        };
+        expect(statusBody.consecutiveFailures).toBe(0);
+        expect(statusBody.remainingAttempts).toBe(AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures);
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+
   describe("Spec 02 AC-03 SECONDARY 制御抑止と PONG 同期メタデータ", () => {
     it("Spec 02 AC-03: ignores resize/reset from SECONDARY_STREAMING, omits audio packets to secondaries, and attaches fresh primary sync metadata on PONG", async () => {
       const harness = await startHarness();

@@ -37,7 +37,8 @@ export type SessionAuthOutcome =
       readonly ok: false;
       readonly closeCode: WsCloseCode;
       readonly reason: string;
-      readonly remainingAttempts?: number;
+      // PIN 試行回数に紐づく失敗のみ数値、トークン失効などロックアウト対象外は null（仕様 02 §2.1）。
+      readonly remainingAttempts?: number | null;
     };
 
 export interface PrimaryDisconnectOutcome {

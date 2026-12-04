@@ -158,3 +158,42 @@ describe("仕様 07 AC-08 PIN 画面演出と設定コンソール入口", () =>
     h.dispose();
   });
 });
+
+describe("Spec 02 AC-12 トークン失効 AUTH_FAILED null で PIN 画面復帰・残回数保持", () => {
+  it("Spec 02 AC-12: AUTH_FAILED with remainingAttempts null after a TOKEN auth clears tab storage, keeps remainingPinAttempts, and routes to PIN without LOCKED", async () => {
+    const h = createHarness();
+    h.rest.statusResult = {
+      ok: true,
+      status: 200,
+      data: {
+        isSetupCompleted: true,
+        hasActiveSession: false,
+        powerState: "ACTIVE",
+        consecutiveFailures: 0,
+        isLocked: false,
+        remainingAttempts: 10,
+        locale: "ja-JP",
+      },
+    };
+    await h.store.bootstrap();
+    expect(h.store.getState().route).toBe("PIN");
+
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+    expect(h.sessionStorage.load()?.token).not.toBeNull();
+
+    // TOKEN 認証済み接続でトークン失効を通知される（ロックアウト対象外の失敗は remainingAttempts: null）。
+    h.transport.triggerControl({
+      type: "AUTH_FAILED",
+      reason: "INVALID_TOKEN",
+      remainingAttempts: null,
+    });
+
+    expect(h.sessionStorage.load()).toBeNull();
+    expect(h.store.getState().isAuthenticated).toBe(false);
+    expect(h.store.getState().route).toBe("PIN");
+    expect(h.statusRoot.querySelector('[data-testid="route-locked"]')).toBeNull();
+    expect(h.store.getState().remainingPinAttempts).toBe(10);
+    h.dispose();
+  });
+});
