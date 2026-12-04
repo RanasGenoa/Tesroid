@@ -26,9 +26,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function defaultStorageBackend(): SessionStorageBackend | null {
   try {
-    const candidate = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")?.value as
-      | SessionStorageBackend
-      | undefined;
+    // 実ブラウザの sessionStorage は Window プロトタイプ上のアクセッサであり descriptor の .value では取れない（仕様 01 AC-12）。
+    const candidate = (globalThis as { sessionStorage?: SessionStorageBackend | undefined })
+      .sessionStorage;
     if (
       candidate !== undefined &&
       candidate !== null &&
