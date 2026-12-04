@@ -7,13 +7,10 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { AppStore } from "../src/state/index.js";
 import { BrowserTabSessionStorage } from "../src/state/session-storage.js";
-import type {
-  WebSocketLike,
-  WebSocketMessageEventLike,
-} from "../src/transport/ports.js";
 import { ReconnectingWsClient } from "../src/transport/index.js";
-import { FakeClock, FakeMemoryStorage } from "./helpers/ui-harness.js";
+import type { WebSocketLike, WebSocketMessageEventLike } from "../src/transport/ports.js";
 import { NullPlaybackController, NullRestClient } from "./helpers/fakes.js";
+import { FakeClock, FakeMemoryStorage } from "./helpers/ui-harness.js";
 
 class FakeSocket implements WebSocketLike {
   binaryType = "arraybuffer";
@@ -108,12 +105,14 @@ describe("仕様 01 AC-12 タブトークンのブラウザ永続化と再接続
       void store.loginPrimaryPin("1234");
       await new Promise((r) => setTimeout(r, 0));
       expect(sockets).toHaveLength(1);
-      sockets[0].open();
-      sockets[0].serverSend(
-        encodeServerControlFrame({ type: "AUTH_REQUIRED", isSetupCompleted: true }),
-      );
-      expect(authFrames(sockets[0])).toEqual(["1234"]);
-      sockets[0].serverSend(
+      const s1 = sockets[0];
+      if (s1 === undefined) {
+        throw new Error("initial socket missing");
+      }
+      s1.open();
+      s1.serverSend(encodeServerControlFrame({ type: "AUTH_REQUIRED", isSetupCompleted: true }));
+      expect(authFrames(s1)).toEqual(["1234"]);
+      s1.serverSend(
         encodeServerControlFrame({
           type: "AUTH_OK",
           role: "PRIMARY",
@@ -124,11 +123,14 @@ describe("仕様 01 AC-12 タブトークンのブラウザ永続化と再接続
         }),
       );
 
-      sockets[0].close(1006);
+      s1.close(1006);
       await new Promise((r) => setTimeout(r, 0));
       clock.advanceBy(1_000);
       expect(sockets.length).toBeGreaterThanOrEqual(2);
       const s2 = sockets[1];
+      if (s2 === undefined) {
+        throw new Error("reconnect socket missing");
+      }
       s2.open();
 
       // onOpen 直後（AUTH_REQUIRED 受信前）に TOKEN 認証が自動送信される。
