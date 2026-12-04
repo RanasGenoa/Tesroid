@@ -1,11 +1,14 @@
 import { calculateClientAccumulateMaxDepthMs, evaluateCatchupFlowGate } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
+import { CatchupVideoQueue } from "../src/media/frame-queues.js";
+import type { VideoDecoderFactory, VideoFrameLike } from "../src/media/ports.js";
 import type { EncodedVideoPacket } from "../src/media/pre-decode-policy.js";
 import {
   type PreDecodeFeedPort,
   PreDecodePacketQueue,
   type PreDecodePolicy,
 } from "../src/media/pre-decode-queue.js";
+import { VideoDecoderPipeline } from "../src/media/video-decoder-pipeline.js";
 
 class FakeFeedPort implements PreDecodeFeedPort {
   readonly fed: EncodedVideoPacket[] = [];
@@ -307,5 +310,120 @@ describe("仕様 04 AC-23 窓分離による CATCHUP 平衡状態の無損失維
       droppedCollided += fresh.enqueue(pkt(i * FRAME_MS, i % GOP_FRAMES === 0), collided).dropped;
     }
     expect(droppedCollided).toBeGreaterThanOrEqual(GOP_FRAMES);
+  });
+});
+
+// WebCodecs の順序仕様を模した fake: decode job は完了時に出力を生成し（decodeQueueSize は
+// 即座に減る）、onOutput コールバックによる delivery は後続タスクで走る（テストでは
+// deliverNext() の明示呼び出しで模倣）。生成〜delivery の間、フレームはどちらの計数にも現れない。
+class AsyncDeliveryFakeFactory implements VideoDecoderFactory {
+  private produced: VideoFrameLike[] = [];
+  private callbacks: { readonly onOutput: (frame: VideoFrameLike) => void } | null = null;
+
+  async isConfigSupported(_config: unknown): Promise<boolean> {
+    return true;
+  }
+
+  create(callbacks: {
+    readonly onOutput: (frame: VideoFrameLike) => void;
+    readonly onError: (error: Error) => void;
+  }) {
+    this.callbacks = callbacks;
+    let closed = false;
+    return {
+      get state() {
+        return closed ? "closed" : "configured";
+      },
+      // 高速デコーダ（実測 decodeQueueSize≈0 と同様に、job は即完了してキューに残らない）
+      get decodeQueueSize() {
+        return 0;
+      },
+      configure: () => {},
+      decode: (_payload: Uint8Array, timestampUs: number, _isKeyframe: boolean) => {
+        this.produced.push({
+          timestamp: timestampUs,
+          codedWidth: 4,
+          codedHeight: 4,
+          duration: 33_333,
+          close: () => {},
+        } as unknown as VideoFrameLike);
+      },
+      close: () => {
+        closed = true;
+        this.produced = [];
+      },
+    };
+  }
+
+  deliverNext(): boolean {
+    const head = this.produced.shift();
+    if (head === undefined || this.callbacks === null) {
+      return false;
+    }
+    this.callbacks.onOutput(head);
+    return true;
+  }
+
+  get producedCount(): number {
+    return this.produced.length;
+  }
+}
+
+const fakeAvccConfig = new Uint8Array([0x01, 0x42, 0x00, 0x1f, 0xfc, 0xe1, 0x00]);
+
+describe("仕様 04 AC-26 総投入深度の実測完全性（未排出出力を含む）", () => {
+  it("getDecodeQueueSize は生成済み・未 delivery の出力数を投入ゲートへ報告する", async () => {
+    const factory = new AsyncDeliveryFakeFactory();
+    const pipeline = new VideoDecoderPipeline(
+      { onFrame: () => {}, onDecoderError: () => {}, onNeedsReset: () => {} },
+      { decoderFactory: factory },
+    );
+    expect(await pipeline.configure(fakeAvccConfig, 1)).toBe(true);
+    pipeline.decode(new Uint8Array(4), 0, true, 1);
+    pipeline.decode(new Uint8Array(4), 33_333, false, 1);
+    // デコードキューは空（job 完了・出力生成済み）だが delivery は未実施。
+    expect(factory.producedCount).toBe(2);
+    expect(pipeline.getDecodeQueueSize()).toBe(2);
+  });
+
+  it("CATCHUP 投入は描画スロット容量を超えず、push 超過による先頭 eviction が発生しない", async () => {
+    const factory = new AsyncDeliveryFakeFactory();
+    const slot = new CatchupVideoQueue(16);
+    const pipeline = new VideoDecoderPipeline(
+      {
+        onFrame: (frame, streamEpoch, isKeyframe) => {
+          slot.push({
+            streamEpoch,
+            ptsUs: frame.timestamp,
+            isKeyframe,
+            frame,
+            receivedAtMs: 0,
+          });
+        },
+        onDecoderError: () => {},
+        onNeedsReset: () => {},
+      },
+      { decoderFactory: factory },
+    );
+    await pipeline.configure(fakeAvccConfig, 1);
+    const preQueue = new PreDecodePacketQueue({
+      decodeQueueSize: () => pipeline.getDecodeQueueSize(),
+      renderSlotOccupancy: () => slot.getMetrics().count,
+      feed: (packet) => pipeline.decode(packet.payload, packet.ptsUs, packet.isKeyframe, 1),
+    });
+    const policy = accumulatePolicy(30_000, 16);
+    // H.264 デコーダの出力パイプライン（GOP 並べ替え）を模し、生成された出力は
+    // 約 5 本分の遅延後に delivery される（実測 decodeQueueSize≈0・slot 満杯・evict 持続と整合）。
+    const PIPELINE_DEPTH = 5;
+    let evictions = 0;
+    for (let i = 0; i < 40; i += 1) {
+      preQueue.enqueue(pkt(i * 33, i === 0), policy);
+      if (i > PIPELINE_DEPTH) {
+        factory.deliverNext();
+      }
+      evictions += slot.consumeEvictions().count;
+    }
+    expect(slot.getMetrics().count).toBeLessThanOrEqual(16);
+    expect(evictions).toBe(0);
   });
 });
