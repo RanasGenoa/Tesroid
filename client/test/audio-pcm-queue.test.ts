@@ -1,0 +1,137 @@
+// audio-pcm-queue.ts（純粋境界）の単体テスト。Web Audio 実行シェルを挟まず、
+// 数値入力のみのキュー破棄・候補収集契約を直接検証する（vi.mock/vi.spyOn 不使用）。
+
+import { describe, expect, it } from "vitest";
+import { AudioPcmQueue, type QueuedPcmChunk } from "../src/media/audio-pcm-queue.js";
+
+function chunk(startPtsUs: number, durationUs: number): QueuedPcmChunk {
+  const samples = Math.round((durationUs / 1_000_000) * 48);
+  return {
+    ptsUs: startPtsUs,
+    durationUs,
+    left: new Float32Array(samples),
+    right: new Float32Array(samples),
+  };
+}
+
+function buildQueue(ranges: ReadonlyArray<readonly [number, number]>): AudioPcmQueue {
+  const queue = new AudioPcmQueue();
+  for (const [ptsUs, durationUs] of ranges) {
+    queue.push(chunk(ptsUs, durationUs));
+  }
+  return queue;
+}
+
+describe("AudioPcmQueue 純粋境界: dropChunksEndingBefore（仕様 04 AC-22 live-jump flush 相当）", () => {
+  it("終端が目標より完全に古いチャンクのみ破棄し、目標を跨ぐ断片は保持する", () => {
+    const queue = buildQueue([
+      [0, 1_000_000],
+      [1_000_000, 1_000_000],
+      [2_000_000, 1_000_000],
+    ]);
+    expect(queue.dropChunksEndingBefore(2_500_000)).toBe(2);
+    expect(queue.size()).toBe(1);
+    expect(queue.peekHead()?.ptsUs).toBe(2_000_000);
+    expect(queue.totalDurationUs()).toBe(1_000_000);
+  });
+
+  it("目標が全チャンクより古い・空キューでは破棄 0 で不変", () => {
+    const queue = buildQueue([[0, 1_000_000]]);
+    expect(queue.dropChunksEndingBefore(0)).toBe(0);
+    expect(new AudioPcmQueue().dropChunksEndingBefore(5_000_000)).toBe(0);
+  });
+});
+
+describe("AudioPcmQueue 純粋境界: hasCoverageReaching（仕様 04 AC-04 バックログ実在ガード）", () => {
+  it("最新断片の終端が目標に届く場合のみ true", () => {
+    const queue = buildQueue([[0, 1_000_000]]);
+    expect(queue.hasCoverageReaching(1_000_000)).toBe(true);
+    expect(queue.hasCoverageReaching(1_000_001)).toBe(false);
+    expect(new AudioPcmQueue().hasCoverageReaching(0)).toBe(false);
+  });
+});
+
+describe("AudioPcmQueue 純粋境界: dropStaleUpTo（仕様 04 AC-14 stale 一括破棄）", () => {
+  it("再生地点から 1.5 s 以内のジッタでは絶対に破棄しない", () => {
+    const queue = buildQueue([[0, 1_000_000]]);
+    expect(queue.dropStaleUpTo(1_400_000)).toBe(0);
+    expect(queue.size()).toBe(1);
+  });
+
+  it("1.5 s 超遅れが存在する場合のみ、再生地点+60 ms まで一括で破棄する", () => {
+    const queue = buildQueue([
+      [0, 500_000],
+      [500_000, 500_000],
+      [1_000_000, 500_000],
+      [1_500_000, 500_000],
+      [2_500_000, 500_000],
+    ]);
+    // playback=2_600_000 → stale 境界 1_100_000 超遅れが存在 → resync target 2_060_000 まで破棄。
+    expect(queue.dropStaleUpTo(2_600_000)).toBe(4);
+    expect(queue.size()).toBe(1);
+    expect(queue.peekHead()?.ptsUs).toBe(2_500_000);
+    expect(queue.totalDurationUs()).toBe(500_000);
+  });
+});
+
+describe("AudioPcmQueue 純粋境界: pruneBacklogKeepingCushion（仕様 04 §2.2 復帰剪定）", () => {
+  it("retainMs クッションを保ち、映像が未到達の未来断片は供給リードとして保持する", () => {
+    const queue = buildQueue([
+      [0, 1_000_000],
+      [1_000_000, 1_000_000],
+      [2_000_000, 1_000_000],
+      [3_000_000, 1_000_000],
+    ]);
+    // videoProgress=2_500_000: head(pts<2.5M)のみ剪定候補、末尾は retainMs=1s クッションとして保持。
+    const dropped = queue.pruneBacklogKeepingCushion(1_000, 2_500_000);
+    expect(dropped).toBe(3);
+    expect(queue.size()).toBe(1);
+    expect(queue.totalDurationUs()).toBe(1_000_000);
+  });
+
+  it("videoProgress=null（映像進行不明）でもクッション下限は割らない", () => {
+    const queue = buildQueue([
+      [0, 1_000_000],
+      [1_000_000, 1_000_000],
+    ]);
+    // 剪定は進むが、残り 1 断分（retainMs 相当）を下回らない所で停止する。
+    expect(queue.pruneBacklogKeepingCushion(1_000, null)).toBe(1);
+    expect(queue.size()).toBe(1);
+    expect(queue.totalDurationUs()).toBe(1_000_000);
+  });
+});
+
+describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（先読み窓・上限会計）", () => {
+  it("仮想カーソルが maxAheadSec に達する候補のみ pop し、duration 会計を減算する", () => {
+    const queue = buildQueue([
+      [0, 250_000],
+      [250_000, 250_000],
+      [500_000, 250_000],
+    ]);
+    // 0.25 s は二進浮動小数で正確。カーソル 0.5 s 到達時点で停止する境界を確定検証する。
+    const candidates = queue.collectScheduleCandidates(10, 10, 0.5, null);
+    expect(candidates.map((c) => c.ptsUs)).toEqual([0, 250_000]);
+    expect(queue.size()).toBe(1);
+    expect(queue.totalDurationUs()).toBe(250_000);
+  });
+
+  it("映像進行より videoLeadHoldMs(8s) 超先行する音声は候補に含めない", () => {
+    const queue = buildQueue([
+      [0, 200_000],
+      [9_000_000, 200_000],
+    ]);
+    const candidates = queue.collectScheduleCandidates(10, 10, 10, 0);
+    expect(candidates.map((c) => c.ptsUs)).toEqual([0]);
+  });
+
+  it("trimOverCap は上限超過分を先頭から切り、空になるまで継続する", () => {
+    const queue = buildQueue([
+      [0, 1_000_000],
+      [1_000_000, 1_000_000],
+    ]);
+    expect(queue.trimOverCap(1_200_000)).toBe(1);
+    expect(queue.totalDurationUs()).toBe(1_000_000);
+    expect(queue.trimOverCap(0)).toBe(1);
+    expect(queue.size()).toBe(0);
+  });
+});

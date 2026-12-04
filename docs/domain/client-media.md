@@ -18,7 +18,7 @@
   - 視聴状態 `StreamingState` の遷移定義そのものとセレクタ（`shared/src/state/streaming-fsm` の `transitionStreamingState` / `selectQueueKind`。本書は client 内部の下位状態のみ）。
   - WS 転送・再接続（`client/transport`）、入力注入（`client/input`）、HUD・設定表示（`client/ui`）、メトリクス集計・WS 送信側（`client/observability`、仕様 08）、サーバー側の追っかけ供給窓・Hold 判定（`server/domains/streaming`）。
   - Ogg demux・エンコード（`client/src/media/` に OggParser は存在しない。音声はサーバー側 OggOpus 分割済みの `MediaFrame` を消費）。
-- 対応ディレクトリ: `client/src/media/` — 再生制御 facade `playback-controller.ts` と狭い中介契約 `playback-kernel.ts`、スライス `playback-streaming-shell.ts` / `playback-frame-intake.ts` / `playback-sync-step.ts` / `playback-feedback.ts` / `playback-stats.ts`。映像 `video-decoder-pipeline.ts`（barrel: `video-decoder.ts`）/ `avcc-parse.ts` / `canvas-renderer.ts` / `frame-queues.ts` / `epoch-gate.ts` / `pre-decode-policy.ts` / `pre-decode-queue.ts`。音声 `audio-player.ts`（facade）/ `audio-player-state.ts` / `audio-playback-scheduler.ts` / `audio-decoder-subsystem.ts` / `audio-pcm-utils.ts` / `audio-browser-ports.ts` / `audio-player-constants.ts`。同期 `sync-clock.ts`。共通 `ports.ts` / `index.ts`。全可変状態の単一所有は facade に限る（§7 裁定 6・8）。
+- 対応ディレクトリ: `client/src/media/` — 再生制御 facade `playback-controller.ts` と狭い中介契約 `playback-kernel.ts`、スライス `playback-streaming-shell.ts` / `playback-frame-intake.ts` / `playback-sync-step.ts` / `playback-feedback.ts` / `playback-stats.ts`（統計デルタ・FPS 窓台帳 `StatsLedger` を含む）。サブシステム構築工場 `playback-subsystems.ts`（状態非保持の配線のみ）。映像 `video-decoder-pipeline.ts`（barrel: `video-decoder.ts`）/ `avcc-parse.ts` / `canvas-renderer.ts` / `frame-queues.ts` / `epoch-gate.ts` / `pre-decode-policy.ts` / `pre-decode-queue.ts`。音声 `audio-player.ts`（facade）/ `audio-player-state.ts` / `audio-playback-scheduler.ts`（Web Audio 実行シェルと遷移ディスパッチ）/ `audio-pcm-queue.ts`（PCM チャンクキューの純粋境界）/ `audio-decoder-subsystem.ts` / `audio-pcm-utils.ts` / `audio-browser-ports.ts` / `audio-player-constants.ts`。同期 `sync-clock.ts`（マスタークロック・strict 1x 計画・PLL）とジッタ・停滞推定 `jitter-stall-estimator.ts`。共通 `ports.ts` / `index.ts`。全可変状態の単一所有は facade に限る（§7 裁定 6・8）。
 
 ## 2. ユビキタス言語
 
@@ -29,48 +29,48 @@
 | 同期ポリシー | `SyncPolicy`（`NONE`/`DIRECT_LOW_LATENCY`/`MASTER_CLOCK`）、セレクタ `selectSyncPolicy`（`playback-sync-step.ts` L17-30） | `StreamingState` からの純粋射影 | 「低遅延モード」等の別概念 |
 | 音声 backlog 方針 | `AudioBacklogPolicy`（`LIVE_BOUND`/`ACCUMULATE`）、射影 `audioBacklogPolicyFromQueueKind(QueueKind)`（`audio-player-state.ts` L22-34） | 映像側 pre-decode 方針と対称の純粋射影。LIVE のみ過去 backlog を剪定対象、CATCHUP/NONE は意図的なタイムシフト蓄積なので剪定しない。sync-step が毎ステップ供給する（`playback-sync-step.ts` L61-63） | 「音声バッファモード」「音声トリム切替」 |
 | 音声マスタークロック | `MasterSyncClock` / `MasterClockSnapshot`（`source`: `LOCAL_AUDIO`/`PRIMARY_REF`/`NONE`） | プライマリ音声実再生時刻（セカンダリはプライマリ基準 PTS 追従）を唯一の時刻基準とする単一モデル | 「映像基準クロック」 |
-| strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L93-94） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L251-257）。連鎖は実キュー内容に対するもの限り有効で、予定フレームが非描画経路（eviction/DROP_LATE）で除去されたら無効化（`invalidateRenderPlanUpTo` L334-339、DROP_LATE 側対称 L226-229。仕様 04 §2.3 計画妥当性、AC-24/25） | 「次回描画時刻推定」 |
-| PLL マイクロ同期 | `pllDeadzoneMs`(45) / `pllMaxShiftMsPerFrame`(0.75) / `pllLargeMaxShiftMsPerFrame`(2.0)（`sync-clock.ts` L32-36） | デッドバンド外のみ毎フレーム速度微小補正。同一フレーム再評価での再加算スキップ（L267）で非累積 | 「音ズレ補正パッチ」 |
-| ライブエッジ再アンカー | `reAnchorThresholdMs`（1,500ms、`sync-clock.ts` L39）、評価アクション `REANCHOR_LIVE`（L4、L232-247） | 前方大ズレ安全網。LOCAL_AUDIO 基準の 1,500ms 超でのみ返し、予定を破棄して即描画窓へ移す + 音声同時再アンカー（`reanchorToLiveTarget`）を要求する。PRIMARY_REF（セカンダリ）では返さない | 「タイムスタンプ再同期」 |
-| 音声アンダーラン | 遷移イベント `UNDERRUN_DETECTED` → テレメトリ `underrun`（`audio-player-state.ts` L210、`audio-playback-scheduler.ts` L442） | 再生スケジュール gap > 40ms（`underrunGapMs`、`audio-player-constants.ts` L9）のみ発動 | `stall`, glitch |
+| strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L66-67） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L167-172）。連鎖は実キュー内容に対するもの限り有効で、予定フレームが非描画経路（eviction/DROP_LATE）で除去されたら無効化（`invalidateRenderPlanUpTo` L251-257、DROP_LATE 側対称 L147-151。仕様 04 §2.3 計画妥当性、AC-24/25） | 「次回描画時刻推定」 |
+| PLL マイクロ同期 | `pllDeadzoneMs`(45) / `pllMaxShiftMsPerFrame`(0.75) / `pllLargeMaxShiftMsPerFrame`(2.0)（`sync-clock.ts` L33-37） | デッドバンド外のみ毎フレーム速度微小補正。同一フレーム再評価での再加算スキップ（L182）で非累積 | 「音ズレ補正パッチ」 |
+| ライブエッジ再アンカー | `reAnchorThresholdMs`（1,500ms、`sync-clock.ts` L40）、評価アクション `REANCHOR_LIVE`（L11、L162） | 前方大ズレ安全網。LOCAL_AUDIO 基準の 1,500ms 超でのみ返し、予定を破棄して即描画窓へ移す + 音声同時再アンカー（`reanchorToLiveTarget`）を要求する。PRIMARY_REF（セカンダリ）では返さない | 「タイムスタンプ再同期」 |
+| 音声アンダーラン | 遷移イベント `UNDERRUN_DETECTED` → テレメトリ `underrun`（`audio-player-state.ts` L210、`audio-playback-scheduler.ts` L342） | 再生スケジュール gap > 40ms（`underrunGapMs`、`audio-player-constants.ts` L9）のみ発動 | `stall`, glitch |
 | アンダーラン復帰 | 遷移イベント `CUSHION_REACHED` → テレメトリ `resume`（`audio-player-state.ts` L169-193） | 80ms 再バッファ（`underrunRebufferMs`、`audio-player-constants.ts` L10）充足での再生再開 | `restart` |
-| underrun 復帰剪定 | `pruneBacklogOnRecovery(retainMs)`（`audio-playback-scheduler.ts` L335）、発火条件セレクタ `recoveryPruneRetainMs` / フラグ `resumedAfterUnderrun`（`audio-player-state.ts` L57, L364） | LIVE_BOUND かつ underrun 由来停止の復帰時のみ、クッション超に滞留した過去 backlog を剪定し再生位置をライブ端近傍へ戻す（保持量 = 再バッファ閾値）。これをしないと音声クロックが音切れ時間分恒久的に遅れ avDrift が単調蓄積する（仕様 04 §2.2、AC-27） | 「stale 一括破棄」（再生中の別経路）、「trim」 |
-| stale 一括破棄 | `dropStaleChunks()` → テレメトリ `stale_drop`（`audio-playback-scheduler.ts` L367-394。境界定数 `staleDropBehindMs`/`staleResyncLeadMs`、`audio-player-constants.ts` L17-18） | 再生地点 >1.5s 遅れ時のみ、+60ms 地点まで一括再同期 | `trim`, prune |
-| 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（`audio-playback-scheduler.ts` L269-278） | 「音声先読み」 |
-| 映像バッファリング保留 | `setHoldForVideoBuffering` → 遷移イベント `HOLD_ON`/`HOLD_OFF`/`HOLD_EXPIRED`（`audio-player-state.ts` L124-154） | `JitterState.isBuffering` 起点の音声一時保留。450ms（`stallCushionMaxMs`、`sync-clock.ts` L52）で自動解除 | `pause`, buffering |
+| underrun 復帰剪定 | `pruneBacklogOnRecovery()`（`audio-playback-scheduler.ts` L288。保持量は内部で `recoveryPruneRetainMs` から算出し `audio-pcm-queue.ts` `pruneBacklogKeepingCushion` L108-124 へ委譲）、発火条件セレクタ `recoveryPruneRetainMs` / フラグ `resumedAfterUnderrun`（`audio-player-state.ts` L57, L364） | LIVE_BOUND かつ underrun 由来停止の復帰時のみ、クッション超に滞留した過去 backlog を剪定し再生位置をライブ端近傍へ戻す（保持量 = 再バッファ閾値）。これをしないと音声クロックが音切れ時間分恒久的に遅れ avDrift が単調蓄積する（仕様 04 §2.2、AC-27） | 「stale 一括破棄」（再生中の別経路）、「trim」 |
+| stale 一括破棄 | `dropStaleChunks()`（`audio-playback-scheduler.ts` L269-280。境界は `audio-pcm-queue.ts` `dropStaleUpTo` L84-101）→ テレメトリ `stale_drop`（境界定数 `staleDropBehindMs`/`staleResyncLeadMs`、`audio-player-constants.ts` L17-18） | 再生地点 >1.5s 遅れ時のみ、+60ms 地点まで一括再同期 | `trim`, prune |
+| 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（`audio-pcm-queue.ts` `collectScheduleCandidates` L146） | 「音声先読み」 |
+| 映像バッファリング保留 | `setHoldForVideoBuffering` → 遷移イベント `HOLD_ON`/`HOLD_OFF`/`HOLD_EXPIRED`（`audio-player-state.ts` L124-154） | `JitterState.isBuffering` 起点の音声一時保留。450ms（`stallCushionMaxMs`、`jitter-stall-estimator.ts` L15）で自動解除 | `pause`, buffering |
 | デクリックフェード | `needsDeclickFade`（SCHEDULED payload、`audio-player-state.ts` L65）/ `applyDeclickFadeIn`（`audio-pcm-utils.ts` L65、1ms 線形） | SCHEDULED 進入後初回 chunk のみの角取り | 「フェードインフラグ」 |
-| 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`sync-clock.ts` L20-24。定数 L43-55） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
+| 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`jitter-stall-estimator.ts` L21-25。定数は `JITTER_STALL_CONSTANTS` L5-19 を `SYNC_CLOCK_CONSTANTS`（`sync-clock.ts` L27-45）へスプレッドして単一定義） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
 | キーフレームゲート | `waitingForKeyframe` / `EpochGateDecision`（`epoch-gate.ts` L9） | 新世代の最初キーフレームまでデルタ破棄 | 「コールドスタート状態」 |
 | デコーダ世代 | `decoderGen` / `probeGen` | 非同期デコーダ出力の世代遮断トークン（音声 `audio-decoder-subsystem.ts` L28/L56/L88、映像 `video-decoder-pipeline.ts` L99、reset・エラー時に L252/L271/L283 で前進） | 「リセット回数」 |
 | GOP キー対応表 | `pendingKeyFlags`（`video-decoder-pipeline.ts` L108。入力時 set L229、出力照合 L193） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |
-| ライブジャンプ | `liveJumpToLatestKeyframe()`（`frame-queues.ts` L182、復号後スロット層）、`PreDecodePacketQueue.liveJump()`（`pre-decode-queue.ts` L141、圧縮層。保持最新キーの `jumpTargetPtsUs` を返し音声同時追従 AC-22 へ渡す） | LIVE 復帰時、蓄積内最新キー以降のみ残す明示 flush（evictedCount 非計上、`live_jump` として破棄計上） | 「全破棄 flush」 |
+| ライブジャンプ | `liveJumpToLatestKeyframe()`（`frame-queues.ts` L182、復号後スロット層）、`PreDecodePacketQueue.liveJump()`（`pre-decode-queue.ts` L142、圧縮層。保持最新キーの `jumpTargetPtsUs` を返し音声同時追従 AC-22 へ渡す） | LIVE 復帰時、蓄積内最新キー以降のみ残す明示 flush（evictedCount 非計上、`live_jump` として破棄計上） | 「全破棄 flush」 |
 | デコード前圧縮パケットキュー | `PreDecodePacketQueue`（`pre-decode-queue.ts` L51。純粋方針関数 `pre-decode-policy.ts`） | 圧縮 AVCC パケットのみ保持する一時保持層。CATCHUP 先読み蓄積の唯一の所在（仕様 04 §2.1） | 「圧縮バッファ」「pre-buffer」 |
 | 圧縮映像パケット | `EncodedVideoPacket`（`pre-decode-policy.ts` L2-8） | 不変 VO `{ streamEpoch, ptsUs, isKeyframe, payload(AVCC), byteLength }`。復号オブジェクトは構造的に含まれない | 「raw フレーム」「chunk」 |
 | 投入方針 VO | `PreDecodePolicy`（`live_bound` / `accumulate`）、`derivePreDecodePolicy(k)`（`pre-decode-queue.ts` L29-49） | 視聴状態セレクタ `selectQueueKind` からのみ導出する純粋射影。集約は `StreamingState` を読まない。intake と同期ステップが同一関数を使い、遷移直後の古い方針による誤投入を防ぐ | 「再生モード」 |
 | 総投入深度 | `calculateVideoFeedDepthLimit(targetFps)`（`shared/src/geometry/watermarks.ts` L57、`VIDEO_FEED_DEPTH_CONSTANTS` L50-55。30fps=14、60fps は `round(fps/3)` を `[14,24]` へクランプ） | LIVE 側の pre-decode 滞留 + デコーダ in-flight の一律上限基準。client 側は `VideoDecoderPipeline.getMaxQueueLimit`（`video-decoder-pipeline.ts` L244）経由でのみ読む。in-flight 実測は `getDecodeQueueSize = max(decodeQueueSize, outstandingFeeds)`（L240、AC-26） | 「デコードキュー上限」、サーバー側 `maxQueueFrames` との混同 |
 | 蓄積ヘッドルーム | `clientAccumulateHeadroomMs` / `calculateClientAccumulateMaxDepthMs`（`shared/src/geometry/watermarks.ts` L38, L194） | CATCHUP/BUFFER_HOLD の圧縮蓄積破棄窓がサーバー供給窓（実効ウィンドウ）を超える余裕。サポート FPS すべてで GOP 2 本分以上（既定 `4,000 ms`）。供給窓との 0ms 衝突による GOP 間引きの定常発振を解消 | 「拡張バッファ」「追加マージン」 |
-| 破棄理由層別 | `DropReason`（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）と `DropBreakdownSnapshot`（`playback-kernel.ts` L14-21） | 単一計上経路 `noteDroppedFrames(count, reason)`（facade L177-181）で総数と層別内訳を同時に保持する理由タグ。`getDropBreakdown()`（L341）が仕様 08 AC-07 の観測点 | 「ドロップカウンタ」の単一値化 |
+| 破棄理由層別 | `DropReason`（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）と `DropBreakdownSnapshot`（`playback-kernel.ts` L31-38） | 単一計上経路 `noteDroppedFrames(count, reason)`（`playback-controller.ts` L132-135。台帳は `StatsLedger`（`playback-stats.ts`）が所有）で総数と層別内訳を同時に保持する理由タグ。`getDropBreakdown()`（`playback-controller.ts` L278）が仕様 08 AC-07 の観測点 | 「ドロップカウンタ」の単一値化 |
 
 ## 3. ドメインイベントとコマンド
 
 | 名称 | 種別（command / event） | トリガー元 | 主なペイロード | 対象集約 | 既存 FSM への集約可否 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `StreamingEvent`（`STREAM_RESET` 等） | command | `client/state` → facade `dispatchStreamingEvent`（実行シェル本体は `playback-streaming-shell.ts` L14。facade 経由 L260）、配信リセット要求 `resetForNewEpoch`（L69） | `newStreamEpoch` | `StreamingState` | 済（`shared` `transitionStreamingState` のまま。変更禁止） |
+| `StreamingEvent`（`STREAM_RESET` 等） | command | `client/state` → facade `dispatchStreamingEvent`（実行シェル本体は `playback-streaming-shell.ts` L14。`playback-controller.ts` L197 経由）、配信リセット要求 `resetForNewEpoch`（L69） | `newStreamEpoch` | `StreamingState` | 済（`shared` `transitionStreamingState` のまま。変更禁止） |
 | `INTERACTION_TIMEOUT` | event | インタラクションタイマー（`armInteractionTimer` で武装、満了時投入。`playback-streaming-shell.ts` L135-142） | delayMs(4,000) | `StreamingState` | 済（同上） |
-| ジェスチャ解禁（`unlockAudioOnGesture` → `unlock()`） | command | UI ポインタ解禁 → facade（`playback-controller.ts` L323）→ `AudioPlayerPipeline.unlock` | — | AudioPlayer | 不可（視聴状態ではなく音声再生の下位状態。共有 FSM は経由しない） |
-| ミュート切替（`setAudioEnabled` → `setMuted`） | command | facade（L317）→ `AudioPlayerPipeline.setMuted` | — | AudioPlayer | 不可（出力ゲート射影のまま寿命軸と直交。統合対象外） |
+| ジェスチャ解禁（`unlockAudioOnGesture` → `unlock()`） | command | UI ポインタ解禁 → facade（`playback-controller.ts` L260）→ `AudioPlayerPipeline.unlock` | — | AudioPlayer | 不可（視聴状態ではなく音声再生の下位状態。共有 FSM は経由しない） |
+| ミュート切替（`setAudioEnabled` → `setMuted`） | command | facade（L256）→ `AudioPlayerPipeline.setMuted` | — | AudioPlayer | 不可（出力ゲート射影のまま寿命軸と直交。統合対象外） |
 | Opus 設定プローブ結果 | event | `configure()` の非同期プローブ（`audio-decoder-subsystem.ts` L88-167、`probeGen` で世代遮断） | `streamEpoch`, `decoderGen` | AudioPlayer（デコーダ構成サブモデル） | 不可 |
 | デコータエラー | event | デコーダ `onError`（`audio-decoder-subsystem.ts` L136） | `decoderGen` | AudioPlayer（同上） | 不可 |
-| PCM chunk 復号完了 | event | `handleDecodedAudioData`（L199）→ `AudioPlaybackScheduler.enqueue`（L82） | PCM chunk（ptsUs/durationUs） | AudioPlayer | 不可 |
-| `UNDERRUN_DETECTED` / `SMALL_GAP` | event | スケジュール gap 判定（`audio-playback-scheduler.ts` L224-231。>40ms は underrun、≤40ms はアンカー平行移動） | gapMs, nowCtxTimeSec | AudioPlayerState（単一遷移関数） | 不可（音声下位状態。共有 FSM は経由しない） |
-| `CUSHION_REACHED` | event | クッション + 適応遅延充足（L233-253。underrun 由来停止時は復帰剪定を先行実行 L240-243） | nowCtxTimeSec, firstChunkPtsUs | AudioPlayerState | 不可 |
-| `SCHEDULE_TICK` | event | 先読み上限内の候補 chunk 確定（L291-294。仮想カーソルで窓判定） | candidates(ptsUs/durationUs) | AudioPlayerState | 不可 |
-| `HOLD_ON` / `HOLD_OFF` / `HOLD_EXPIRED` | command/event | `JitterState.isBuffering` → `setHoldForVideoBuffering`（facade L182）→ `armHold`/`releaseHoldManually`。450ms タイマーは `armHoldReleaseTimer`（L457） | startedAtMs, nowMs | AudioPlayerState | 上位の `BUFFER_HOLD` は済（`StreamingState` 側）。音声保留そのものは共有 FSM 集約不可 |
+| PCM chunk 復号完了 | event | `handleDecodedAudioData`（L199）→ `AudioPlaybackScheduler.enqueue`（L77） | PCM chunk（ptsUs/durationUs） | AudioPlayer | 不可 |
+| `UNDERRUN_DETECTED` / `SMALL_GAP` | event | スケジュール gap 判定（`audio-playback-scheduler.ts` L188-192。>40ms は underrun、≤40ms はアンカー平行移動） | gapMs, nowCtxTimeSec | AudioPlayerState（単一遷移関数） | 不可（音声下位状態。共有 FSM は経由しない） |
+| `CUSHION_REACHED` | event | クッション + 適応遅延充足（L196-215。underrun 由来停止時は復帰剪定を先行実行 L203） | nowCtxTimeSec, firstChunkPtsUs | AudioPlayerState | 不可 |
+| `SCHEDULE_TICK` | event | 先読み上限内の候補 chunk 確定（L223-234。仮想カーソルで窓判定） | candidates(ptsUs/durationUs) | AudioPlayerState | 不可 |
+| `HOLD_ON` / `HOLD_OFF` / `HOLD_EXPIRED` | command/event | `JitterState.isBuffering` → `setHoldForVideoBuffering`（facade L182）→ `armHold`/`releaseHoldManually`。450ms タイマーは `armHoldReleaseTimer`（`audio-playback-scheduler.ts` L354、発火 L337） | startedAtMs, nowMs | AudioPlayerState | 上位の `BUFFER_HOLD` は済（`StreamingState` 側）。音声保留そのものは共有 FSM 集約不可 |
 | `LIVE_JUMP_RESYNC` | event | live-jump flush への音声同時追従（AC-22）: 圧縮層 `liveJump()` の `jumpTargetPtsUs` を受けた `jumpToLive`（L162）と、`REANCHOR_LIVE` 消費後の `reanchorToLiveTarget`（L193） | ジャンプ目標 ptsUs | AudioPlayerState | 不可（音声下位状態。映像側 flush は共有 FSM 効果経由で集約済） |
 | `EPOCH_RESET` / `CLOSED` | command | `resetForNewEpoch` / `clear()`（L125）、`dispose()` → `transitionClosed`（L76） | — | AudioPlayerState | 不可（上位経路は `STREAM_RESET` / `RESET_PLAYBACK_PIPELINE` として済） |
 | 圧縮パケット投入 | command | intake 入口ゲート（epoch → CONFIG 即時適用 → キーフレームゲート、`playback-frame-intake.ts` L18-36）受理 → `PreDecodePacketQueue.enqueue(packet, policy)`（L43） | `EncodedVideoPacket` + `PreDecodePolicy` | PreDecodePacketQueue | 不可（デコード投入層の下位。共有 FSM は経由しない） |
 | デコーダ投入 | effect | 方針 VO に従う `planFeeds(policy)`（`pre-decode-queue.ts` L111）。new packet 受理時と描画スロット消費後の両方から呼ぶ（`playback-sync-step.ts` L80） | パケット先頭順 | 映像デコーダパイプライン | 不可 |
-| 圧縮層予算超過破棄 | event | `discardOldestGops`（L131、GOP 単位のみ AC-13）と `decideLiveIntake` の drop / evict_then_enqueue（`pre-decode-policy.ts` L83-105。飽和時は受理ゲート閉鎖） | 超過 GOP 境界 | PreDecodePacketQueue | 不可 |
+| 圧縮層予算超過破棄 | event | `discardOldestGops`（L132、GOP 単位のみ AC-13）と `decideLiveIntake` の drop / evict_then_enqueue（`pre-decode-policy.ts` L83-105。飽和時は受理ゲート閉鎖） | 超過 GOP 境界 | PreDecodePacketQueue | 不可 |
 | live-jump（共有 FSM 効果 `FLUSH_CATCHUP_QUEUE` の実行シェル） | effect | `playback-streaming-shell.ts` L91-107: 圧縮層 `liveJump()` + 描画スロット `clearAndCloseAll()` + 音声 `jumpToLive(jumpTargetPtsUs)`。LIVE キュー種別への遷移時は `liveJumpToLatestKeyframe()` + 以降の GOP を LIVE へ継承（L33-45） | 最新 key `ptsUs` | PreDecodePacketQueue + 復号後スロット + AudioPlayerState | 集約済（FSM のイベント・効果名は無変更、実行対象のみ拡張） |
 
 - 音声ライフサイクルの宣言的副作用（`transitionAudioPlayerState` が返し、薄いシェルだけが実行。`audio-player-state.ts` L98-103）: `RESUME_AUDIO_CONTEXT` / `ARM_HOLD_TIMER` / `CANCEL_HOLD_TIMER` / `EMIT_UNDERRUN(gapMs, bufferedMs)` / `EMIT_RESUME(bufferedMs)` の 5 値のみ。PCM キュー操作・source 生成停止・stale/剪定/再アンカーの破棄は遷移関数の副作用ではなく実行シェル（scheduler）の直接処理であり、判定・遷移・発火条件はすべて純粋遷移関数と純粋セレクタ側にある。
@@ -83,23 +83,23 @@
 - 構造:
   - `audio-player.ts` — 集約ルート facade。公開メソッド `unlock`/`configure`/`decode`/`setMuted`/`setGain`/`setAdaptiveDelayMs`/`setVideoProgressPtsUs`/`setHoldForVideoBuffering`/`jumpToLive`/`setBacklogPolicy`/`reanchorToLiveTarget`/`getPlaybackPtsUs`/`getBufferedMs`/`getUnderrunCount`/`resetForNewEpoch`/`dispose` のシグネチャは変更禁止。出力ゲート射影（`muted` / `targetGain` / `videoProgressPtsUs`）と AudioContext・gain の所有は本 facade に限る。
   - `audio-player-state.ts` — ライフサイクルの排他的判別ユニオン `AudioPlayerState`、単一純粋遷移関数 `transitionAudioPlayerState(state, event, observed) => { state, effects }`（`assertNever` 完全網羅）、純粋セレクタ。時刻・キュー内容・Port 戻り値などシェルが観測した事実のみをイベントとして受け取る。
-  - `audio-playback-scheduler.ts` — PCM キュー・アクティブ source・hold タイマー・`AudioBacklogPolicy` の所有スライス。宣言的副作用の実行シェル（バッファ生成・source 起動・telemetry）と、剪定・live-jump・再アンカーの実行shellに留まり、条件判定を作らない。
+  - `audio-playback-scheduler.ts` — アクティブ source・hold タイマー・`AudioBacklogPolicy` の所有スライス。宣言的副作用の実行シェル（バッファ生成・source 起動・telemetry）と、剪定・live-jump・再アンカーの実行shellに留まり、条件判定を作らない。PCM チャンク配列の境界操作（上限trim・終端切断・カバレッジ判定・stale 破棄 `dropStaleUpTo` L84-101・復帰剪定 `pruneBacklogKeepingCushion` L108-124・スケジュール候補収集 `collectScheduleCandidates`）は純粋モジュール `audio-pcm-queue.ts`（`AudioPcmQueue`。I/O なし）へ委譲する。
   - `audio-decoder-subsystem.ts` — デコーダ構成サブモデル（`configured` / `decoderGen` / `activeEpoch` / プローブのみ）。
   - `audio-player-constants.ts`（閾値 SSOT）/ `audio-pcm-utils.ts`（`safeCloseAudioData` / `extractStereoPcm` / `applyDeclickFadeIn`）/ `audio-browser-ports.ts`（ブラウザ Port 既定実装）。
 - 排他的判別ユニオン（実装形態。§7 裁定 1 の実装確定形）: `CLOSED` ｜ `STOPPED { rebufferThresholdMs, resumedAfterUnderrun?, hold? }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, needsDeclickFade, hold? }`。`needsDeclickFade` は SCHEDULED 進入時に true 初期化され進入後初回 chunk でのみ消費されるため SCHEDULED payload にのみ置く。hold は単一 payload `{ startedAtMs, timerHandle }` を STOPPED / SCHEDULED 共通で持つ（再生停止中も hold が発動し、hold ゲートがクッション判定より先に効くため、STOPPED 側に保持させなければ振る舞い不変が壊れる）。ミュートは本ユニオンに含めず出力ゲート射影（gain 制御）とし、デコーダ構成は独立サブモデル。
 - 純粋セレクタ: `playbackPtsUsFromState`（音声再生 PTS の線形外挿 + `lastScheduledEndPtsUs` 天井 + 枯渇後の idle 条項）、`bufferedMsFromState`（PCM 滞留 + SCHEDULED 予約窓）、`recoveryPruneRetainMs`（underrun 由来停止のみ非 null。剪定発火条件の単一定義）、`audioBacklogPolicyFromQueueKind`。
 - 不変条件（常に真でなければならない制約）:
-1. 音声再生速度は常に `playbackRate = 1.0`（`audio-playback-scheduler.ts` L314）。ピッチ変更・タイムストレッチ禁止。
+1. 音声再生速度は常に `playbackRate = 1.0`（`audio-playback-scheduler.ts` L254）。ピッチ変更・タイムストレッチ禁止。
 2. アンカー 3 変数は `SCHEDULED` 状態の payload にのみ存在し、`STOPPED`/`CLOSED` では構造上不存在。
 3. underrun 判定は gap > 40ms（`underrunGapMs`）のみ。40ms 未満は `SMALL_GAP` でアンカーを gap 分平行移動するだけ（`audio-player-state.ts` L214-230、AC-07/エッジケース 4）。
 4. 同一 `streamEpoch` の Opus 設定再送は冪等（facade `configure` L118-120）。無音ギャップを作らない（AC-07）。epoch 前進時はデコーダとスケジューラを同時クリアし旧 PCM・アンカー・`videoProgressPtsUs` を残留させない。
 5. 旧 `streamEpoch` / 旧 `decoderGen` の出力は例外なく `close()` 後破棄（`audio-decoder-subsystem.ts` L205、`safeCloseAudioData` `audio-pcm-utils.ts` L7）。
-6. 映像進行（`videoProgressPtsUs`）より 8s 超先行する chunk はスケジュールしない（L269-278、AC-14）。最大滞留 45s（`maxBufferedMs`、`audio-player-constants.ts` L13）。
-7. stale 破棄は再生地点 >1.5s 遅れの chunk が 1 つでも存在する場合のみ、+60ms まで一括（L367-394）。1.5s 以内のジッタでは絶対に破棄しない。
+6. 映像進行（`videoProgressPtsUs`）より 8s 超先行する chunk はスケジュールしない（`audio-pcm-queue.ts` L146、AC-14）。最大滞留 45s（`maxBufferedMs`、`audio-player-constants.ts` L13）。
+7. stale 破棄は再生地点 >1.5s 遅れの chunk が 1 つでも存在する場合のみ、+60ms まで一括（`audio-playback-scheduler.ts` L269-280 → `audio-pcm-queue.ts` `dropStaleUpTo` L84-101）。1.5s 以内のジッタでは絶対に破棄しない。
 8. hold 中は 450ms（`stallCushionMaxMs`）タイムアウトまでスケジュール停止。hold 状態は単一 payload（`startedAtMs` + タイマーハンドル）で保持し、複数フラグへ分解しない（`audio-player-state.ts` L124-154）。
-9. `onended` 起点の再スケジュールで自己持続供給し、無音窓を作らない（L317-321、AC-08）。
+9. `onended` 起点の再スケジュールで自己持続供給し、無音窓を作らない（L257-260、AC-08）。
 10. 状態表現に新規の独立 boolean 状態フラグを設けない（AGENTS.md §3.1 No Boolean Soup）。ライフサイクル変更は `transitionAudioPlayerState` へのイベント投入のみ。
-11. underrun 復帰剪定: 剪定は `LIVE_BOUND` かつ `STOPPED.resumedAfterUnderrun === true` の復帰でのみ、保持量 = `rebufferThresholdMs` で発火する（`recoveryPruneRetainMs` L364-367 → `pruneBacklogOnRecovery` L335）。剪定対象は映像進行より過去の backlog だけで、未来断片は供給リードとして保持する（L348-351）。これをしないと音声クロックが音切れ時間分恒久的に遅れ avDrift が単調蓄積する（AC-27）。新規開始・hold 解除・live-jump 復帰では剪定しない。
+11. underrun 復帰剪定: 剪定は `LIVE_BOUND` かつ `STOPPED.resumedAfterUnderrun === true` の復帰でのみ、保持量 = `rebufferThresholdMs` で発火する（`recoveryPruneRetainMs` L364-367 → `pruneBacklogOnRecovery` L288）。剪定対象は映像進行より過去の backlog だけで、未来断片は供給リードとして保持する（`audio-pcm-queue.ts` `pruneBacklogKeepingCushion` L108-124）。これをしないと音声クロックが音切れ時間分恒久的に遅れ avDrift が単調蓄積する（AC-27）。新規開始・hold 解除・live-jump 復帰では剪定しない。
 12. ライブエッジ再アンカーの音声同時追従（`reanchorToLiveTarget` L170-196、AC-28）: 前提条件は `LIVE_BOUND` かつ目標まで届く最新断片が存在する場合のみ（バックログ実在ガード）。不成立時は一切変更せず false を返し、呼び出し側は従来どおり即評価へ落ちる。目標を跨ぐ断片は継ぎ目の無音窓回避のため保持し、実行後は `MasterSyncClock.clearLocalAudioClock` で旧再生位置の供給を即時 idle 化する（同一 signedDrift の再現による再アンカー連発を遮断）。
 13. live-jump flush への音声同時追従（AC-22）: 圧縮層ジャンプ目標より完全に古い PCM を頭から破棄し、ライフサイクルは 80ms 再バッファで停止する（`jumpToLive` L147-163 → `LIVE_JUMP_RESYNC`、`audio-player-state.ts` L156-167）。旧音声バックログを LIVE へ継承しない。
 14. スケジュール枯渇後の idle 判定（AC-15）: 天井 PTS から `audioExtrapolationMaxMs` を超えたら音声クロックは null（idle）を返し、凍結値を有効マスターとして供給し続けない（`playbackPtsUsFromState` L329-341）。
@@ -128,15 +128,15 @@
 
 ### 集約: PlaybackController（facade + スライス。実装配置は §7 裁定 6・8 と一致）
 
-- 集約ルート: `PlaybackController`（`PlaybackControllerPort` 実装、`ports.ts` L171。公開 API 変更禁止）。全可変フィールド・3 タイマー・サブシステム所有は facade がインスタンス単位で単一所有し、スライス（`playback-streaming-shell.ts` / `playback-frame-intake.ts` / `playback-sync-step.ts` / `playback-feedback.ts` / `playback-stats.ts`）は状態レス関数として狭い中介契約 `PlaybackRuntimeKernel`（`playback-kernel.ts` L23-65）経由でのみ触れる。統計スナップショット組み立て（`buildStatsSnapshot`）と FPS ウィンドウ剪定は純粋関数として `playback-stats.ts` に置いたうえで観測点を明確化する（仕様 08 AC-01）。
-- 破棄計上の単一経路: `noteDroppedFrames(count, reason)` を facade が所有する `dropBreakdown: Record<DropReason, number>` へ集約し（L102, L177-181）、総数 delta と層別内訳（`DropBreakdownSnapshot`）を同時に維持する。各層の計上箇所 — `drop_late`（`playback-sync-step.ts` L165）、`slot_evict`（`playback-frame-intake.ts` L102）、`pre_decode`（L51）、`direct_latest`（`playback-sync-step.ts` L96）、`live_jump`（`playback-streaming-shell.ts` L37/L96/L101）。`getDropBreakdown()` は仕様 08 AC-07 の観測点で、`av_drift` テレメトリの付帯診断 `drops` にも同一内訳を載せる（AC-08）。
+- 集約ルート: `PlaybackController`（`PlaybackControllerPort` 実装、`ports.ts` L171。公開 API 変更禁止）。全可変フィールド・3 タイマー・サブシステム所有は facade がインスタンス単位で単一所有し、スライス（`playback-streaming-shell.ts` / `playback-frame-intake.ts` / `playback-sync-step.ts` / `playback-feedback.ts` / `playback-stats.ts`）は状態レス関数として狭い中介契約 `PlaybackRuntimeKernel`（`playback-kernel.ts` L40-83）経由でのみ触れる。サブシステム（映像デコーダ・pre-decode・音声プレイヤー）の構築配線のみを状態非保持の工場 `playback-subsystems.ts` が担い、生成された参照の所有は facade の kernel 実装に限る。統計スナップショット組み立て（`buildStatsSnapshot`）、FPS ウィンドウ剪定、描画・フィードバック統計台帳（`StatsLedger`）は純粋関数と状態カプセルとして `playback-stats.ts` に置いたうえで観測点を明確化する（仕様 08 AC-01）。
+- 破棄計上の単一経路: `noteDroppedFrames(count, reason)` を facade が所有する統計台帳 `StatsLedger` の `dropBreakdown: Record<DropReason, number>` へ集約し（呼び出しは `playback-controller.ts` L132-135、台帳は `playback-stats.ts`）、総数 delta と層別内訳（`DropBreakdownSnapshot`）を同時に維持する。各層の計上箇所 — `drop_late`（`playback-sync-step.ts` L165）、`slot_evict`（`playback-frame-intake.ts` L102）、`pre_decode`（L51）、`direct_latest`（`playback-sync-step.ts` L96）、`live_jump`（`playback-streaming-shell.ts` L37/L96/L101）。`getDropBreakdown()` は仕様 08 AC-07 の観測点で、`av_drift` テレメトリの付帯診断 `drops` にも同一内訳を載せる（AC-08）。
 - 不変条件:
 1. `StreamingState` の遷移は `dispatchStreamingEvent` → `transitionStreamingState` の 1 経路のみ（`playback-streaming-shell.ts` L14-27）。QUEUE_KIND 分岐（同 L20/L29、`playback-frame-intake.ts` L15、`playback-feedback.ts` L9）は `selectQueueKind` セレクタ限定。
 2. 映像フレームは取得後全経路 100% `close()`: 描画時 `Canvas2DRenderer.renderFrame` finally（`canvas-renderer.ts` L30-36）、キュー退避・全消去（`frame-queues.ts` の `evictHead` / `dropOlderThan` / `clearAndCloseAll`）、旧世代出力（`video-decoder-pipeline.ts`）、ゲート拒否・epoch 不一致除去（`playback-frame-intake.ts` L84-88、`playback-sync-step.ts` L32-38）。GPU リーク 0（AC-01）。
 3. canvas context は `getContext("2d", { alpha: false, desynchronized: true })` のみ（`canvas-renderer.ts` L15）。`<video>` はソース・生成物に 0 件。
 4. 同期目的で破棄した映像フレームは例外なく `noteDroppedFrames` へ `DropReason` 付き計上（上記 5 経路。AC-04/仕様 08 AC-07）。
 5. `PLAYBACK_FEEDBACK` は `ACTIVE` かつ `PRIMARY` 権威かつキュー種別 `NONE` 以外のときのみ（`playback-feedback.ts` L9-11 の純粋セレクタ 1 経路。セカンダリからの送信・リセット要求禁止、仕様 02/04 AC-11/AC-12）。
-6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L218-315）の単一評価のみ。閾値特例パッチの新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L251-267、AC-10）。予定フレームが非描画経路で除去された場合は計画連鎖を終端する — eviction 側は `invalidateRenderPlanUpTo`（L334-339、`playback-frame-intake.ts` L100-105）、DROP_LATE 側は評価内で対称に無効化（L226-229）。マスタクロック導出へ戻す（計画妥当性、AC-24/AC-25）。
+6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L135-232）の単一評価のみ。閾値特例パッチの新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L167-182、AC-10）。予定フレームが非描画経路で除去された場合は計画連鎖を終端する — eviction 側は `invalidateRenderPlanUpTo`（L251-257、`playback-frame-intake.ts` L100-105）、DROP_LATE 側は評価内で対称に無効化（`sync-clock.ts` L147-151）。マスタクロック導出へ戻す（計画妥当性、AC-24/AC-25）。
 7. 音声クロック参照は `getPlaybackPtsUs()` → `updateLocalAudioClock()` の受け渡し 1 経路のみ（`playback-sync-step.ts` L49-52）。`REANCHOR_LIVE` を実行した直後は `clearLocalAudioClock()` で旧再生位置の供給を即時 idle 化し、同一 signedDrift の再現で再アンカーが連発しない（L180-188、AC-28）。
 8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
 9. 音声 backlog 方針・pre-decode 方針のいずれも共有 `StreamingState` からの純粋射影のみが供給源で、実行シェル側に視聴状態条件分岐を作らない。
@@ -148,18 +148,18 @@
 | :--- | :--- | :--- |
 | `QueuedVideoFrame`（frame-queues.ts L4-10） | `streamEpoch`, `ptsUs`, `isKeyframe`, `frame`, `receivedAtMs` | readonly レコード。世代+PTS で一意識別 |
 | `EpochGateDecision`（epoch-gate.ts L9-13） | `accept`, `epochChanged`, `waitingForKeyframe` | readonly。純粋評価結果 |
-| `FrameSyncEvaluation`（sync-clock.ts L6-10）、`FrameSyncAction`（L4: `RENDER_NOW`/`REANCHOR_LIVE`/`WAIT`/`DROP_LATE`） | `action`, `waitMs`, `signedDriftMs` | readonly。符号付き真のドリフトを隠蔽しない（AC-05）。`REANCHOR_LIVE` は LOCAL_AUDIO 基準の大ズレのみ |
-| `JitterState`（sync-clock.ts L20-24） | `adaptiveDelayMs`, `stallCushionMs`, `isBuffering` | readonly 射影 |
+| `FrameSyncEvaluation`（sync-clock.ts L13-17）、`FrameSyncAction`（L11: `RENDER_NOW`/`REANCHOR_LIVE`/`WAIT`/`DROP_LATE`） | `action`, `waitMs`, `signedDriftMs` | readonly。符号付き真のドリフトを隠蔽しない（AC-05）。`REANCHOR_LIVE` は LOCAL_AUDIO 基準の大ズレのみ |
+| `JitterState`（jitter-stall-estimator.ts L21-25） | `adaptiveDelayMs`, `stallCushionMs`, `isBuffering` | readonly 射影 |
 | `MasterClockSnapshot`（ports.ts L22-27） | `audioPlaybackPtsUs`, `source`, `valid` | readonly。外挿窓判定込み |
 | `PlaybackStatsSnapshot`（ports.ts L9-20） | `renderedFps` 等 10 項目 | readonly delta（取得でゼロクリアは集約側の観測仕様） |
 | `QueueBufferMetrics`（frame-queues.ts L12-16） | `count`, `bufferedMs`, `estimatedBytes` | readonly 集計 |
 | `ParsedAvccConfig`（avcc-parse.ts L3-5） | `codec`, `description` | AVCC 単一仕様の解析結果 |
-| `QueuedPcmChunk`（audio-playback-scheduler.ts L22-27） | `ptsUs`, `durationUs`, `left`, `right` | PCM チャンク不変 |
+| `QueuedPcmChunk`（audio-pcm-queue.ts L7-12。scheduler からは re-export 経由で同一 import 経路を維持） | `ptsUs`, `durationUs`, `left`, `right` | PCM チャンク不変 |
 | `EncodedVideoPacket`（pre-decode-policy.ts L2-8） | `streamEpoch`, `ptsUs`, `isKeyframe`, `payload(AVCC)`, `byteLength` | 不変 VO。復号オブジェクトは構造的に含まれない |
 | `PreDecodePolicy` / `LiveGateState` / `CatchupBudget`（pre-decode-queue.ts L29-31、pre-decode-policy.ts L10-20） | 投入方針・受理ゲート・予算 | 視聴状態セレクタからの純粋射影。集約は視聴状態を保持しない |
 | `AudioPlayerState` / `AudioPlayerEvent` / `AudioPlayerEffect`（audio-player-state.ts L51-108） | ライフサイクル判別ユニオンと投入イベント・宣言的副作用 | 排他的判別ユニオン。不正組合せを型で表現不能にする（§4 集約 AudioPlayer） |
 | `AudioBacklogPolicy`（audio-player-state.ts L22） | `LIVE_BOUND` / `ACCUMULATE` | `QueueKind` からの純粋射影 VO |
-| `DropReason` / `DropBreakdownSnapshot`（playback-kernel.ts L14-21） | 5 値の理由タグと readonly 計数表 | 単一計上経路でのみ増える。層別内訳の観測可能性（仕様 08 AC-07） |
+| `DropReason` / `DropBreakdownSnapshot`（playback-kernel.ts L31-38） | 5 値の理由タグと readonly 計数表 | 単一計上経路でのみ増える。層別内訳の観測可能性（仕様 08 AC-07） |
 
 - 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
   - `PlaybackControllerPort`（`ports.ts` L171）— `client/state` のみ経由で呼ぶ制御面。
@@ -175,7 +175,7 @@
 | `shared/src/state`・protocol・geometry | 消費 | `StreamingState` / `StreamingEvent` / `StreamingEffect`、`transitionStreamingState`、`selectQueueKind`、`MediaFrame`、`VIDEO_FLAG`/`AUDIO_FLAG`、`STREAM_BOUNDS`、`CATCHUP_FLOW_CONSTANTS`（`ringBufferMaxBytes` / `renderSlotMaxFrames` / `clientAccumulateHeadroomMs`）、`calculateClientAccumulateMaxDepthMs`、`calculateVideoFeedDepthLimit` | §2.3 表外（§2.2 規則 3・7 が根拠） |
 | `client/state` | 提供 | `PlaybackControllerPort` 全メソッド、`onStateChange(streamingState)` コールバック（共有 FSM 効果 `BROADCAST_STATE` の実行、`playback-streaming-shell.ts` L126-127） | §2.1「`client/state` は media 制御面のみ」 |
 | `client/observability`（app 結線） | 提供 | `PlaybackObserverPort.emitTelemetry("audio", underrun\|resume\|stale_drop)`（`audio-playback-scheduler.ts` の副作用実行と stale/剪定/再アンカー経路）と `recordThrottledSync("av_drift"\|"video_long_wait")`（`playback-sync-step.ts` L147-175。`av_drift` には `action`/`streamingKind`/`slotCount`/`preDecodeCount`/`decodeQueueSize`/`plannedLeadMs`/`drops` の付帯診断を載せる、仕様 08 AC-08）。破棄内訳は `getDropBreakdown()`（仕様 08 AC-07） | §2.1 行 + 仕様 08 §2.1/§2.2 |
-| サーバー配信系（間接・データ面のみ） | 消費/送出 | AVCC 単一入力（旧 Annex-B フォールバックなし、epoch-gate.ts L66）、Opus 設定再送冪等、`PrimarySyncMetadata`（セカンダリ、sync-clock.ts L124-140）、`encodeClientControlFrame` の `PLAYBACK_FEEDBACK` | 仕様 02 §2.4 / 03 / 04 §2.1 |
+| サーバー配信系（間接・データ面のみ） | 消費/送出 | AVCC 単一入力（旧 Annex-B フォールバックなし、epoch-gate.ts L66）、Opus 設定再送冪等、`PrimarySyncMetadata`（セカンダリ、sync-clock.ts L88-95）、`encodeClientControlFrame` の `PLAYBACK_FEEDBACK` | 仕様 02 §2.4 / 03 / 04 §2.1 |
 
 ## 7. 確定済み裁定（旧・未決事項。オーナー合意 2026-11-29）
 

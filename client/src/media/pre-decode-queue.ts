@@ -122,7 +122,8 @@ export class PreDecodePacketQueue {
       if (head === undefined) {
         return;
       }
-      this.packets = this.packets.slice(1);
+      // 毎フレーム全配列コピー（slice）を避け in-place 先頭除去とする（深い CATCHUP 蓄積での不要アロケーション排除）。
+      this.packets.shift();
       this.feedPort.feed(head);
     }
   }
