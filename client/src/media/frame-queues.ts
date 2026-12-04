@@ -15,6 +15,12 @@ export interface QueueBufferMetrics {
   readonly estimatedBytes: number;
 }
 
+// live-jump flush の層共通戻り値。ジャンプ目標（保持最新キーフレーム PTS）を音声同時追従（AC-22）へ伝達する。
+export interface LiveJumpResult {
+  readonly dropped: number;
+  readonly jumpTargetPtsUs: number | null;
+}
+
 const DEFAULT_LIVE_QUEUE_MAX_FRAMES = 16;
 
 function safeCloseFrame(frame: VideoFrameLike): void {
@@ -178,8 +184,8 @@ export class CatchupVideoQueue extends BaseVideoFrameQueue {
   }
 
   // LIVE 復帰時の live-jump flush: 蓄積内最新キーフレームより前の GOP を破棄し、残りは保持する。
-  // 明示的なジャンプ破棄のため evictedCount には計上せず、破棄数を返す（仕様 04 AC-13）。
-  liveJumpToLatestKeyframe(): number {
+  // 明示的なジャンプ破棄のため evictedCount には計上せず、破棄数とジャンプ目標を返す（仕様 04 AC-13）。
+  liveJumpToLatestKeyframe(): LiveJumpResult {
     let latestKeyIndex = -1;
     for (let i = this.entries.length - 1; i >= 0; i -= 1) {
       if (this.entries[i]?.item.isKeyframe) {
@@ -187,6 +193,8 @@ export class CatchupVideoQueue extends BaseVideoFrameQueue {
         break;
       }
     }
+    const jumpTargetPtsUs =
+      latestKeyIndex === -1 ? null : (this.entries[latestKeyIndex]?.item.ptsUs ?? null);
     const cut = latestKeyIndex === -1 ? this.entries.length : latestKeyIndex;
     let dropped = 0;
     for (let i = 0; i < cut; i += 1) {
@@ -198,6 +206,6 @@ export class CatchupVideoQueue extends BaseVideoFrameQueue {
       safeCloseFrame(head.item.frame);
       dropped += 1;
     }
-    return dropped;
+    return { dropped, jumpTargetPtsUs };
   }
 }

@@ -239,7 +239,7 @@ function transitionFromCatchup(
     case "CATCHUP_DRAINED":
       return {
         nextState: { kind: "LIVE", streamEpoch: state.streamEpoch },
-        effects: [{ type: "BROADCAST_STATE" }],
+        effects: [{ type: "FLUSH_CATCHUP_QUEUE" }, { type: "BROADCAST_STATE" }],
       };
     case "HOLD_THRESHOLD_REACHED":
       return {
@@ -325,6 +325,7 @@ function transitionFromBufferHold(
       return {
         nextState: { kind: "LIVE", streamEpoch: event.newStreamEpoch },
         effects: [
+          { type: "FLUSH_CATCHUP_QUEUE" },
           { type: "REQUEST_POWER_RESUME" },
           { type: "ADVANCE_EPOCH_AND_RESET", streamEpoch: event.newStreamEpoch },
           { type: "BROADCAST_STATE" },

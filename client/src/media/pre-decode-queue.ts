@@ -5,6 +5,7 @@ import {
   calculateClientAccumulateMaxDepthMs,
   selectQueueKind,
 } from "@tesroid/shared";
+import type { LiveJumpResult } from "./frame-queues.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import {
   type CatchupBudget,
@@ -139,7 +140,7 @@ export class PreDecodePacketQueue {
 
   // live-jump は最新キーフレーム以降のみ保持。キーが無ければ全破棄（AC-13）。
   // ジャンプ目標（保持最新キーフレーム PTS）を戻り値へ含め、音声層の同時追従（AC-22）が同一目標へ追従する。
-  liveJump(): { dropped: number; jumpTargetPtsUs: number | null } {
+  liveJump(): LiveJumpResult {
     const keepFrom = liveJumpKeepIndex(this.packets);
     if (keepFrom < 0) {
       const dropped = this.packets.length;

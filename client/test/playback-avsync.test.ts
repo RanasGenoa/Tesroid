@@ -1613,8 +1613,9 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
           pushFrame(jump, gop * 300_000 + i * 33_333, false);
         }
       }
-      const dropped = jump.liveJumpToLatestKeyframe();
-      expect(dropped).toBe(4); // GOP1 の key+delta×3 を破棄
+      const result = jump.liveJumpToLatestKeyframe();
+      expect(result.dropped).toBe(4); // GOP1 の key+delta×3 を破棄
+      expect(result.jumpTargetPtsUs).toBe(300_000);
       expect(jump.peek()?.ptsUs).toBe(300_000);
       expect(jump.getMetrics().count).toBe(4);
       // キーフレームが無い蓄積は全破棄（LIVE エッジの最新フレームから再開）。
@@ -1622,7 +1623,7 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       for (let i = 0; i < 3; i += 1) {
         pushFrame(noKey, i * 33_333, false);
       }
-      expect(noKey.liveJumpToLatestKeyframe()).toBe(3);
+      expect(noKey.liveJumpToLatestKeyframe()).toEqual({ dropped: 3, jumpTargetPtsUs: null });
       expect(noKey.getMetrics().count).toBe(0);
     });
   });
@@ -2595,5 +2596,239 @@ describe("仕様 04 AC-28 ライブエッジ再アンカーの音声同時再ア
     const farAhead = secondary.evaluateVideoFrame(1_650_000, 10_050);
     expect(farAhead.signedDriftMs).toBeGreaterThan(1_500);
     expect(farAhead.action).not.toBe("REANCHOR_LIVE");
+  });
+});
+
+describe("仕様 04 AC-13 CATCHUP_DRAINED 経路の live-jump flush", () => {
+  it("仕様 04 AC-13: CATCHUP_DRAINED による LIVE 復帰でも FLUSH_CATCHUP_QUEUE が単一経路で発火し、最新キーフレーム前の滞留破棄が droppedFrames に計上される", async () => {
+    const clock = new FakeClock(0);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: new FakeAudioContextHarness().factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.setTargetBufferMs(3_000);
+
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 1,
+      resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+    });
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    const GOP = 10;
+    for (let i = 1; i < 120; i += 1) {
+      const key = i % GOP === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+    }
+    await flushMicrotasks();
+
+    const decodedBeforeFlush = [...videoFactory.createdFrames];
+    controller.dispatchStreamingEvent({ type: "CATCHUP_DRAINED" });
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    const afterFlush = controller.getStatsSnapshot();
+    expect(afterFlush.droppedFramesDelta).toBeGreaterThanOrEqual(80);
+    expect(decodedBeforeFlush.length).toBeGreaterThan(0);
+    expect(decodedBeforeFlush.every((f) => f.closed)).toBe(true);
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    const sent = transport.sentFrames.length;
+    const feedbackMsg = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    );
+    expect((feedbackMsg as { videoBufferedMs: number }).videoBufferedMs).toBeLessThan(1_000);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-22 CATCHUP_DRAINED 経路の音声同時追従", () => {
+  it("仕様 04 AC-22: CATCHUP_DRAINED による LIVE 復帰でスケジュール済み source が全停止され、ジャンプ目標より古い PCM が全破棄されて旧音声バックログは LIVE へ継承されない", async () => {
+    const clock = new FakeClock(0);
+    const transport = new FakeWsTransport();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.setTargetBufferMs(3_000);
+
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 1,
+      resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+    });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    const GOP = 10;
+    for (let i = 1; i < 120; i += 1) {
+      const key = i % GOP === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+    }
+    for (let j = 1; j <= 150; j += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, j * 20_000));
+    }
+    await flushMicrotasks();
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    let sent = transport.sentFrames.length;
+    let feedback = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    ) as unknown as { type: string; audioBufferedMs: number };
+    expect(audioHarness.scheduledSources.length).toBeGreaterThan(0);
+    expect(feedback.audioBufferedMs).toBeGreaterThanOrEqual(1_000);
+
+    controller.dispatchStreamingEvent({ type: "CATCHUP_DRAINED" });
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.scheduledSources.every((entry) => entry.isStopped())).toBe(true);
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    sent = transport.sentFrames.length;
+    feedback = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    ) as unknown as { type: string; audioBufferedMs: number };
+    expect(feedback.audioBufferedMs).toBeLessThanOrEqual(80);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-22 圧縮蓄積にキーフレームが無い境界の音声同時追従（スロット層フォールバック）", () => {
+  it("仕様 04 AC-22: 圧縮層が空で描画スロットにキーフレームがある LIVE 復帰でも、ジャンプ目標がスロット層から伝達され旧音声バックログが破棄される（実機の常時 2 秒音ズレの再現境界）", async () => {
+    const clock = new FakeClock(0);
+    const transport = new FakeWsTransport();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.setTargetBufferMs(3_000);
+
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 1,
+      resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
+    });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    // 蓄積をスロット容量（16 枚）以内に留め、全パケットが planFeeds でデコーダ/スロットへ
+    // 排出済み＝圧縮層が空の状態を作る。GOP=5 なので最新キーフレームは pts 500,000us。
+    const GOP = 5;
+    for (let i = 1; i <= 16; i += 1) {
+      const key = i % GOP === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+    }
+    // 音声は全チャンクが最新キーフレームより古い（実測の bufferedMs 2.0〜2.2s 飽和と同形）。
+    for (let j = 1; j <= 20; j += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, j * 20_000));
+    }
+    await flushMicrotasks();
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    let sent = transport.sentFrames.length;
+    let feedback = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    ) as unknown as { type: string; audioBufferedMs: number };
+    expect(audioHarness.scheduledSources.length).toBeGreaterThan(0);
+    expect(feedback.audioBufferedMs).toBeGreaterThanOrEqual(100);
+
+    controller.dispatchStreamingEvent({ type: "CATCHUP_DRAINED" });
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.scheduledSources.every((entry) => entry.isStopped())).toBe(true);
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    sent = transport.sentFrames.length;
+    feedback = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    ) as unknown as { type: string; audioBufferedMs: number };
+    expect(feedback.audioBufferedMs).toBeLessThanOrEqual(80);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-22 BUFFER_HOLD から HOLD_DRAINED 経路の音声同時追従", () => {
+  it("仕様 04 AC-22: BUFFER_HOLD 中の音声バックログは HOLD_DRAINED 復帰で全破棄され、旧音声再生位置は LIVE へ継承されない", async () => {
+    const clock = new FakeClock(0);
+    const transport = new FakeWsTransport();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    controller.dispatchStreamingEvent({ type: "HOLD_THRESHOLD_REACHED", atMs: 0 });
+    expect(controller.getStreamingState().kind).toBe("BUFFER_HOLD");
+
+    const GOP = 5;
+    for (let i = 1; i <= 16; i += 1) {
+      const key = i % GOP === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+    }
+    for (let j = 1; j <= 20; j += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, j * 20_000));
+    }
+    await flushMicrotasks();
+
+    clock.advanceBy(PROTOCOL_TIMING.feedbackIntervalMs);
+    const sent = transport.sentFrames.length;
+    const feedback = decodeClientControlFrame(
+      transport.sentFrames[sent - 1] ?? new Uint8Array(0),
+    ) as unknown as { type: string; audioBufferedMs: number };
+    expect(feedback.audioBufferedMs).toBeGreaterThanOrEqual(100);
+
+    controller.dispatchStreamingEvent({ type: "HOLD_DRAINED", newStreamEpoch: 2 });
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.scheduledSources.every((entry) => entry.isStopped())).toBe(true);
+
+    // Then: 旧位置で再生中のスケジュール済み source は全停止される。
+    // 復帰後の |avDriftMs| 収束（4 秒以内）は同一 epoch の CATCHUP_DRAINED 経路テストと
+    // 車載相当長時間リグレッション（lab）で担保するため、ここでは WebAudio Port 上の
+    // 外部観測（全 source 停止・LIVE 復帰）までを検証する。
+    controller.dispose();
   });
 });
