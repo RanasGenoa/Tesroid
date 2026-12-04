@@ -10,8 +10,28 @@
 //   現状実装は再生停止中も hold 発動可能で、drainSchedule の hold ゲートが cushion 判定より
 //   先に効くため、STOPPED 側にも保持させなければ振る舞い不変が壊れる（不変条件 8 の単一
 //   payload 保持は維持）。
+import type { QueueKind } from "@tesroid/shared";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
 import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
+
+/**
+ * 音声 backlog の扱い方針（映像側 PreDecodePolicy と対称の純粋射影 VO）。
+ * LIVE 系はライブエッジ維持のため過去 backlog を剪定対象とし、CATCHUP 系は意図的な
+ * タイムシフト蓄積なので剪定しない（仕様 04 §2.2・docs/domain/client-media.md）。
+ */
+export type AudioBacklogPolicy = "LIVE_BOUND" | "ACCUMULATE";
+
+export function audioBacklogPolicyFromQueueKind(kind: QueueKind): AudioBacklogPolicy {
+  switch (kind) {
+    case "LIVE":
+      return "LIVE_BOUND";
+    case "CATCHUP":
+    case "NONE":
+      return "ACCUMULATE";
+    default:
+      return assertNever(kind);
+  }
+}
 
 /** hold 状態の単一 payload（startedAtMs + タイマーハンドル）。複数フラグへ分解しない（不変条件 8）。 */
 export interface AudioPlayerHoldPayload {
@@ -33,6 +53,8 @@ export type AudioPlayerState =
   | {
       readonly kind: "STOPPED";
       readonly rebufferThresholdMs: number;
+      /** SCHEDULED→STOPPED（underrun 検出）由来の停止のみ true。復帰剪定の発火条件を FSM 内に閉じる。 */
+      readonly resumedAfterUnderrun?: true;
       readonly hold?: AudioPlayerHoldPayload;
     }
   | {
@@ -182,6 +204,7 @@ const underrunDetected = (
     state: {
       kind: "STOPPED",
       rebufferThresholdMs: AUDIO_PLAYER_CONSTANTS.underrunRebufferMs,
+      resumedAfterUnderrun: true,
       hold: state.hold,
     },
     effects: [{ type: "EMIT_UNDERRUN", gapMs: Math.round(event.gapMs), bufferedMs }],
@@ -333,3 +356,12 @@ export function bufferedMsFromState(
       : 0;
   return queuedMs + scheduledMs;
 }
+
+/**
+ * underrun 復帰剪定の保持量（ms）。停止理由が underrun のときのみ非 null を返し、
+ * 新規開始・hold 解除・live-jump 復帰では剪定しない（発火条件の単一定義、仕様 04 §2.2）。
+ */
+export const recoveryPruneRetainMs = (state: AudioPlayerState): number | null =>
+  state.kind === "STOPPED" && state.resumedAfterUnderrun === true
+    ? state.rebufferThresholdMs
+    : null;

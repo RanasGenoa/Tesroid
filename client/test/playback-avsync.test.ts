@@ -1229,7 +1229,9 @@ describe("client/media (Spec 04)", () => {
 
       syncClock.updateLocalAudioClock(5_000_000, 1_000);
       const aheadEval = syncClock.evaluateVideoFrame(11_500_000, 1_000);
-      expect(aheadEval.action).toBe("RENDER_NOW");
+      // 仕様 04 §2.3 二次安全網（AC-28）: LOCAL_AUDIO 基準の +1,500 ms 超は REANCHOR_LIVE で
+      // 即時評価される（真の signedDrift 隠蔽なしという本 AC の目的は不変）。
+      expect(aheadEval.action).toBe("REANCHOR_LIVE");
       expect(aheadEval.signedDriftMs).toBe(6_500);
 
       const behindEval = syncClock.evaluateVideoFrame(1_000_000, 1_000);
@@ -1888,7 +1890,9 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       syncClock.updateLocalAudioClock(0, 10_000);
 
       const farAhead = syncClock.evaluateVideoFrame(1_600_000, 10_000);
-      expect(farAhead.action).toBe("RENDER_NOW");
+      // 仕様 04 §2.3 二次安全網（AC-28）: 音声実再生クロック基準の +1,500 ms 超は
+      // 映像即描画と音声同時再アンカーの判別アクションへ統合された。
+      expect(farAhead.action).toBe("REANCHOR_LIVE");
       expect(farAhead.signedDriftMs).toBeGreaterThanOrEqual(1_500);
 
       // 閾値未満では従来どおり WAIT（過補正ガード）。
@@ -2429,5 +2433,167 @@ describe("仕様 04 AC-25 DROP_LATE 時の計画リセット対称性", () => {
     // 旧計画（100 ms 台）へ PTS 差分 310 ms を継承なら WAIT ~350 ms。無効化済みなら即描画窓。
     const next = clock.evaluateVideoFrame(410_000, 60);
     expect(next.action).toBe("RENDER_NOW");
+  });
+});
+
+describe("仕様 04 AC-27 LIVE 中の複数回 underrun 後の音声クロック収束", () => {
+  it("仕様 04 AC-27: LIVE で供給輻輳由来の underrun を 3 回繰り返しても avDrift は無界に蓄積せず（|signedDriftMs| ≥ 3,000 ms の av_drift が発生しない）、復帰剪定または再アンカーが 1 回以上発火しパイプラインが生存したまま収束する", async () => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const telemetry = new ClientTelemetryReporter({ transport, clock });
+    telemetry.setEnabled(true);
+    let resetRequests = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {
+        resetRequests += 1;
+      },
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        onFrameRendered: () => {},
+        onDroppedFrames: () => {},
+        onDecoderError: () => {},
+        emitTelemetry: (
+          category: TelemetryCategory,
+          event: string,
+          data?: Record<string, unknown>,
+        ) => telemetry.record(category, event, data),
+        recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+          telemetry.recordThrottledSync(event, data),
+      },
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    const GOP = 5;
+    let mediaMs = 0;
+    let videoIndex = 0;
+
+    const feedVideo = () => {
+      const key = videoIndex % GOP === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, mediaMs * 1_000, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+      videoIndex += 1;
+    };
+    const feedAudio = () => {
+      controller.handleMediaFrame(makeAudioFrame(1, mediaMs * 1_000));
+    };
+    // 単一メディアクロック: 映像 PTS・音声 PTS・AudioContext.currentTime を同一時刻から導出する。
+    const step = (withAudio: boolean) => {
+      mediaMs += 20;
+      if (withAudio) {
+        feedAudio();
+      }
+      feedVideo();
+      clock.advanceBy(20);
+      audioHarness.currentTimeSec = mediaMs / 1_000;
+    };
+
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    // 通常供給で LIVE 遷移してから試験する（AC-04 と同一の定常手順）。
+    for (let i = 0; i < 30; i += 1) {
+      step(true);
+    }
+    clock.advanceBy(INTERACTION_TIMEOUT_MS + 5);
+
+    for (let episode = 0; episode < 3; episode += 1) {
+      for (let i = 0; i < 30; i += 1) {
+        step(true); // 正常供給 600 ms
+      }
+      // 供給輻輳 1.5 s: 音声パケットが滞留し、解消後に過去 PTS の backlog（音切れ時間分）が
+      // 一括到着する（#168 で観測された underrun ギャップ × 複数回の機構）。
+      const gapStartMediaMs = mediaMs;
+      for (let i = 0; i < 75; i += 1) {
+        step(false);
+      }
+      for (let ptsMs = gapStartMediaMs + 20; ptsMs <= mediaMs; ptsMs += 20) {
+        controller.handleMediaFrame(makeAudioFrame(1, ptsMs * 1_000));
+      }
+      await flushMicrotasks();
+    }
+    // 最終窓: 供給再開後の安定を確認するための十分な定常時間を与える。
+    for (let i = 0; i < 120; i += 1) {
+      step(true);
+    }
+    clock.advanceBy(2_500);
+
+    const events = transport.sentFrames
+      .filter((frame) => frame[0] === 0x15)
+      .flatMap((frame) => decodeTelemetryFrame(frame ?? new Uint8Array(0)).events);
+    console.log(
+      "EV",
+      JSON.stringify(
+        events.map((e) => [
+          e.event,
+          e.data?.reason ?? e.data?.signedDriftMs ?? e.data?.waitMs ?? "",
+        ]),
+      ),
+    );
+    console.log(
+      "DRAWN",
+      canvas.drawnTimestamps.length,
+      canvas.drawnTimestamps[canvas.drawnTimestamps.length - 1],
+      "MEDIA",
+      mediaMs,
+    );
+    const reanchorDrops = events.filter(
+      (event) =>
+        event.event === "stale_drop" &&
+        (event.data?.reason === "underrun_recovery_prune" ||
+          event.data?.reason === "live_edge_reanchor"),
+    );
+    // 機構が実際に発火した証拠（空振り検証の防止）。
+    expect(reanchorDrops.length).toBeGreaterThanOrEqual(1);
+    // 修正なしは音切れ分の蓄積が無界（3 episode で 4,500 ms 台）→ 2 回目 episode 窓で必ず超える。
+    const unboundedDrift = events.filter(
+      (event) =>
+        event.event === "av_drift" && Math.abs(Number(event.data?.signedDriftMs ?? 0)) >= 3_000,
+    );
+    expect(unboundedDrift).toHaveLength(0);
+    // パイプラインは生存している（配信リセット要求なし・音声再生コンテキストは running）。
+    expect(resetRequests).toBe(0);
+    expect(audioHarness.state).toBe("running");
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-28 ライブエッジ再アンカーの音声同時再アンカー", () => {
+  it("仕様 04 AC-28: signedDrift がちょうど 1,500 ms では発動せず（strict 境界）、超えると LOCAL_AUDIO 基準のみ REANCHOR_LIVE を返し、音声非稼働の PRIMARY_REF 基準では従来どおりの即時評価経路のまま", () => {
+    const syncClock = new MasterSyncClock();
+    syncClock.updateLocalAudioClock(0, 10_000);
+
+    const atBoundary = syncClock.evaluateVideoFrame(1_500_000, 10_000);
+    expect(atBoundary.signedDriftMs).toBe(1_500);
+    expect(atBoundary.action).not.toBe("REANCHOR_LIVE");
+
+    const beyond = syncClock.evaluateVideoFrame(1_600_000, 10_000);
+    expect(beyond.action).toBe("REANCHOR_LIVE");
+    expect(beyond.signedDriftMs).toBeGreaterThan(1_500);
+
+    // セカンダリ（PRIMARY_REF 基準）は音声ローカル再生が稼働しないため再アンカー対象外。
+    const secondary = new MasterSyncClock();
+    secondary.updateSecondaryPrimaryRef(
+      {
+        primaryRenderedPts: 0,
+        primaryFeedbackAgeMs: 0,
+        primaryTargetBufferMs: 0,
+        primaryMode: "LIVE",
+      },
+      10_000,
+    );
+    const farAhead = secondary.evaluateVideoFrame(1_650_000, 10_050);
+    expect(farAhead.signedDriftMs).toBeGreaterThan(1_500);
+    expect(farAhead.action).not.toBe("REANCHOR_LIVE");
   });
 });
