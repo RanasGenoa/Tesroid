@@ -215,6 +215,11 @@ export class MasterSyncClock {
       // 大ズレ安全網: 後方は −150 ms 境界超で破棄、前方は 1,500 ms 超で再アンカー即描画。
       // ±150 ms 以内の通常ドリフトはフレーム破棄なしで PLL 速度補正のみ収束させる（仕様 04 §2.3 AC-04/06）。
       if (signedDriftMs < -SYNC_CLOCK_CONSTANTS.pllLargeDriftThresholdMs) {
+        // 破棄されるフレームが計画対象なら計画連鎖も終端。幽霊フレームへの延伸を遮断する（仕様 04 AC-25）。
+        if (this.plannedPtsUs !== null && this.plannedPtsUs <= videoPtsUs) {
+          this.plannedRenderAtMs = null;
+          this.plannedPtsUs = null;
+        }
         return { action: "DROP_LATE", waitMs: 0, signedDriftMs };
       }
       if (signedDriftMs >= SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
@@ -303,6 +308,15 @@ export class MasterSyncClock {
       sinceLastRenderMs: this.lastRenderAtMs === null ? null : nowMs - this.lastRenderAtMs,
       masterSource: this.getMasterClockSnapshot(nowMs).source,
     };
+  }
+
+  // 予定フレームが非描画経路（スロット eviction）で除去されたことを合図し、増分連鎖を終端する。
+  // 除去範囲に計画対象が含まれない場合は予定を保持する（仕様 04 §2.3 計画妥当性、AC-24）。
+  invalidateRenderPlanUpTo(maxRemovedPtsUs: number): void {
+    if (this.plannedPtsUs !== null && this.plannedPtsUs <= maxRemovedPtsUs) {
+      this.plannedRenderAtMs = null;
+      this.plannedPtsUs = null;
+    }
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3

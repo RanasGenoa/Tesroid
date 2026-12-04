@@ -26,7 +26,7 @@
 | ストリーミング状態 | `StreamingState`（`STANDBY`/`INTERACTIVE`/`LIVE`/`CATCHUP`/`BUFFER_HOLD`） | 共有の排他的判別ユニオン（`playback-controller.ts` L106） | `isLive` 等 bool 群 |
 | 同期ポリシー | `SyncPolicy`（`NONE`/`DIRECT_LOW_LATENCY`/`MASTER_CLOCK`）、セレクタ `selectSyncPolicy`（L76-89） | `StreamingState` からの純粋射影 | 「低遅延モード」等の別概念 |
 | 音声マスタークロック | `MasterSyncClock` / `MasterClockSnapshot`（`source`: `LOCAL_AUDIO`/`PRIMARY_REF`/`NONE`） | プライマリ音声実再生時刻（セカンダリはプライマリ基準 PTS 追従）を唯一の時刻基準とする単一モデル | 「映像基準クロック」 |
-| strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L85-86） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L221-224） | 「次回描画時刻推定」 |
+| strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L85-86） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L221-224）。連鎖は実キュー内容に対するもの限り有効で、予定フレームが非描画経路（eviction/DROP_LATE）で除去されたら無効化（仕様 04 §2.3 計画妥当性、AC-24/25） | 「次回描画時刻推定」 |
 | PLL マイクロ同期 | `pllDeadzoneMs`(45) / `pllMaxShiftMsPerFrame`(0.75) / `pllLargeMaxShiftMsPerFrame`(2.0)（L24-28） | デッドバンド外のみ毎フレーム速度微小補正。再評価時スキップ（L235）で非累積 | 「音ズレ補正パッチ」 |
 | ライブエッジ再アンカー | `reAnchorThresholdMs`（1,500ms、L31） | 前方大ズレ安全網。予定を破棄して即描画窓へ（L212-215） | 「タイムスタンプ再同期」 |
 | 音声アンダーラン | テレメトリイベント `underrun`（`audio-player.ts` L655） | 再生スケジュール gap > 40ms（`underrunGapMs` L27, L648）のみ発動 | `stall`, glitch |
@@ -141,7 +141,7 @@
 3. canvas context は `getContext("2d", { alpha: false, desynchronized: true })` のみ（L503）。`<video>` はソース・生成物に 0 件。
 4. 同期目的で破棄した映像フレームは例外なく `droppedFramesDelta` / observer へ計上（L255-259, L486-490, L540-542, L600-605。AC-04）。
 5. `PLAYBACK_FEEDBACK` は `ACTIVE` かつ `PRIMARY` 権威のときのみ（§7 裁定 5 の `ControllerLifecycle` ユニオンに対する純粋セレクタ 1 経路。セカンダリからの送信・リセット要求禁止、仕様 02/04 AC-11）。
-6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L203-277）の単一評価のみ。閾値特例パッチ（60ms ゲート等）の新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L221-235、AC-10）。
+6. 描画予定は `syncClock.evaluateVideoFrame`（`sync-clock.ts` L203-277）の単一評価のみ。閾値特例パッチ（60ms ゲート等）の新設禁止。同一フレーム再評価で `plannedRenderAtMs` を保持し PLL シフトを累積させない（L221-235、AC-10）。予定フレームが非描画経路（スロット eviction、DROP_LATE）で除去された場合は計画状態を無効化し、マスタクロック導出へ戻す（計画妥当性、AC-24/25）。
 7. 音声クロック参照は `getPlaybackPtsUs()` → `updateLocalAudioClock()` の受け渡し 1 経路のみ（L503-506）。
 8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
 - 状態変更経路: シェルのイベント投入のみ。スライスは状態変更 API を公開しない。

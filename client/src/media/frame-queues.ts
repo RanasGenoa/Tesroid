@@ -67,6 +67,7 @@ abstract class BaseVideoFrameQueue {
   protected readonly entries: StoredQueueEntry[] = [];
   protected estimatedBytes = 0;
   protected evictedCount = 0;
+  private lastEvictedPtsUs: number | null = null;
 
   peek(): QueuedVideoFrame | null {
     return this.entries[0]?.item ?? null;
@@ -104,12 +105,6 @@ abstract class BaseVideoFrameQueue {
     this.estimatedBytes = 0;
   }
 
-  consumeEvictedCount(): number {
-    const count = this.evictedCount;
-    this.evictedCount = 0;
-    return count;
-  }
-
   getMetrics(): QueueBufferMetrics {
     return {
       count: this.entries.length,
@@ -126,6 +121,15 @@ abstract class BaseVideoFrameQueue {
     this.estimatedBytes = Math.max(0, this.estimatedBytes - oldest.bytes);
     safeCloseFrame(oldest.item.frame);
     this.evictedCount += 1;
+    // eviction は先頭から起きるため、除去された最大 PTS で範囲を表現できる（仕様 04 AC-24 の結線用）。
+    this.lastEvictedPtsUs = oldest.item.ptsUs;
+  }
+
+  consumeEvictions(): { count: number; maxPtsUs: number | null } {
+    const info = { count: this.evictedCount, maxPtsUs: this.lastEvictedPtsUs };
+    this.evictedCount = 0;
+    this.lastEvictedPtsUs = null;
+    return info;
   }
 }
 
