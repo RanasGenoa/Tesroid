@@ -2390,7 +2390,7 @@ describe("仕様 04 AC-24 描画スロット eviction による計画無効化",
     expect(next.waitMs).toBeCloseTo(43, 6);
     expect(clock.getDiagnostics(90).plannedLeadMs).not.toBeNull();
 
-    // 队列側の除去情報は PTS 上限を伴う（eviction は先頭から起きるため maxPtsUs で十分表現できる）。
+    // キュー側の除去情報は PTS 上限を伴う（eviction は先頭から起きるため maxPtsUs で十分表現できる）。
     const slot = new CatchupVideoQueue(2);
     const pushFrame = (q: CatchupVideoQueue, ptsUs: number) => {
       q.push({

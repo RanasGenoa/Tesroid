@@ -37,7 +37,9 @@ Tesroid/
 │   └── pc-proxy.mjs                 # ローカル検証用セキュアコンテキストプロキシ
 ├── docs/
 │   ├── architecture.md              # 本設計書
-│   └── specs/                       # 01〜10 確定仕様書群 (唯一の要件正典)
+│   ├── specs/                       # 01〜10 確定仕様書群 (唯一の要件正典)
+│   ├── domain/                      # DDD コンテキスト合意記録（フル DDD トラックの成果物）
+│   └── plans/                       # 大型変更計画（Plan-First 承認の痕跡）
 ├── shared/                          # [Workspace] 外部ランタイム依存ゼロの共有正典
 │   └── src/
 │       ├── protocol/                # チャンネルID, バイナリフレーム変換, streamEpoch, 制御JSON型, クローズコード
@@ -62,7 +64,7 @@ Tesroid/
 └── client/                          # [Workspace] フロントエンド (ステートレス・タッチ専用)
     └── src/
         ├── transport/               # WS 自動再接続・バイナリ送受信・REST API クライアント
-        ├── media/                   # playback-controller(単一遷移関数シェル)・streamEpochゲート・キュー分離・マスタークロック
+        ├── media/                   # playback-controller(facade+スライス)・streamEpochゲート・pre-decode圧縮蓄積・LIVE/CATCHUP描画スロット・マスタークロック・音声 lifecycle 状態機械
         ├── input/                   # 上端20pxガード・スロップ/デバウンス・余白除外座標変換
         ├── observability/           # 10秒差分メトリクス計測・オプトインJSONLバッチ送信
         ├── state/                   # 単方向データフロー AppStore (sessionStorage は token/role のみ)
@@ -143,9 +145,10 @@ flowchart LR
    - クライアントは `localStorage` へ設定を保存せず、接続時および更新時にサーバーから受け取ることで設定不整合を根絶する。
 5. **ブラウザスクリプト単一注入元 (`domains/browser/page-scripts.ts`)**:
    - WebAuthn 抑止、表示拡大率（`[50, 250]%`, 既定 `100%`）、仮想 Web フルスクリーン、動画サイト音量 `100%` 固定の注入コードおよびパラメータ検証を 1 モジュールへ集約し、二重注入やフォールバック値乖離を防ぐ。
-6. **キュー分離 & 単一マスタークロック同期 (`client/media`)**:
-   - リアルタイム描画用 `LIVE` キューと通信断追っかけ用 `CATCHUP` キュー（最大 `30s` / `48 MiB`）を明確に分離し、通常視聴時の不要な先読み滞留を発生させない。
-   - 音ズレ同期は「プライマリ音声実再生時刻（セカンダリは鮮度 `5s` 未満のプライマリ基準 PTS）」を唯一マスタークロックとし、個別の閾値特例パッチを持たない統一評価ループで処理する。音声再生速度は常時 `1.0x` 固定とする。
+6. **三層キュー分離 & 単一マスタークロック同期 (`client/media`)**:
+   - 通信断追っかけの圧縮蓄積は pre-decode 圧縮パケット層（`PreDecodePacketQueue`）のみへ持たせ、予算は `ringBufferMaxBytes`（`48 MiB`）と破棄窓 `calculateClientAccumulateMaxDepthMs`（目標バッファ深度 + GOP 2 本分以上の固定ヘッドルーム）でサーバー供給窓（実効ウィンドウ）と厳密に分離する。復号後の `LIVE` / `CATCHUP` キューはフレーム数上限（`renderSlotMaxFrames = 16`）のみの浅い描画スロットとし、通常視聴時に不要な先読み滞留を復号層へ発生させない。
+   - 投入方針と音声 backlog 方針はいずれも共有 `StreamingState` からの純粋射影（`selectQueueKind` → `PreDecodePolicy` / `AudioBacklogPolicy`）のみを供給源とし、実行シェル側に視聴状態の条件分岐を作らない。LIVE 系（`LIVE_BOUND`）は underrun 復帰時に過去 backlog を剪定して音声クロックを自己完結で戻し、CATCHUP 系（`ACCUMULATE`）の意図的なタイムシフト蓄積は剪定しない。
+   - 音ズレ同期は「プライマリ音声実再生時刻（セカンダリは鮮度 `5s` 未満のプライマリ基準 PTS）」を唯一マスタークロックとし、個別の閾値特例パッチを持たない統一評価ループで処理する。音声再生速度は常時 `1.0x` 固定。前方 1,500 ms 超の大ズレは映像・音声同時再アンカー `REANCHOR_LIVE` の二次安全網でのみ扱い、予定フレームが非描画経路（スロット eviction / DROP_LATE）で除去されたら strict 1x 計画連鎖を終端する。
 7. **ストリーミング状態のカプセル化と単一遷移関数集約（Stub-First & No Boolean Soup）**:
    - `STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD` の配信・視聴状態を複数の独立 boolean フラグ（`isLive`, `isCatchup`, `isStandby`, `isInteractive`, `isHolding` 等）で表現することを禁止し、不正な組み合わせを型レベルで表現不能にする排他的判別ユニオン `StreamingState` へカプセル化する。
    - すべての状態遷移は `shared/src/state/streaming-fsm.ts` の **単一純粋遷移関数 `transitionStreamingState(state, event)`** に集約し、呼び出し元（`streaming-controller` / `playback-controller`）はイベント投入と返却された宣言的 `effects` の実行のみを担う。
@@ -235,7 +238,7 @@ stateDiagram-v2
 
 ### 3.5 ストリーミング状態機械の設計契約（スタブ骨格・遷移表・状態図）
 
-旧実装で `LIVE ↔ CATCHUP ↔ STANDBY ↔ INTERACTIVE` の条件分岐が通信・バッファ・入力・UI へ散在した問題を根絶するため、Phase 1 で以下の純粋状態機械スタブを [`shared/src/state/streaming-fsm.ts`](../shared/src/state/streaming-fsm.ts) へ先行定義し、サーバー・クライアント双方の単一遷移正典とする。
+旧実装で `LIVE ↔ CATCHUP ↔ STANDBY ↔ INTERACTIVE` の条件分岐が通信・バッファ・入力・UI へ散在した問題を根絶するため、Phase 1 で以下の純粋状態機械スタブを [`shared/src/state/streaming-fsm.ts`](../shared/src/state/streaming-fsm.ts) へ先行定義し、サーバー・クライアント双方の単一遷移正典とする。実装は型（`streaming-fsm-types.ts`）・単一遷移関数（`streaming-fsm-transition.ts`）・純粋セレクタ（`streaming-fsm-selectors.ts`）へ責務単位で分割されているが、`streaming-fsm.ts` が元の import 経路を維持する単一入口（barrel）であり、以下のスタブ骨格の契約と §3.5 の遷移マトリクスは不変である。
 
 #### スタブ骨格（`shared/src/state/streaming-fsm.ts` 設計契約）
 
@@ -347,7 +350,7 @@ stateDiagram-v2
 
 | 階層 | 対象範囲 | テストダブルの方針 | 主な検証対象（仕様 AC 準拠） |
 | :--- | :--- | :--- | :--- |
-| **1. 純粋ドメイン・プロトコル単体テスト** | `shared/*`, `server/domains/*` 純粋ロジック, `client/media/sync-clock` 等 | **モック不使用**（タイマー系のみ `Clock` 注入） | `transitionStreamingState` の状態×イベント全組み合わせテーブル駆動テスト、バイナリ往復対称性、`streamEpoch` 旧世代破棄、Annex-B→AVCC(1B分断/AUD欠落)、OggOpus、小窓基準（`773×553 CSS`）・可変 DPR 寸法アライメント、ビットレート連動ヒステリシス、リングバッファ GOP 破棄、リンク認識 CATCHUP、単一マスタークロック 4 秒以内 `\|音ズレ\|<=60ms` 収束・真の符号付きドリフト、電源状態機械・排他タイマー (`autoSleepMinutes=0` 含む)、10 秒差分メトリクス |
+| **1. 純粋ドメイン・プロトコル単体テスト** | `shared/*`, `server/domains/*` 純粋ロジック, `client/media/sync-clock` / `pre-decode-policy` / `audio-player-state` 等 | **モック不使用**（タイマー系のみ `Clock` 注入） | `transitionStreamingState` の状態×イベント全組み合わせテーブル駆動テスト、バイナリ往復対称性、`streamEpoch` 旧世代破棄、Annex-B→AVCC(1B分断/AUD欠落)、OggOpus、小窓基準（`773×553 CSS`）・可変 DPR 寸法アライメント、ビットレート連動ヒステリシス、リングバッファ GOP 破棄、リンク認識 CATCHUP、pre-decode 圧縮層の GOP 単位破棄・総投入深度上限・窓分離（AC-13/20/21/23）、音声 lifecycle 遷移表（underrun 復帰剪定の発火条件を含む状態×イベント網羅）、単一マスタークロック 4 秒以内 `\|音ズレ\|<=60ms` 収束・真の符号付きドリフト、電源状態機械・排他タイマー (`autoSleepMinutes=0` 含む)、10 秒差分メトリクス |
 | **2. 境界結合テスト** | Fastify HTTP + WS (`/ws`) + ファイル永続化 + Coordinator | **外部 OS 境界の Port のみ Fake**（FFmpeg / Xvfb / Chrome / CDP のみ、他ドメイン間は実オブジェクト結合） | セットアップ `403`/`400`、品質 3 択展開、ロックアウト 10 回→`1008`→起動ガード、PIN 変更時トークン全失効、同一トークン `4000` vs 競合 `4009`、代理昇格/非連鎖/降格同時リセット、後席待機保護、`POST /api/stream/reset`、テレメトリ `512 KiB`/`10 MiB`/`15` 世代/ループバック認証境界 |
 | **3. 不変条件ガードレールテスト** | リポジトリ全体・ビルド後 `dist/`・`Dockerfile` | 静的解析・ビルド成果物検査 | ソース/ビルド後 HTML の `<video>` ゼロ・`<canvas>` 存在・小窓基準 HUD 中央揃え、`1.53` 等 DPR ハードコード禁止、`localStorage` 不使用、`window.prompt`/`confirm`/`Escape` 閉じ禁止、禁止 Chrome フラグ非含有、`/etc/libva.conf` 非ハードコード、`no-systemd` Pinning & `dbus-x11`、機密情報ゼロ |
 

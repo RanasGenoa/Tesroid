@@ -236,7 +236,7 @@ export class AudioPlaybackScheduler {
         return;
       }
       // 一次防御: underrun 由来停止の復帰でのみ、クッション超に滞留した過去 backlog を
-      // 剪定し、音声再生位置をライブ端近傍へ自己完結で戻す（仕様 04 §2.2・#168 機構）。
+      // 剪定し、音声再生位置をライブ端近傍へ自己完結で戻す（仕様 04 §2.2）。
       const retainMs = recoveryPruneRetainMs(this.lifecycle);
       if (retainMs !== null) {
         this.pruneBacklogOnRecovery(retainMs);
@@ -329,7 +329,7 @@ export class AudioPlaybackScheduler {
   /**
    * 一次防御の剪定（LIVE_BOUND の underrun 復帰時のみ）。クッション超に滞留した過去
    * backlog を破棄し再生位置をライブ端近傍へ戻す。これをしないと音声クロックが音切れ
-   * 時間分だけ恒久的に遅れ続け avDrift が単調蓄積する（#168 機構）。
+   * 時間分だけ恒久的に遅れ続け avDrift が単調蓄積する。
    * 通常再生中（SCHEDULED）の ≤1.5 s ジッタ無破棄保証（AC-14）は stop 済み経路のため影響しない。
    */
   private pruneBacklogOnRecovery(retainMs: number): void {

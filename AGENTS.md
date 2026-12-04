@@ -118,6 +118,7 @@
 | セッションロール | `PRIMARY` / `ACTING_PRIMARY` / `SECONDARY_STREAMING` / `SECONDARY_STANDBY` | 配信権威の排他と後席待機の役割（[仕様書 02](docs/specs/02-session-multidisplay.md)） | `main`, `sub`, `master` |
 | 配信リセット | stream reset（`POST /api/stream/reset`） | V/A 両エンコーダとクライアント両デコーダをリセットする単一経路 | `restart`（ブラウザ再起動は browser restart と呼ぶ） |
 | 生成一時停止 | `BUFFER_HOLD` | 未消費占有率 85% 以上で発動する生成停止状態（降格解除は 10% 排水） | `pause`, `stall` |
+| 音声滞留方針 | `AudioBacklogPolicy`（`LIVE_BOUND` / `ACCUMULATE`） | 音声バックログを underrun 復帰で剪定するか無欠落蓄積するかの排他的方針。ストリーミング状態セレクタからの純粋射影で決定する | `audioBacklogMode`, `isLiveBound` 等の bool 化 |
 
 ### 6.3 境界づけられたコンテキスト一覧と責務
 
