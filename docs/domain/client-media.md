@@ -123,6 +123,7 @@
 6. `PLAYBACK_FEEDBACK.videoBufferedMs` = pre-decode PTS 深度 + 復号後キュー PTS 深度。サーバー側の追っかけ間隔・BUFFER_HOLD占有率評価（仕様 03 §2.6）は無変更。
 7. デコーダエラー回復（150 ms 再生成・SPS/PPS 再構成）中は圧縮蓄積を保持し、最終キーフレーム境界から再投入する。epoch 変更時はリセット経路で全層を閉じる。
 8. **供給窓と破棄窓の厳密分離**: 破棄窓 `calculateClientAccumulateMaxDepthMs` はサーバー供給窓（`CatchupFlowProfile.effectiveWindowMs`、仕様 03 §2.4）より常に厳密に大きい（差 ≥ 2 GOP）。供給・再生ともに 1.0x の平衡状態では蓄積 PTS 深度は実効ウィンドウ直下で収束し破棄窓に到達しないため、予算超過による GOP 破棄は 0 件となる（仕様 04 AC-23、docs/plans/004-catchup-equilibrium.md）。
+9. **投入深度実測の完全性**: 投入ゲートが読む「デコーダ同時投入数」は生成済み・未 delivery の出力フレームを含む実測値でなければならない（仕様 04 §2.1、AC-26）。`decodeQueueSize` 単独では WebCodecs の出力生成＝キュー除去と delivery タスク実行の窓だけ過小計上され、描画スロット容量超過投入 → 先頭 eviction が供給速度で持続する。
 - 状態変更経路: キューのメソッド（`enqueue` / `planFeeds` / `discardOldestGops` / `liveJump` / `reset`）経由のみ。視聴状態の遷移は共有 FSM の単一遷移関数のまま本集約はセレクタ入力としてのみ読む。
 - 随伴変更（D4）: 復号後 `CatchupVideoQueue` は byte/duration 上限管理を本層へ移管し、フレーム数上限のみの浅い描画スロットへ縮小する。`LiveVideoQueue` の 16 枠上限と同期ステップ・PLL・strict 1x 給源設計は無変更。
 

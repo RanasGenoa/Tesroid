@@ -100,6 +100,10 @@ export class VideoDecoderPipeline {
   private resetSequence = 0;
   private decoder: VideoDecoderAdapter | null = null;
   private configured = false;
+  // 投入ゲート（pre-decode planFeeds）が読む総 in-flight 実測。WebCodecs は出力フレーム
+  // 生成時に decodeQueueSize を減算し delivery（onOutput）は後続タスクで走るため、
+  // decodeQueueSize 単独では出力パイプライン分だけ過小計上になる（仕様 04 §2.1、AC-26）。
+  private outstandingFeeds = 0;
   // 入力 PTS → key フラグの対応。デコーダ出力の GOP 境界判定にのみ用いる（仕様 04 AC-13）。
   private readonly pendingKeyFlags = new Map<number, boolean>();
   private disposed = false;
@@ -168,6 +172,7 @@ export class VideoDecoderPipeline {
     safeCloseDecoder(this.decoder);
     this.decoder = null;
     this.configured = false;
+    this.outstandingFeeds = 0;
 
     const boundEpoch = streamEpoch;
 
@@ -188,6 +193,8 @@ export class VideoDecoderPipeline {
           this.pendingKeyFlags.get(frame.timestamp) === true,
         );
         this.pendingKeyFlags.delete(frame.timestamp);
+        // onFrame 同期ハンドリング側（描画スロット）が計数を引き継ぐため、ここでのみ減算する。
+        this.outstandingFeeds = Math.max(0, this.outstandingFeeds - 1);
       },
       onError: (error) => {
         this.handleDecoderError(error, probeGen);
@@ -222,6 +229,7 @@ export class VideoDecoderPipeline {
     this.pendingKeyFlags.set(ptsUs, isKeyframe);
     try {
       this.decoder.decode(avccPayload, ptsUs, isKeyframe);
+      this.outstandingFeeds += 1;
     } catch (err) {
       this.handleDecoderError(err instanceof Error ? err : new Error(String(err)), gen);
     }
@@ -229,7 +237,7 @@ export class VideoDecoderPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   getDecodeQueueSize(): number {
-    return this.decoder?.decodeQueueSize ?? 0;
+    return Math.max(this.decoder?.decodeQueueSize ?? 0, this.outstandingFeeds);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
@@ -243,6 +251,7 @@ export class VideoDecoderPipeline {
     this.resetSequence += 1;
     this.decoderGen += 1;
     this.pendingKeyFlags.clear();
+    this.outstandingFeeds = 0;
     if (newStreamEpoch > this.activeEpoch) {
       this.activeEpoch = newStreamEpoch;
       this.lastConfigBytes = null;
@@ -273,6 +282,7 @@ export class VideoDecoderPipeline {
     }
     this.decoderGen += 1;
     this.pendingKeyFlags.clear();
+    this.outstandingFeeds = 0;
     safeCloseDecoder(this.decoder);
     this.decoder = null;
     this.configured = false;
