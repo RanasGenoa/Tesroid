@@ -13,7 +13,11 @@ import {
 import { type AudioDecoderContext, AudioDecoderSubsystem } from "./audio-decoder-subsystem.js";
 import { AudioPlaybackScheduler, type AudioSchedulingContext } from "./audio-playback-scheduler.js";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
-import { bufferedMsFromState, playbackPtsUsFromState } from "./audio-player-state.js";
+import {
+  type AudioBacklogPolicy,
+  bufferedMsFromState,
+  playbackPtsUsFromState,
+} from "./audio-player-state.js";
 import type {
   AudioContextFactory,
   AudioContextLike,
@@ -193,6 +197,19 @@ export class AudioPlayerPipeline {
       return;
     }
     this.scheduler.jumpToLive(jumpTargetPtsUs);
+  }
+
+  // Spec: docs/specs/04-client-playback-avsync.md#2.2 / #2.3（backlog 方針は上位の純粋射影から供給）
+  setBacklogPolicy(policy: AudioBacklogPolicy): void {
+    this.scheduler.setBacklogPolicy(policy);
+  }
+
+  // Spec: docs/specs/04-client-playback-avsync.md#2.3（二次安全網の音声同時再アンカー。実行シェルへ委譲）
+  reanchorToLiveTarget(targetPtsUs: number): boolean {
+    if (this.muted || !Number.isFinite(targetPtsUs)) {
+      return false;
+    }
+    return this.scheduler.reanchorToLiveTarget(targetPtsUs);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3

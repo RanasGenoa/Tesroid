@@ -6,12 +6,14 @@ import type { ClientClock, ClientTimerHandle } from "../transport/ports.js";
 import { applyDeclickFadeIn } from "./audio-pcm-utils.js";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
 import {
+  type AudioBacklogPolicy,
   type AudioPlayerEffect,
   type AudioPlayerEvent,
   type AudioPlayerOpenState,
   type AudioPlayerState,
   initialAudioPlayerState,
   playbackPtsUsFromState,
+  recoveryPruneRetainMs,
   transitionAudioPlayerState,
 } from "./audio-player-state.js";
 import type { AudioBufferSourceNodeLike, AudioContextLike, AudioGainNodeLike } from "./ports.js";
@@ -43,8 +45,14 @@ export class AudioPlaybackScheduler {
   private queuedDurationUs = 0;
   private holdTimer: ClientTimerHandle | null = null;
   private underrunCount = 0;
+  private backlogPolicy: AudioBacklogPolicy = "LIVE_BOUND";
 
   constructor(private readonly ctx: AudioSchedulingContext) {}
+
+  /** 方針は上位（sync-step の純粋射影）からの供給のみ。ここで条件分岐を作らない。 */
+  setBacklogPolicy(policy: AudioBacklogPolicy): void {
+    this.backlogPolicy = policy;
+  }
 
   // --- ライフサイクル参照（ファサードの公開セレクタの結線元） ---
 
@@ -154,6 +162,39 @@ export class AudioPlaybackScheduler {
     this.transition({ type: "LIVE_JUMP_RESYNC" });
   }
 
+  /**
+   * ライブエッジ再アンカーの音声同時追従（仕様 04 §2.3 二次安全網。判定は sync-clock、
+   * 本メソッドは実行シェル）。事前条件を満たさない場合は一切変更なく false を返す。
+   * 目標を跨ぐ断片は jumpToLive と同様に継ぎ目の無音窓回避のため保持する。
+   */
+  reanchorToLiveTarget(targetPtsUs: number): boolean {
+    if (this.isClosed() || this.backlogPolicy !== "LIVE_BOUND") {
+      return false;
+    }
+    const tail = this.pcmQueue[this.pcmQueue.length - 1];
+    // バックログ実在ガード: 目標まで届く最新断片が無いなら破棄できる backlog は存在しない（AC-04 保護）。
+    if (tail === undefined || tail.ptsUs + tail.durationUs < targetPtsUs) {
+      return false;
+    }
+    let droppedCount = 0;
+    while (this.pcmQueue.length > 0) {
+      const head = this.pcmQueue[0];
+      if (head === undefined || head.ptsUs + head.durationUs >= targetPtsUs) {
+        break;
+      }
+      this.pcmQueue.shift();
+      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - head.durationUs);
+      droppedCount += 1;
+    }
+    if (droppedCount === 0) {
+      return false;
+    }
+    this.stopAllSources();
+    this.transition({ type: "LIVE_JUMP_RESYNC" });
+    this.ctx.emitTelemetry("stale_drop", { count: droppedCount, reason: "live_edge_reanchor" });
+    return true;
+  }
+
   // --- スケジューリング本体（判定は遷移関数、本メソッドは実行シェル） ---
 
   drain(): void {
@@ -193,6 +234,12 @@ export class AudioPlaybackScheduler {
       const requiredCushionMs = this.lifecycle.rebufferThresholdMs + this.adaptiveDelayGateMs();
       if (this.queuedDurationUs / 1_000 < requiredCushionMs) {
         return;
+      }
+      // 一次防御: underrun 由来停止の復帰でのみ、クッション超に滞留した過去 backlog を
+      // 剪定し、音声再生位置をライブ端近傍へ自己完結で戻す（仕様 04 §2.2・#168 機構）。
+      const retainMs = recoveryPruneRetainMs(this.lifecycle);
+      if (retainMs !== null) {
+        this.pruneBacklogOnRecovery(retainMs);
       }
       const first = this.pcmQueue[0];
       if (first === undefined) {
@@ -278,6 +325,44 @@ export class AudioPlaybackScheduler {
   }
 
   // --- stale 一括破棄（再生地点 >1.5 s 遅れの chunk が 1 つでも存在する場合のみ +60 ms まで） ---
+
+  /**
+   * 一次防御の剪定（LIVE_BOUND の underrun 復帰時のみ）。クッション超に滞留した過去
+   * backlog を破棄し再生位置をライブ端近傍へ戻す。これをしないと音声クロックが音切れ
+   * 時間分だけ恒久的に遅れ続け avDrift が単調蓄積する（#168 機構）。
+   * 通常再生中（SCHEDULED）の ≤1.5 s ジッタ無破棄保証（AC-14）は stop 済み経路のため影響しない。
+   */
+  private pruneBacklogOnRecovery(retainMs: number): void {
+    if (this.backlogPolicy !== "LIVE_BOUND") {
+      return;
+    }
+    const requiredCushionUs = retainMs * 1_000;
+    const videoProgressPtsUs = this.ctx.videoProgress();
+    let droppedCount = 0;
+    while (this.pcmQueue.length > 1) {
+      const last = this.pcmQueue[this.pcmQueue.length - 1];
+      if (last === undefined || this.queuedDurationUs - last.durationUs < requiredCushionUs) {
+        break;
+      }
+      const head = this.pcmQueue[0];
+      // 映像がまだ到達していない未来断片は供給リードとして保持する（剪定は過去 backlog のみ）。
+      if (head === undefined || (videoProgressPtsUs !== null && head.ptsUs >= videoProgressPtsUs)) {
+        break;
+      }
+      const dropped = this.pcmQueue.shift();
+      if (dropped === undefined) {
+        break;
+      }
+      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - dropped.durationUs);
+      droppedCount += 1;
+    }
+    if (droppedCount > 0) {
+      this.ctx.emitTelemetry("stale_drop", {
+        count: droppedCount,
+        reason: "underrun_recovery_prune",
+      });
+    }
+  }
 
   private dropStaleChunks(): void {
     const ctx = this.ctx.audioContext();

@@ -1,4 +1,5 @@
-import { assertNever, type StreamingState } from "@tesroid/shared";
+import { assertNever, type StreamingState, selectQueueKind } from "@tesroid/shared";
+import { audioBacklogPolicyFromQueueKind } from "./audio-player-state.js";
 import type { CatchupVideoQueue, LiveVideoQueue, QueuedVideoFrame } from "./frame-queues.js";
 import { sendFeedbackIfDue } from "./playback-feedback.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
@@ -56,6 +57,10 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
   const jitter = k.syncClock().getJitterState();
   k.audioPlayer().setAdaptiveDelayMs(jitter.adaptiveDelayMs);
   k.audioPlayer().setHoldForVideoBuffering(jitter.isBuffering);
+  // backlog 方針は単一状態からの純粋射影のみを供給する（scheduler 側に条件分岐を作らない）。
+  k.audioPlayer().setBacklogPolicy(
+    audioBacklogPolicyFromQueueKind(selectQueueKind(k.currentStreamingState())),
+  );
 
   if (activeQueue.peek() !== null) {
     switch (syncPolicy) {
@@ -170,6 +175,16 @@ function stepMasterClockSync(
       }
       k.scheduleRenderTimer(Math.max(1, Math.ceil(evaluation.waitMs)));
       break;
+    }
+
+    if (evaluation.action === "REANCHOR_LIVE") {
+      // 二次安全網: 音声再生位置をライブ端へ再アンカーし、直後の評価を新アンカー基準の
+      // strict 1x 計画連鎖でやり直す（映像・音声の同時再アンカー。仕様 04 §2.3 AC-28）。
+      // 音声バックログが無く no-op の場合は従来どおり即評価（AC-04 の無限 WAIT 回避）へ落とす。
+      if (k.audioEnabled() && k.audioPlayer().reanchorToLiveTarget(head.ptsUs)) {
+        k.syncClock().clearLocalAudioClock();
+        continue;
+      }
     }
 
     const item = activeQueue.shift();

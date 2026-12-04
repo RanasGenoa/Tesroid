@@ -1,7 +1,7 @@
 import { PROTOCOL_TIMING, type PrimarySyncMetadata } from "@tesroid/shared";
 import type { MasterClockSnapshot } from "./ports.js";
 
-export type FrameSyncAction = "RENDER_NOW" | "WAIT" | "DROP_LATE";
+export type FrameSyncAction = "RENDER_NOW" | "REANCHOR_LIVE" | "WAIT" | "DROP_LATE";
 
 export interface FrameSyncEvaluation {
   readonly action: FrameSyncAction;
@@ -113,6 +113,13 @@ export class MasterSyncClock {
     this.localAudioUpdatedAtMs = nowMs;
   }
 
+  // 音声再アンカー実行後は旧再生位置の供給を即時 idle 化する。外挿値が残ると翌評価で
+  // 同じ signedDrift が再現し再アンカーが連発する（仕様 04 §2.3 二次安全網の収束条件）。
+  clearLocalAudioClock(): void {
+    this.localAudioPtsUs = null;
+    this.localAudioUpdatedAtMs = null;
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.4
   updateSecondaryPrimaryRef(metadata: PrimarySyncMetadata, nowMs: number): void {
     if (
@@ -222,9 +229,21 @@ export class MasterSyncClock {
         }
         return { action: "DROP_LATE", waitMs: 0, signedDriftMs };
       }
-      if (signedDriftMs >= SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
+      if (signedDriftMs > SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
         this.plannedRenderAtMs = null;
         this.plannedPtsUs = null;
+        // 音声実再生クロック基準の大ズレは、映像即描画に加えて音声側の同時再アンカーを要する
+        // （仕様 04 §2.3 二次安全網）。PRIMARY_REF（セカンダリ）は音声再生非稼働のため従来どおり。
+        if (master.source === "LOCAL_AUDIO") {
+          if (this.lastRenderAtMs !== null) {
+            const remaining =
+              SYNC_CLOCK_CONSTANTS.minRenderIntervalMs - (nowMs - this.lastRenderAtMs);
+            if (remaining > 0) {
+              return { action: "WAIT", waitMs: remaining, signedDriftMs };
+            }
+          }
+          return { action: "REANCHOR_LIVE", waitMs: 0, signedDriftMs };
+        }
         return this.applyMinRenderInterval(nowMs, signedDriftMs);
       }
 
