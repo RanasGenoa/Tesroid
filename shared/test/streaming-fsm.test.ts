@@ -294,7 +294,7 @@ describe("shared/state streaming-fsm", () => {
 
       expect(transitionStreamingState(catchup, { type: "CATCHUP_DRAINED" })).toEqual({
         nextState: { kind: "LIVE", streamEpoch: 5 },
-        effects: [{ type: "BROADCAST_STATE" }],
+        effects: [{ type: "FLUSH_CATCHUP_QUEUE" }, { type: "BROADCAST_STATE" }],
       });
 
       expect(
@@ -378,6 +378,7 @@ describe("shared/state streaming-fsm", () => {
       expect(transitionStreamingState(hold, { type: "HOLD_DRAINED", newStreamEpoch: 11 })).toEqual({
         nextState: { kind: "LIVE", streamEpoch: 11 },
         effects: [
+          { type: "FLUSH_CATCHUP_QUEUE" },
           { type: "REQUEST_POWER_RESUME" },
           { type: "ADVANCE_EPOCH_AND_RESET", streamEpoch: 11 },
           { type: "BROADCAST_STATE" },

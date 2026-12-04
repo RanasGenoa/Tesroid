@@ -30,20 +30,7 @@ export function dispatchStreamingEvent(k: PlaybackRuntimeKernel, event: Streamin
       cancelFeedbackTimer(k);
       break;
     case "LIVE":
-      if (prevQueueKind !== "LIVE") {
-        // 仕様 04 AC-13: LIVE 復帰は蓄積内最新キーフレームへの live-jump flush。以降の GOP は LIVE キューへ継承する。
-        const flushed = k.catchupQueue().liveJumpToLatestKeyframe();
-        if (flushed > 0) {
-          k.noteDroppedFrames(flushed, "live_jump");
-        }
-        for (
-          let carried = k.catchupQueue().shift();
-          carried !== null;
-          carried = k.catchupQueue().shift()
-        ) {
-          k.liveQueue().push(carried);
-        }
-      }
+      // LIVE 復帰の live-jump flush は FLUSH_CATCHUP_QUEUE 効果（単一経路）で完了済み。ここはフィードバック送信の武装のみ。
       ensureFeedbackTimer(k);
       break;
     case "CATCHUP":
@@ -95,14 +82,34 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
       if (droppedCompressed > 0) {
         k.noteDroppedFrames(droppedCompressed, "live_jump");
       }
-      const droppedSlots = k.catchupQueue().getMetrics().count;
-      k.catchupQueue().clearAndCloseAll();
-      if (droppedSlots > 0) {
-        k.noteDroppedFrames(droppedSlots, "live_jump");
+      let jumpTarget = jumpTargetPtsUs;
+      if (jumpTarget === null && selectQueueKind(k.currentStreamingState()) === "LIVE") {
+        // 仕様 04 §6（スロット層フォールバック）: 圧縮蓄積が空/キーフレーム無しで planFeeds が排出済みの場合、
+        // 目標を描画スロット層の最新キーフレームから取り、その GOP 以降を LIVE キューへ継承する。
+        const slot = k.catchupQueue().liveJumpToLatestKeyframe();
+        if (slot.dropped > 0) {
+          k.noteDroppedFrames(slot.dropped, "live_jump");
+        }
+        jumpTarget = slot.jumpTargetPtsUs;
+        for (
+          let carried = k.catchupQueue().shift();
+          carried !== null;
+          carried = k.catchupQueue().shift()
+        ) {
+          k.liveQueue().push(carried);
+        }
+      } else {
+        const droppedSlots = k.catchupQueue().getMetrics().count;
+        k.catchupQueue().clearAndCloseAll();
+        if (droppedSlots > 0) {
+          k.noteDroppedFrames(droppedSlots, "live_jump");
+        }
       }
       // 仕様 04 §2.2・AC-22: 音声は映像と同一ジャンプ目標へ同時追従する（旧音声バックログを LIVE へ継承しない）。
-      if (jumpTargetPtsUs !== null) {
-        k.audioPlayer().jumpToLive(jumpTargetPtsUs);
+      // 旧再生位置の音声アンカーは即無効化し、外挿残留による偽 WAIT/REANCHOR_LIVE を防ぐ（REANCHOR_LIVE と対称）。
+      if (jumpTarget !== null) {
+        k.audioPlayer().jumpToLive(jumpTarget);
+        k.syncClock().clearLocalAudioClock();
       }
       break;
     }

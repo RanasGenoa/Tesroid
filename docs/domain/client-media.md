@@ -8,7 +8,7 @@
   - 映像（AVCC/H.264 単一仕様・Annex-B フォールバックなし、`epoch-gate.ts` L66）と音声（Opus 48kHz ステレオ）の WebCodecs デコード、`<canvas>` 2D（`{ alpha: false, desynchronized: true }`、`canvas-renderer.ts` L15）へのゼロコピー描画と、デコード済みオブジェクト（`VideoFrameLike` / `AudioDataLike`）の全経路 100% `close()` 解放。
   - `streamEpoch` 境界隔離（`StreamEpochGate`、音声 `decoderGen`/`probeGen`・映像 `decoderGen` ゲート）とキーフレームゲート。
   - デコード前圧縮パケット層 `PreDecodePacketQueue`（`pre-decode-queue.ts`、純粋方針関数 `pre-decode-policy.ts`）。CATCHUP 先読み蓄積の唯一の所在で、GOP 単位破棄・live-jump・総投入深度上限を担う。
-  - 復号後 `LiveVideoQueue` / `CatchupVideoQueue` の LIVE/CATCHUP 描画スロット分離（`frame-queues.ts`。CATCHUP 側はフレーム数上限のみの浅いスロットで、byte/duration 管理は圧縮層が持つ。live-jump flush `liveJumpToLatestKeyframe()` L182）。
+  - 復号後 `LiveVideoQueue` / `CatchupVideoQueue` の LIVE/CATCHUP 描画スロット分離（`frame-queues.ts`。CATCHUP 側はフレーム数上限のみの浅いスロットで、byte/duration 管理は圧縮層が持つ。live-jump flush は `FLUSH_CATCHUP_QUEUE` シェルの単一経路で圧縮層 `liveJump()` を優先し、圧縮層にキーフレームが無い場合のみスロット層 `liveJumpToLatestKeyframe()` をフォールバック目標として呼ぶ。両者は同一 VO `LiveJumpResult { dropped, jumpTargetPtsUs }` を返し、目標は音声同時追従（AC-22）と同期クロックの `clearLocalAudioClock()` へ伝達される）。
   - 音声 Web Audio スケジューリング（初期クッション 160ms、underrun 判定 >40ms、デクリックフェード、8s 先走り保持、stale 1.5s 一括破棄、LIVE_BOUND の underrun 復帰剪定）— 純粋状態機械 `audio-player-state.ts` + 実行シェル `audio-playback-scheduler.ts` + デコーダ構成サブモデル `audio-decoder-subsystem.ts` の 3 層構成。
   - 音声 backlog 方針 `AudioBacklogPolicy`（`LIVE_BOUND` / `ACCUMULATE`）を共有 `StreamingState` からの純粋射影として毎ステップ供給し、剪定・再アンカーの発火条件を型で決める。
   - `MasterSyncClock` による単一マスタークロック同期の単一評価ループ（strict 1x 予定時刻保持、PLL マイクロ同期 45ms デッドバンド、後方 −150ms DROP_LATE、前方 1,500ms `REANCHOR_LIVE` ライブエッジ再アンカーと音声同時再アンカー、音声アンカーの外挿窓 1.5s / 10s での破棄、非描画除去による計画無効化 `invalidateRenderPlanUpTo`）。
