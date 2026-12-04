@@ -1,15 +1,16 @@
-// PCM キューと Web Audio スケジューリングの所有スライス（docs/domain/client-media.md §4 集約内部）。
-// ライフサイクル変更は純粋遷移関数 transitionAudioPlayerState へのイベント投入のみで行い、
-// 本スライスは宣言的副作用の実行シェル（バッファ生成・source 起動・telemetry）に留まる。
+// Web Audio スケジューリング実行スライス（docs/domain/client-media.md §4 集約内部）。
+// PCM キューの所有・破棄判定・duration 会計は audio-pcm-queue.ts（純粋境界）が持つ。
+// 本スライスは AudioPlayerState 遷移投入と宣言的副作用の実行シェル
+// （バッファ生成・source 起動・telemetry・hold タイマー）に専念する。
 
 import type { ClientClock, ClientTimerHandle } from "../transport/ports.js";
+import { AudioPcmQueue, type QueuedPcmChunk } from "./audio-pcm-queue.js";
 import { applyDeclickFadeIn } from "./audio-pcm-utils.js";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
 import {
   type AudioBacklogPolicy,
   type AudioPlayerEffect,
   type AudioPlayerEvent,
-  type AudioPlayerOpenState,
   type AudioPlayerState,
   initialAudioPlayerState,
   playbackPtsUsFromState,
@@ -19,12 +20,7 @@ import {
 import type { AudioBufferSourceNodeLike, AudioContextLike, AudioGainNodeLike } from "./ports.js";
 import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
-export interface QueuedPcmChunk {
-  readonly ptsUs: number;
-  readonly durationUs: number;
-  readonly left: Float32Array<ArrayBuffer>;
-  readonly right: Float32Array<ArrayBuffer>;
-}
+export type { QueuedPcmChunk } from "./audio-pcm-queue.js";
 
 /** ファサードが実装する狭い scheduling context（共有可変状態の直接参照は禁止）。 */
 export interface AudioSchedulingContext {
@@ -41,8 +37,7 @@ export interface AudioSchedulingContext {
 export class AudioPlaybackScheduler {
   private lifecycle: AudioPlayerState = initialAudioPlayerState();
   private readonly activeSources = new Set<AudioBufferSourceNodeLike>();
-  private readonly pcmQueue: QueuedPcmChunk[] = [];
-  private queuedDurationUs = 0;
+  private readonly queue = new AudioPcmQueue();
   private holdTimer: ClientTimerHandle | null = null;
   private underrunCount = 0;
   private backlogPolicy: AudioBacklogPolicy = "LIVE_BOUND";
@@ -69,7 +64,7 @@ export class AudioPlaybackScheduler {
   }
 
   getQueuedDurationUs(): number {
-    return this.queuedDurationUs;
+    return this.queue.totalDurationUs();
   }
 
   /** dispose 終端遷移（CLOSED）。以後の lifecycle 系イベントは全て no-op。 */
@@ -80,20 +75,11 @@ export class AudioPlaybackScheduler {
   // --- PCM 供給経路（デコーダ出力ゲートを通過した chunk の受け取り） ---
 
   enqueue(chunk: QueuedPcmChunk): void {
-    this.pcmQueue.push(chunk);
-    this.queuedDurationUs += chunk.durationUs;
+    this.queue.push(chunk);
 
     // stale 破棄は再生地点より 1.5 s 超遅れた場合のみ、≤60 ms 地点まで一括で再同期する（仕様 04 AC-14）。
     this.dropStaleChunks();
-
-    const maxBufferedUs = AUDIO_PLAYER_CONSTANTS.maxBufferedMs * 1_000;
-    while (this.queuedDurationUs > maxBufferedUs && this.pcmQueue.length > 0) {
-      const dropped = this.pcmQueue.shift();
-      if (dropped !== undefined) {
-        this.queuedDurationUs = Math.max(0, this.queuedDurationUs - dropped.durationUs);
-      }
-    }
-
+    this.queue.trimOverCap(AUDIO_PLAYER_CONSTANTS.maxBufferedMs * 1_000);
     this.drain();
   }
 
@@ -119,8 +105,7 @@ export class AudioPlaybackScheduler {
   clear(): void {
     this.cancelHoldTimer();
     this.stopAllSources();
-    this.pcmQueue.length = 0;
-    this.queuedDurationUs = 0;
+    this.queue.clear();
     // CLOSED は終端状態のまま（dispose 後の再 clear で lifecycle が reopen しない）。
     this.transition({ type: "EPOCH_RESET" });
   }
@@ -151,14 +136,7 @@ export class AudioPlaybackScheduler {
     // 旧位置から再生中のスケジュール済み source を全停止し、ジャンプ目標より完全に古い PCM を頭から破棄する。
     // 目標を跨ぐ断片は継ぎ目の無音窓を避けるため保持する。
     this.stopAllSources();
-    while (this.pcmQueue.length > 0) {
-      const head = this.pcmQueue[0];
-      if (head === undefined || head.ptsUs + head.durationUs >= jumpTargetPtsUs) {
-        break;
-      }
-      this.pcmQueue.shift();
-      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - head.durationUs);
-    }
+    this.queue.dropChunksEndingBefore(jumpTargetPtsUs);
     this.transition({ type: "LIVE_JUMP_RESYNC" });
   }
 
@@ -171,21 +149,11 @@ export class AudioPlaybackScheduler {
     if (this.isClosed() || this.backlogPolicy !== "LIVE_BOUND") {
       return false;
     }
-    const tail = this.pcmQueue[this.pcmQueue.length - 1];
     // バックログ実在ガード: 目標まで届く最新断片が無いなら破棄できる backlog は存在しない（AC-04 保護）。
-    if (tail === undefined || tail.ptsUs + tail.durationUs < targetPtsUs) {
+    if (!this.queue.hasCoverageReaching(targetPtsUs)) {
       return false;
     }
-    let droppedCount = 0;
-    while (this.pcmQueue.length > 0) {
-      const head = this.pcmQueue[0];
-      if (head === undefined || head.ptsUs + head.durationUs >= targetPtsUs) {
-        break;
-      }
-      this.pcmQueue.shift();
-      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - head.durationUs);
-      droppedCount += 1;
-    }
+    const droppedCount = this.queue.dropChunksEndingBefore(targetPtsUs);
     if (droppedCount === 0) {
       return false;
     }
@@ -203,12 +171,7 @@ export class AudioPlaybackScheduler {
     }
     const audio = this.ctx.audioContext();
     const gain = this.ctx.gain();
-    if (
-      audio === null ||
-      gain === null ||
-      audio.state !== "running" ||
-      this.pcmQueue.length === 0
-    ) {
+    if (audio === null || gain === null || audio.state !== "running" || this.queue.size() === 0) {
       return;
     }
 
@@ -232,16 +195,13 @@ export class AudioPlaybackScheduler {
 
     if (this.lifecycle.kind === "STOPPED") {
       const requiredCushionMs = this.lifecycle.rebufferThresholdMs + this.adaptiveDelayGateMs();
-      if (this.queuedDurationUs / 1_000 < requiredCushionMs) {
+      if (this.queue.totalDurationUs() / 1_000 < requiredCushionMs) {
         return;
       }
       // 一次防御: underrun 由来停止の復帰でのみ、クッション超に滞留した過去 backlog を
       // 剪定し、音声再生位置をライブ端近傍へ自己完結で戻す（仕様 04 §2.2）。
-      const retainMs = recoveryPruneRetainMs(this.lifecycle);
-      if (retainMs !== null) {
-        this.pruneBacklogOnRecovery(retainMs);
-      }
-      const first = this.pcmQueue[0];
+      this.pruneBacklogOnRecovery();
+      const first = this.queue.peekHead();
       if (first === undefined) {
         return;
       }
@@ -259,41 +219,21 @@ export class AudioPlaybackScheduler {
 
     const maxAheadSec =
       (AUDIO_PLAYER_CONSTANTS.maxScheduleLookaheadMs + this.adaptiveDelayGateMs()) / 1_000;
-    const candidates: QueuedPcmChunk[] = [];
     // 仮想カーソルで先読み上限を判定する（遷移確定前の候補収集では状態を進ませず投影のみ行う）。
-    let projectedNextSec = this.lifecycle.nextScheduleCtxTimeSec;
-    while (this.pcmQueue.length > 0) {
-      if (projectedNextSec - nowSec >= maxAheadSec) {
-        break;
-      }
-      // 音声先走り保持: 映像進行より 8 s 超先行する音声は再生スケジュールしない（仕様 04 AC-14）。
-      const head = this.pcmQueue[0];
-      const videoProgressPtsUs = this.ctx.videoProgress();
-      if (
-        head !== undefined &&
-        videoProgressPtsUs !== null &&
-        head.ptsUs > videoProgressPtsUs + AUDIO_PLAYER_CONSTANTS.videoLeadHoldMs * 1_000
-      ) {
-        break;
-      }
-      const chunk = this.pcmQueue.shift();
-      if (chunk === undefined) {
-        break;
-      }
-      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - chunk.durationUs);
-      candidates.push(chunk);
-      projectedNextSec += chunk.durationUs / 1_000_000;
-    }
+    const candidates = this.queue.collectScheduleCandidates(
+      this.lifecycle.nextScheduleCtxTimeSec,
+      nowSec,
+      maxAheadSec,
+      this.ctx.videoProgress(),
+    );
 
-    const fadeInFirst = this.lifecycle.kind === "SCHEDULED" && this.lifecycle.needsDeclickFade;
-    const scheduleBaseSec =
-      this.lifecycle.kind === "SCHEDULED" ? this.lifecycle.nextScheduleCtxTimeSec : 0;
+    const fadeInFirst = this.lifecycle.needsDeclickFade;
+    let cursorSec = this.lifecycle.nextScheduleCtxTimeSec;
     this.transition({
       type: "SCHEDULE_TICK",
       candidates: candidates.map((chunk) => ({ ptsUs: chunk.ptsUs, durationUs: chunk.durationUs })),
     });
 
-    let cursorSec = scheduleBaseSec;
     let index = 0;
     for (const chunk of candidates) {
       if (fadeInFirst && index === 0) {
@@ -326,36 +266,34 @@ export class AudioPlaybackScheduler {
 
   // --- stale 一括破棄（再生地点 >1.5 s 遅れの chunk が 1 つでも存在する場合のみ +60 ms まで） ---
 
+  private dropStaleChunks(): void {
+    const ctx = this.ctx.audioContext();
+    const playbackPtsUs =
+      ctx === null ? null : playbackPtsUsFromState(this.lifecycle, ctx.currentTime);
+    if (playbackPtsUs === null) {
+      return;
+    }
+    const droppedCount = this.queue.dropStaleUpTo(playbackPtsUs);
+    if (droppedCount > 0) {
+      this.ctx.emitTelemetry("stale_drop", { count: droppedCount });
+    }
+  }
+
   /**
    * 一次防御の剪定（LIVE_BOUND の underrun 復帰時のみ）。クッション超に滞留した過去
    * backlog を破棄し再生位置をライブ端近傍へ戻す。これをしないと音声クロックが音切れ
    * 時間分だけ恒久的に遅れ続け avDrift が単調蓄積する。
    * 通常再生中（SCHEDULED）の ≤1.5 s ジッタ無破棄保証（AC-14）は stop 済み経路のため影響しない。
    */
-  private pruneBacklogOnRecovery(retainMs: number): void {
+  private pruneBacklogOnRecovery(): void {
     if (this.backlogPolicy !== "LIVE_BOUND") {
       return;
     }
-    const requiredCushionUs = retainMs * 1_000;
-    const videoProgressPtsUs = this.ctx.videoProgress();
-    let droppedCount = 0;
-    while (this.pcmQueue.length > 1) {
-      const last = this.pcmQueue[this.pcmQueue.length - 1];
-      if (last === undefined || this.queuedDurationUs - last.durationUs < requiredCushionUs) {
-        break;
-      }
-      const head = this.pcmQueue[0];
-      // 映像がまだ到達していない未来断片は供給リードとして保持する（剪定は過去 backlog のみ）。
-      if (head === undefined || (videoProgressPtsUs !== null && head.ptsUs >= videoProgressPtsUs)) {
-        break;
-      }
-      const dropped = this.pcmQueue.shift();
-      if (dropped === undefined) {
-        break;
-      }
-      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - dropped.durationUs);
-      droppedCount += 1;
+    const retainMs = recoveryPruneRetainMs(this.lifecycle);
+    if (retainMs === null) {
+      return;
     }
+    const droppedCount = this.queue.pruneBacklogKeepingCushion(retainMs, this.ctx.videoProgress());
     if (droppedCount > 0) {
       this.ctx.emitTelemetry("stale_drop", {
         count: droppedCount,
@@ -364,48 +302,10 @@ export class AudioPlaybackScheduler {
     }
   }
 
-  private dropStaleChunks(): void {
-    const ctx = this.ctx.audioContext();
-    const playbackPtsUs =
-      ctx === null ? null : playbackPtsUsFromState(this.lifecycle, ctx.currentTime);
-    if (playbackPtsUs === null) {
-      return;
-    }
-    const staleBoundaryUs = playbackPtsUs - AUDIO_PLAYER_CONSTANTS.staleDropBehindMs * 1_000;
-    // 1.5 s 以内のジッタでは絶対に破棄しない（仕様 04 AC-14）。
-    if (!this.pcmQueue.some((chunk) => chunk.ptsUs + chunk.durationUs < staleBoundaryUs)) {
-      return;
-    }
-    // stale 発生時は再生地点+60 ms まで一括で再同期する。
-    const resyncTargetUs = playbackPtsUs + AUDIO_PLAYER_CONSTANTS.staleResyncLeadMs * 1_000;
-    let droppedCount = 0;
-    for (let i = this.pcmQueue.length - 1; i >= 0; i -= 1) {
-      const chunk = this.pcmQueue[i];
-      if (chunk === undefined || chunk.ptsUs + chunk.durationUs >= resyncTargetUs) {
-        continue;
-      }
-      this.pcmQueue.splice(i, 1);
-      this.queuedDurationUs = Math.max(0, this.queuedDurationUs - chunk.durationUs);
-      droppedCount += 1;
-    }
-    if (droppedCount > 0) {
-      this.ctx.emitTelemetry("stale_drop", { count: droppedCount });
-    }
-  }
-
   // --- 内部: 遷移投入と副作用実行 ---
 
   private stateHasHold(): boolean {
     return this.lifecycle.kind !== "CLOSED" && this.lifecycle.hold !== undefined;
-  }
-
-  /** CLOSED を除外した open 状態として返す（遷移関数側の open 仮型への橋渡し）。 */
-  private openState(): AudioPlayerOpenState {
-    return this.lifecycle as AudioPlayerOpenState;
-  }
-
-  private holdOf(state: AudioPlayerOpenState): boolean {
-    return state.hold !== undefined;
   }
 
   /** adaptiveDelayMs は設定値（スケジュール窓の計算にのみ関与。状態ユニオンには含めない）。 */
@@ -420,7 +320,7 @@ export class AudioPlaybackScheduler {
   private adaptiveDelayMs = 0;
 
   private transition(event: AudioPlayerEvent): void {
-    const bufferedMs = Math.round(this.queuedDurationUs / 1_000);
+    const bufferedMs = Math.round(this.queue.totalDurationUs() / 1_000);
     const result = transitionAudioPlayerState(this.lifecycle, event, { bufferedMs });
     this.lifecycle = result.state;
     for (const effect of result.effects) {
@@ -441,10 +341,7 @@ export class AudioPlaybackScheduler {
         break;
       case "EMIT_UNDERRUN":
         this.underrunCount += 1;
-        this.ctx.emitTelemetry("underrun", {
-          gapMs: effect.gapMs,
-          bufferedMs: effect.bufferedMs,
-        });
+        this.ctx.emitTelemetry("underrun", { gapMs: effect.gapMs, bufferedMs: effect.bufferedMs });
         break;
       case "EMIT_RESUME":
         if (this.underrunCount > 0) {
@@ -464,9 +361,8 @@ export class AudioPlaybackScheduler {
         this.drain();
       }
     }, SYNC_CLOCK_CONSTANTS.stallCushionMaxMs);
-    if (this.holdOf(this.openState())) {
-      this.stampHoldTimerHandle(this.holdTimer);
-    }
+    // hold payload が存在しない場合は stampHoldTimerHandle 側で no-op（単一ガードに集約）。
+    this.stampHoldTimerHandle(this.holdTimer);
   }
 
   /** hold payload へ保持した単一 payload を差し替え再設定する（外部からは single event path のみ）。 */

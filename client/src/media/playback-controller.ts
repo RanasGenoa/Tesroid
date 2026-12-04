@@ -12,51 +12,36 @@ import {
   type ClientClock,
   type ClientTimerHandle,
   createBrowserClock,
-  type WsTransportPort,
 } from "../transport/ports.js";
-import { AudioPlayerPipeline } from "./audio-player.js";
+import type { AudioPlayerPipeline } from "./audio-player.js";
 import { StreamEpochGate } from "./epoch-gate.js";
 import { CatchupVideoQueue, LiveVideoQueue } from "./frame-queues.js";
 import { cancelFeedbackTimer } from "./playback-feedback.js";
 import { handleDecodedVideoFrame, routeMediaFrame } from "./playback-frame-intake.js";
 import type {
   DropBreakdownSnapshot,
-  DropReason,
+  PlaybackControllerDeps,
   PlaybackRuntimeKernel,
 } from "./playback-kernel.js";
-import { buildStatsSnapshot, pruneFpsWindow } from "./playback-stats.js";
+import { buildStatsSnapshot, StatsLedger } from "./playback-stats.js";
 import {
   cancelInteractionTimer,
   dispatchStreamingEvent as dispatchStreamingEventSlice,
   resetForNewEpoch as resetForNewEpochSlice,
 } from "./playback-streaming-shell.js";
+import {
+  createAudioSubsystem,
+  createPreDecodeSubsystem,
+  createVideoDecoderSubsystem,
+} from "./playback-subsystems.js";
 import { runSyncStep as runSyncStepSlice } from "./playback-sync-step.js";
-import type {
-  AudioContextFactory,
-  AudioDecoderFactory,
-  CanvasElementLike,
-  PlaybackControllerPort,
-  PlaybackObserverPort,
-  PlaybackStatsSnapshot,
-  VideoDecoderFactory,
-} from "./ports.js";
-import { PreDecodePacketQueue } from "./pre-decode-queue.js";
+import type { CanvasElementLike, PlaybackControllerPort, PlaybackStatsSnapshot } from "./ports.js";
+import type { PreDecodePacketQueue } from "./pre-decode-queue.js";
 import { MasterSyncClock } from "./sync-clock.js";
-import { Canvas2DRenderer, VideoDecoderPipeline } from "./video-decoder.js";
+import { Canvas2DRenderer, type VideoDecoderPipeline } from "./video-decoder.js";
 
+export type { PlaybackControllerDeps } from "./playback-kernel.js";
 export { type SyncPolicy, selectSyncPolicy } from "./playback-sync-step.js";
-
-export interface PlaybackControllerDeps {
-  readonly transport: WsTransportPort;
-  readonly onRequestStreamReset: () => void;
-  readonly clock?: ClientClock;
-  readonly videoDecoderFactory?: VideoDecoderFactory;
-  readonly audioDecoderFactory?: AudioDecoderFactory;
-  readonly audioContextFactory?: AudioContextFactory;
-  readonly onStateChange?: (state: StreamingState) => void;
-  readonly initialPrimaryAuthority?: boolean;
-  readonly observer?: PlaybackObserverPort;
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -92,23 +77,7 @@ export class PlaybackController implements PlaybackControllerPort {
   private renderTimer: ClientTimerHandle | null = null;
   private feedbackTimer: ClientTimerHandle | null = null;
 
-  private readonly renderedTimestampsMs: number[] = [];
-  private lastRenderedAtMs: number | null = null;
-  private lastRenderedPtsUs: number | null = null;
-  private lastRenderTimeMs: number | null = null;
-  private latestAvDriftMs = 0;
-  private droppedFramesDelta = 0;
-  private decoderErrorsDelta = 0;
-  private readonly dropBreakdown: Record<DropReason, number> = {
-    drop_late: 0,
-    slot_evict: 0,
-    pre_decode: 0,
-    direct_latest: 0,
-    live_jump: 0,
-  };
-
-  private lastFeedbackAtMs: number | null = null;
-  private lastFeedbackBufferMs = 0;
+  private readonly stats = new StatsLedger();
   private readonly kernel: PlaybackRuntimeKernel;
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -120,13 +89,13 @@ export class PlaybackController implements PlaybackControllerPort {
         ? { kind: "ACTIVE", authority: "SECONDARY" }
         : { kind: "ACTIVE", authority: "PRIMARY" };
     this.renderer = new Canvas2DRenderer(this.clock);
-    this.videoDecoder = new VideoDecoderPipeline(
+    this.videoDecoder = createVideoDecoderSubsystem(
       {
         onFrame: (frame, streamEpoch, isKeyframe) => {
           handleDecodedVideoFrame(this.kernel, frame, streamEpoch, isKeyframe);
         },
         onDecoderError: () => {
-          this.decoderErrorsDelta += 1;
+          this.stats.noteDecoderError();
           this.deps.observer?.onDecoderError();
         },
         onNeedsReset: () => {
@@ -135,24 +104,10 @@ export class PlaybackController implements PlaybackControllerPort {
           }
         },
       },
-      {
-        clock: this.clock,
-        decoderFactory: deps.videoDecoderFactory,
-      },
+      { clock: this.clock, decoderFactory: deps.videoDecoderFactory },
     );
-    this.preDecodeQueue = new PreDecodePacketQueue({
-      decodeQueueSize: () => this.videoDecoder.getDecodeQueueSize(),
-      renderSlotOccupancy: () => this.catchupQueue.getMetrics().count,
-      feed: (packet) => {
-        this.videoDecoder.decode(
-          packet.payload,
-          packet.ptsUs,
-          packet.isKeyframe,
-          packet.streamEpoch,
-        );
-      },
-    });
-    this.audioPlayer = new AudioPlayerPipeline({
+    this.preDecodeQueue = createPreDecodeSubsystem(this.videoDecoder, this.catchupQueue);
+    this.audioPlayer = createAudioSubsystem({
       clock: this.clock,
       decoderFactory: deps.audioDecoderFactory,
       audioContextFactory: deps.audioContextFactory,
@@ -175,14 +130,11 @@ export class PlaybackController implements PlaybackControllerPort {
       epochGate: () => this.epochGate,
       renderer: () => this.renderer,
       noteDroppedFrames: (count, reason) => {
-        this.droppedFramesDelta += count;
-        this.dropBreakdown[reason] += count;
+        this.stats.noteDroppedFrames(count, reason);
         this.deps.observer?.onDroppedFrames(count);
       },
-      snapshotDropBreakdown: () => ({ ...this.dropBreakdown }),
-      setAvDriftMs: (driftMs) => {
-        this.latestAvDriftMs = driftMs;
-      },
+      snapshotDropBreakdown: () => this.stats.snapshotDropBreakdown(),
+      setAvDriftMs: (driftMs) => this.stats.setAvDriftMs(driftMs),
       targetFps: () => this.targetFps,
       targetBufferMs: () => this.targetBufferMs,
       setStreamingState: (state) => {
@@ -191,41 +143,26 @@ export class PlaybackController implements PlaybackControllerPort {
       syncStreamingStateEpoch: (newStreamEpoch) => this.syncStreamingStateEpoch(newStreamEpoch),
       resetPipelinesForEpoch: (newStreamEpoch) => this.resetPipelinesForEpoch(newStreamEpoch),
       applyEpochReset: (newStreamEpoch) => this.applyEpochReset(newStreamEpoch),
-      lastRenderedAtMsValue: () => this.lastRenderedAtMs,
-      lastRenderedPtsUsValue: () => this.lastRenderedPtsUs,
-      lastRenderTimeMsValue: () => this.lastRenderTimeMs,
-      avDriftMsValue: () => this.latestAvDriftMs,
-      renderedWindow: () => this.renderedTimestampsMs,
-      takeDroppedFramesDelta: () => {
-        const value = this.droppedFramesDelta;
-        this.droppedFramesDelta = 0;
-        return value;
-      },
-      takeDecoderErrorsDelta: () => {
-        const value = this.decoderErrorsDelta;
-        this.decoderErrorsDelta = 0;
-        return value;
-      },
+      lastRenderedAtMsValue: () => this.stats.lastRenderedAtMsValue(),
+      lastRenderedPtsUsValue: () => this.stats.lastRenderedPtsUsValue(),
+      lastRenderTimeMsValue: () => this.stats.lastRenderTimeMsValue(),
+      avDriftMsValue: () => this.stats.avDriftMsValue(),
+      renderedWindow: () => this.stats.window(),
+      takeDroppedFramesDelta: () => this.stats.takeDroppedFramesDelta(),
+      takeDecoderErrorsDelta: () => this.stats.takeDecoderErrorsDelta(),
       recordFrameRender: (nowMs, ptsUs, renderTimeMs) => {
-        this.lastRenderTimeMs = renderTimeMs;
+        this.stats.recordFrameRender(nowMs, ptsUs, renderTimeMs);
         this.deps.observer?.onFrameRendered(renderTimeMs ?? 0);
-        this.lastRenderedAtMs = nowMs;
-        this.lastRenderedPtsUs = ptsUs;
         this.syncClock.recordFrameRendered(ptsUs, nowMs);
         // 音声先走り保持の基準を毎描画で更新する（仕様 04 AC-14）。
         this.audioPlayer.setVideoProgressPtsUs(ptsUs);
-        this.renderedTimestampsMs.push(nowMs);
-        pruneFpsWindow(this.renderedTimestampsMs, nowMs);
       },
       runSyncStep: () => this.runSyncStep(),
       scheduleRenderTimer: (delayMs) => this.scheduleRenderTimer(delayMs),
       cancelRenderTimer: () => this.cancelRenderTimer(),
-      lastFeedbackAtMsValue: () => this.lastFeedbackAtMs,
-      lastFeedbackBufferMsValue: () => this.lastFeedbackBufferMs,
-      setLastFeedbackState: (atMs, bufferMs) => {
-        this.lastFeedbackAtMs = atMs;
-        this.lastFeedbackBufferMs = bufferMs;
-      },
+      lastFeedbackAtMsValue: () => this.stats.lastFeedbackAtMsValue(),
+      lastFeedbackBufferMsValue: () => this.stats.lastFeedbackBufferMsValue(),
+      setLastFeedbackState: (atMs, bufferMs) => this.stats.setLastFeedbackState(atMs, bufferMs),
       feedbackTimerHandle: () => this.feedbackTimer,
       setFeedbackTimerHandle: (handle) => {
         this.feedbackTimer = handle;
@@ -401,13 +338,7 @@ export class PlaybackController implements PlaybackControllerPort {
     this.videoDecoder.reset(newStreamEpoch);
     this.audioPlayer.resetForNewEpoch(newStreamEpoch);
     this.syncClock.reset();
-    this.renderedTimestampsMs.length = 0;
-    this.lastRenderedAtMs = null;
-    this.lastRenderedPtsUs = null;
-    this.lastRenderTimeMs = null;
-    this.latestAvDriftMs = 0;
-    this.lastFeedbackAtMs = null;
-    this.lastFeedbackBufferMs = 0;
+    this.stats.reset();
   }
 
   private scheduleRenderTimer(delayMs: number): void {

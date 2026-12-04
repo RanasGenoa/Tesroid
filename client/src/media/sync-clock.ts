@@ -1,5 +1,12 @@
 import { PROTOCOL_TIMING, type PrimarySyncMetadata } from "@tesroid/shared";
+import {
+  JITTER_STALL_CONSTANTS,
+  JitterStallEstimator,
+  type JitterState,
+} from "./jitter-stall-estimator.js";
 import type { MasterClockSnapshot } from "./ports.js";
+
+export type { JitterState } from "./jitter-stall-estimator.js";
 
 export type FrameSyncAction = "RENDER_NOW" | "REANCHOR_LIVE" | "WAIT" | "DROP_LATE";
 
@@ -15,12 +22,6 @@ export interface SyncClockDiagnostics {
   readonly plannedPtsUs: number | null;
   readonly sinceLastRenderMs: number | null;
   readonly masterSource: MasterClockSnapshot["source"];
-}
-
-export interface JitterState {
-  readonly adaptiveDelayMs: number;
-  readonly stallCushionMs: number;
-  readonly isBuffering: boolean;
 }
 
 export const SYNC_CLOCK_CONSTANTS = {
@@ -40,39 +41,11 @@ export const SYNC_CLOCK_CONSTANTS = {
   // 音声アンカー線形外挿の有効窓: 1.5 s 超は idle、10 s 以上古いアンカーは破棄する（仕様 04 §2.3）。
   audioExtrapolationMaxMs: 1_500,
   audioAnchorDiscardMs: 10_000,
-  jitterDropoutExcludeMs: 850,
-  jitterSpreadThresholdMs: 90,
-  adaptiveDelayMinMs: 60,
-  adaptiveDelayMaxMs: 240,
-  adaptiveRiseMaxMsPerFrame: 20,
-  adaptiveDecayMsPerSec: 20,
-  stallIntervalThresholdMs: 120,
-  stallCushionStepMs: 90,
-  stallCushionMinMs: 180,
-  stallCushionMaxMs: 450,
-  stallQuietFramesForDecay: 8,
-  sampleWindowSize: 60,
-  minJitterSamples: 4,
+  ...JITTER_STALL_CONSTANTS,
 } as const;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function percentile(values: readonly number[], p: number): number {
-  if (values.length === 0) {
-    return 0;
-  }
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
-  return sorted[idx] ?? 0;
-}
-
-function computeSpreadMs(values: readonly number[]): number {
-  if (values.length < SYNC_CLOCK_CONSTANTS.minJitterSamples) {
-    return 0;
-  }
-  return Math.max(0, percentile(values, 95) - percentile(values, 50));
 }
 
 interface StoredPrimaryRef {
@@ -93,16 +66,7 @@ export class MasterSyncClock {
   private plannedRenderAtMs: number | null = null;
   private plannedPtsUs: number | null = null;
 
-  private lastVideoArrivalAtMs: number | null = null;
-  private arrivalIntervalsMs: number[] = [];
-  private rttSamplesMs: number[] = [];
-  private lastRttMs: number | null = null;
-  private adaptiveDelayMs = 0;
-  private stallCushionMs = 0;
-  private networkStallActive = false;
-  private isBuffering = false;
-  private bufferingStartedAtMs: number | null = null;
-  private quietFrameStreak = 0;
+  private readonly jitterEstimator = new JitterStallEstimator();
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   updateLocalAudioClock(audioPlaybackPtsUs: number, nowMs: number): void {
@@ -141,63 +105,17 @@ export class MasterSyncClock {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   recordVideoArrival(nowMs: number, audioRunning: boolean): void {
-    if (!Number.isFinite(nowMs)) {
-      return;
-    }
-    if (this.lastVideoArrivalAtMs === null) {
-      this.lastVideoArrivalAtMs = nowMs;
-      return;
-    }
-
-    const intervalMs = Math.max(0, nowMs - this.lastVideoArrivalAtMs);
-    this.lastVideoArrivalAtMs = nowMs;
-
-    if (intervalMs <= SYNC_CLOCK_CONSTANTS.jitterDropoutExcludeMs) {
-      this.arrivalIntervalsMs.push(intervalMs);
-      if (this.arrivalIntervalsMs.length > SYNC_CLOCK_CONSTANTS.sampleWindowSize) {
-        this.arrivalIntervalsMs.shift();
-      }
-    }
-
-    this.updateAdaptiveDelay(intervalMs);
-    this.updateStallCushion(intervalMs, audioRunning);
+    this.jitterEstimator.recordArrival(nowMs, audioRunning);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   recordRttSample(rttMs: number): void {
-    if (!Number.isFinite(rttMs) || rttMs < 0) {
-      return;
-    }
-    this.rttSamplesMs.push(rttMs);
-    if (this.rttSamplesMs.length > SYNC_CLOCK_CONSTANTS.sampleWindowSize) {
-      this.rttSamplesMs.shift();
-    }
-    this.lastRttMs = rttMs;
+    this.jitterEstimator.recordRtt(rttMs);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#4
   notifyVideoQueueEmpty(nowMs: number, audioRunning: boolean): void {
-    // Static screen guard: ignore empty video queue while audio flows cleanly without active network stall.
-    if (audioRunning && !this.networkStallActive) {
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
-      return;
-    }
-    if (this.stallCushionMs <= 0) {
-      return;
-    }
-    if (!this.isBuffering) {
-      this.isBuffering = true;
-      this.bufferingStartedAtMs = nowMs;
-      return;
-    }
-    if (
-      this.bufferingStartedAtMs !== null &&
-      nowMs - this.bufferingStartedAtMs >= SYNC_CLOCK_CONSTANTS.stallCushionMaxMs
-    ) {
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
-    }
+    this.jitterEstimator.notifyVideoQueueEmpty(nowMs, audioRunning);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -210,8 +128,7 @@ export class MasterSyncClock {
       this.videoAnchorPtsUs = videoPtsUs;
       this.videoAnchorAtMs = nowMs;
     }
-    this.isBuffering = false;
-    this.bufferingStartedAtMs = null;
+    this.jitterEstimator.clearBuffering();
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -382,11 +299,7 @@ export class MasterSyncClock {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   getJitterState(): JitterState {
-    return {
-      adaptiveDelayMs: this.adaptiveDelayMs,
-      stallCushionMs: this.stallCushionMs,
-      isBuffering: this.isBuffering,
-    };
+    return this.jitterEstimator.getState();
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -399,16 +312,7 @@ export class MasterSyncClock {
     this.lastRenderAtMs = null;
     this.plannedRenderAtMs = null;
     this.plannedPtsUs = null;
-    this.lastVideoArrivalAtMs = null;
-    this.arrivalIntervalsMs = [];
-    this.rttSamplesMs = [];
-    this.lastRttMs = null;
-    this.adaptiveDelayMs = 0;
-    this.stallCushionMs = 0;
-    this.networkStallActive = false;
-    this.isBuffering = false;
-    this.bufferingStartedAtMs = null;
-    this.quietFrameStreak = 0;
+    this.jitterEstimator.reset();
   }
 
   private applyMinRenderInterval(nowMs: number, signedDriftMs: number): FrameSyncEvaluation {
@@ -419,78 +323,5 @@ export class MasterSyncClock {
       }
     }
     return { action: "RENDER_NOW", waitMs: 0, signedDriftMs };
-  }
-
-  private updateAdaptiveDelay(intervalMs: number): void {
-    const maxSpread = Math.max(
-      computeSpreadMs(this.arrivalIntervalsMs),
-      computeSpreadMs(this.rttSamplesMs),
-    );
-    const targetAdaptive =
-      maxSpread >= SYNC_CLOCK_CONSTANTS.jitterSpreadThresholdMs
-        ? clamp(
-            Math.round(maxSpread),
-            SYNC_CLOCK_CONSTANTS.adaptiveDelayMinMs,
-            SYNC_CLOCK_CONSTANTS.adaptiveDelayMaxMs,
-          )
-        : 0;
-
-    if (targetAdaptive > this.adaptiveDelayMs) {
-      this.adaptiveDelayMs = Math.min(
-        targetAdaptive,
-        this.adaptiveDelayMs + SYNC_CLOCK_CONSTANTS.adaptiveRiseMaxMsPerFrame,
-      );
-    } else if (targetAdaptive < this.adaptiveDelayMs) {
-      const decay = (SYNC_CLOCK_CONSTANTS.adaptiveDecayMsPerSec * intervalMs) / 1_000;
-      this.adaptiveDelayMs = Math.max(targetAdaptive, this.adaptiveDelayMs - decay);
-    }
-  }
-
-  private isOngoingTransferDelayIncreasing(): boolean {
-    if (computeSpreadMs(this.rttSamplesMs) >= SYNC_CLOCK_CONSTANTS.jitterSpreadThresholdMs) {
-      return true;
-    }
-    if (this.rttSamplesMs.length >= 2 && this.lastRttMs !== null) {
-      const baselineRttMs = percentile(this.rttSamplesMs.slice(0, -1), 50);
-      if (this.lastRttMs - baselineRttMs >= SYNC_CLOCK_CONSTANTS.jitterSpreadThresholdMs) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private updateStallCushion(intervalMs: number, audioRunning: boolean): void {
-    const transferDelayIncreasing = this.isOngoingTransferDelayIncreasing();
-    if (
-      intervalMs >= SYNC_CLOCK_CONSTANTS.stallIntervalThresholdMs &&
-      (!audioRunning || transferDelayIncreasing)
-    ) {
-      this.quietFrameStreak = 0;
-      this.networkStallActive = true;
-      this.stallCushionMs =
-        this.stallCushionMs === 0
-          ? SYNC_CLOCK_CONSTANTS.stallCushionMinMs
-          : Math.min(
-              SYNC_CLOCK_CONSTANTS.stallCushionMaxMs,
-              this.stallCushionMs + SYNC_CLOCK_CONSTANTS.stallCushionStepMs,
-            );
-      return;
-    }
-
-    if (intervalMs < SYNC_CLOCK_CONSTANTS.stallIntervalThresholdMs) {
-      this.quietFrameStreak += 1;
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
-      if (!transferDelayIncreasing) {
-        this.networkStallActive = false;
-      }
-      if (
-        this.quietFrameStreak >= SYNC_CLOCK_CONSTANTS.stallQuietFramesForDecay &&
-        this.stallCushionMs > 0
-      ) {
-        const decay = (SYNC_CLOCK_CONSTANTS.adaptiveDecayMsPerSec * intervalMs) / 1_000;
-        this.stallCushionMs = Math.max(0, this.stallCushionMs - decay);
-      }
-    }
   }
 }

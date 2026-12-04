@@ -1,14 +1,31 @@
 import type { StreamingState } from "@tesroid/shared";
-import type { ClientClock, ClientTimerHandle } from "../transport/ports.js";
+import type { ClientClock, ClientTimerHandle, WsTransportPort } from "../transport/ports.js";
 import type { AudioPlayerPipeline } from "./audio-player.js";
 import type { StreamEpochGate } from "./epoch-gate.js";
 import type { CatchupVideoQueue, LiveVideoQueue } from "./frame-queues.js";
-import type { PlaybackControllerDeps } from "./playback-controller.js";
+import type {
+  AudioContextFactory,
+  AudioDecoderFactory,
+  PlaybackObserverPort,
+  VideoDecoderFactory,
+} from "./ports.js";
 import type { PreDecodePacketQueue } from "./pre-decode-queue.js";
 import type { MasterSyncClock } from "./sync-clock.js";
 import type { Canvas2DRenderer, VideoDecoderPipeline } from "./video-decoder.js";
 
 // 各スライスへ渡す狭い中介契約。全可変状態・3 タイマー・サブシステムの単一所有は PlaybackController facade（docs/domain/client-media.md §7 裁定 6）。
+
+export interface PlaybackControllerDeps {
+  readonly transport: WsTransportPort;
+  readonly onRequestStreamReset: () => void;
+  readonly clock?: ClientClock;
+  readonly videoDecoderFactory?: VideoDecoderFactory;
+  readonly audioDecoderFactory?: AudioDecoderFactory;
+  readonly audioContextFactory?: AudioContextFactory;
+  readonly onStateChange?: (state: StreamingState) => void;
+  readonly initialPrimaryAuthority?: boolean;
+  readonly observer?: PlaybackObserverPort;
+}
 
 // 破棄計上の単一経路を維持しつつ層別内訳を保持する理由タグ（P6-diag 計装、仕様 08 §2.2 付帯診断）。
 export type DropReason =
