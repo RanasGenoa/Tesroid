@@ -133,5 +133,5 @@
 
 ## 6. 要確認事項
 
-1. **TOKEN 自動再接続の実機拒否理由（2026-12-03 P4 実測で未確定）**: ハード切断後の TOKEN 自動再接続が実機で PIN 画面へ落ちる。`AUTH_FAILED` の closeCode / reason と `remainingAttempts` を退測し、`INVALID_TOKEN` との組合せでロックアウト誤発動（`remainingAttempts: 0` 経路）の有無を確定させる。確定まで TOKEN 経路の実機 AC は保留とし、PIN 経路（AC-08）で先行検証する。
+1. **TOKEN 自動再接続の実機拒否理由（2026-12-04 解消・クローズ）**: 原因はサーバー拒否ではなくクライアント側の実装ミス。`BrowserTabSessionStorage` のデフォルトバッキングエンド検出が `Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")?.value` を用いており、実ブラウザでは `sessionStorage` が Window プロトタイプ上のアクセッサであるため検出が常に失敗 → 保存が no-op でトークンが一度も永続化されなかった。よって非終端クローズ後は自動再認証フレームが送信されず、サーバーは未認証ソケットの受信を破棄し続けた（`AUTH_FAILED` もロックアウト誤発動も発生していない）。デフォルト検出の修正と回帰テストは仕様 01 AC-12 にて担保。
 2. **`AUTH_FAILED remainingAttempts: 0` と LOCKED 画面**: 不正 PIN と無効トークンで同じ `0` を返す現状の不整合。トークン失効をロックアウト対象としない場合、`remainingAttempts` の意味論（試行回数 vs 残存可能性）を共有正典側でどう分離するか要設計。
