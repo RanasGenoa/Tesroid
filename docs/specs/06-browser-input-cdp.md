@@ -90,7 +90,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 
 ## 5. 受け入れ条件（テスト観点）
 
-- **AC-01 (ハイブリッド描画と初期ホーム URL)**:
+- **AC-01 (禁止 GPU フラグ非含有と初期ホーム URL)**:
   - **Given** お気に入りホーム URL が設定された仮想ブラウザ起動環境
   - **When** 起動引数を生成し、環境を初期化する
   - **Then** `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` が含まれず、`--app=<お気に入りホームURL>` が含まれ、`LOCALE` 既定 `ja-JP` と一致する `--accept-lang` / Preferences `intl.accept_languages` が適用され、基本パスワードストアが有効である。

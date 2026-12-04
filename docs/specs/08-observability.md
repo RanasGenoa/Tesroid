@@ -100,7 +100,7 @@
   - **Then** `streaming` ブロックが `stateKind`・`streamEpoch`・`ringBytes`（投入分が増加）・`ringMaxBytes`・`ringEntryCount`・`unconsumedOccupancyRatio`（数値）・`catchupQueueSize` を含み、レスポンスにセッション ID・トークン等の識別子が含まれない。
 - **AC-06 (構造化遷移ログ・機密非出力)**:
   - **Given** 記録用 `StructuredLogger` を注入したサーバー
-  - **When** PIN 認証で ACTIVE 化し、客户端切断を行う
+  - **When** PIN 認証で ACTIVE 化し、クライアント切断を行う
   - **Then** `ws_auth_lifecycle`（成功）・`power_transition` 遷移連鎖・`streaming_transition`（`STANDBY` 起点の遷移）・`ws_close` が 1 行 JSON イベントとして記録され、出力文字列に生 PIN・トークン文字列が一切含まれない。
 - **AC-07 (破棄理由別内訳の計上一致)**:
   - **Given** 音声・映像ストリームが稼働中のクライアント再生エンジン
@@ -115,5 +115,4 @@
 
 ## 6. 要確認事項
 
-- クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）は、実車の音声ぶつ切りと映像停止を切り分けるための暫定値である。収集イベント量と切り分け結果を受けて見直す。
-- 深い CATCHUP 平衡での再生停止（D1b）原因切り分けのため、`av_drift` 付帯診断（AC-08 のフィールド一覧）と破棄理由別内訳（AC-07）を追加した。P6-diag 実機計測で根本原因を確定後、観測継続すべきフィールドと閾値を見直す。
+未解決の確認事項はありません（すべて方針確定済み）。クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）、および `av_drift` 付帯診断（AC-08）・破棄理由別内訳（AC-07）は、実機計測での切り分け有効性が確認されたため正式仕様として確定する。
