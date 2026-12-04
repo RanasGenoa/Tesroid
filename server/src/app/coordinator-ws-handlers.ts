@@ -282,7 +282,7 @@ export class WsHandlers {
             encodeServerControlFrame({
               type: "AUTH_FAILED",
               reason: outcome.reason,
-              remainingAttempts: outcome.remainingAttempts ?? 0,
+              remainingAttempts: outcome.remainingAttempts ?? null,
             }),
           );
         }

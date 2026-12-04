@@ -206,6 +206,9 @@ describe("shared/protocol (Spec 02, 03, 08)", () => {
           powerState: "ACTIVE",
         },
       },
+      { type: "AUTH_FAILED", reason: "INVALID_PIN", remainingAttempts: 0 },
+      { type: "AUTH_FAILED", reason: "LOCKED", remainingAttempts: 0 },
+      { type: "AUTH_FAILED", reason: "INVALID_TOKEN", remainingAttempts: null },
     ];
     for (const msg of serverMessages) {
       expect(decodeServerControlFrame(encodeServerControlFrame(msg))).toEqual(msg);
@@ -279,6 +282,24 @@ describe("shared/protocol (Spec 02, 03, 08)", () => {
       ...encoder.encode('{"type":"UNKNOWN_CMD"}'),
     ]);
     expectProtocolError(() => decodeClientControlFrame(unknownTypeFrame), "INVALID_CONTROL_JSON");
+
+    // AUTH_FAILED の remainingAttempts は number | null のみ。文字列・欠落は拒否（仕様 02 AC-12）。
+    const stringAttemptsFrame = new Uint8Array([
+      CHANNEL_ID.CONTROL_RESPONSE,
+      ...encoder.encode('{"type":"AUTH_FAILED","reason":"X","remainingAttempts":"4"}'),
+    ]);
+    expectProtocolError(
+      () => decodeServerControlFrame(stringAttemptsFrame),
+      "INVALID_CONTROL_JSON",
+    );
+    const missingAttemptsFrame = new Uint8Array([
+      CHANNEL_ID.CONTROL_RESPONSE,
+      ...encoder.encode('{"type":"AUTH_FAILED","reason":"X"}'),
+    ]);
+    expectProtocolError(
+      () => decodeServerControlFrame(missingAttemptsFrame),
+      "INVALID_CONTROL_JSON",
+    );
 
     const wrongChannel = new Uint8Array([CHANNEL_ID.CONTROL_RESPONSE, ...encoder.encode("{}")]);
     expectProtocolError(() => decodeClientControlFrame(wrongChannel), "UNKNOWN_CHANNEL");

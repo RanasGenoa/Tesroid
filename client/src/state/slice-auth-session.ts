@@ -369,7 +369,9 @@ export class AuthSessionSlice {
   handleAuthFailed(message: AuthFailedFrame): void {
     const failedKind = this.pendingAuth?.kind;
     this.pendingAuth = null;
-    this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: message.remainingAttempts });
+    if (message.remainingAttempts !== null) {
+      this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: message.remainingAttempts });
+    }
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: message.reason });
     if (failedKind === "TOKEN") {
       this.ctx.deps.sessionStorage.clear();
@@ -377,7 +379,8 @@ export class AuthSessionSlice {
       this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: false });
       this.ctx.dispatch({ type: "SET_ROLE", role: null });
     }
-    if (message.remainingAttempts <= 0) {
+    // LOCKED 遷移は PIN 試行回数に紐づく失敗（数値で 0 以下）のみ。null は残回数を保持したまま PIN 画面へ復帰する（仕様 02 AC-12）。
+    if (message.remainingAttempts !== null && message.remainingAttempts <= 0) {
       this.ctx.clearOperationalTimers();
       this.ctx.deps.transport.disconnect();
       this.ctx.dispatch({ type: "SET_ROUTE", route: "LOCKED" });

@@ -200,6 +200,7 @@ export async function authenticateToken(
       ok: false,
       closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
       reason: "INVALID_TOKEN",
+      remainingAttempts: null,
     };
   }
 
