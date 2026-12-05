@@ -24,6 +24,113 @@ export interface JitterState {
   readonly isBuffering: boolean;
 }
 
+// 停滞検出とバッファリング表示は独立ラッチであり、(停滞, バッファリング) の 4 組合せすべてが
+// 到達可能かつ観測可能。startedAtMs は BUFFERING 系 payload のみに存在し「開始時刻無しのバッファリング」を表現不能にする。
+type JitterStallPhase =
+  | { readonly kind: "NORMAL" }
+  | { readonly kind: "STALL_DETECTED" }
+  | { readonly kind: "BUFFERING"; readonly startedAtMs: number }
+  | { readonly kind: "STALL_BUFFERING"; readonly startedAtMs: number };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled jitter stall phase: ${JSON.stringify(value)}`);
+}
+
+function withStallActive(phase: JitterStallPhase): JitterStallPhase {
+  switch (phase.kind) {
+    case "NORMAL":
+      return { kind: "STALL_DETECTED" };
+    case "BUFFERING":
+      return { kind: "STALL_BUFFERING", startedAtMs: phase.startedAtMs };
+    case "STALL_DETECTED":
+    case "STALL_BUFFERING":
+      return phase;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function withStallCleared(phase: JitterStallPhase): JitterStallPhase {
+  switch (phase.kind) {
+    case "STALL_DETECTED":
+      return { kind: "NORMAL" };
+    case "STALL_BUFFERING":
+      return { kind: "BUFFERING", startedAtMs: phase.startedAtMs };
+    case "NORMAL":
+    case "BUFFERING":
+      return phase;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function withBufferingStarted(phase: JitterStallPhase, startedAtMs: number): JitterStallPhase {
+  switch (phase.kind) {
+    case "NORMAL":
+      return { kind: "BUFFERING", startedAtMs };
+    case "STALL_DETECTED":
+      return { kind: "STALL_BUFFERING", startedAtMs };
+    case "BUFFERING":
+    case "STALL_BUFFERING":
+      return phase;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function withBufferingCleared(phase: JitterStallPhase): JitterStallPhase {
+  switch (phase.kind) {
+    case "BUFFERING":
+      return { kind: "NORMAL" };
+    case "STALL_BUFFERING":
+      return { kind: "STALL_DETECTED" };
+    case "NORMAL":
+    case "STALL_DETECTED":
+      return phase;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function isStallActive(phase: JitterStallPhase): boolean {
+  switch (phase.kind) {
+    case "STALL_DETECTED":
+    case "STALL_BUFFERING":
+      return true;
+    case "NORMAL":
+    case "BUFFERING":
+      return false;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function isBufferingPhase(phase: JitterStallPhase): boolean {
+  switch (phase.kind) {
+    case "BUFFERING":
+    case "STALL_BUFFERING":
+      return true;
+    case "NORMAL":
+    case "STALL_DETECTED":
+      return false;
+    default:
+      return assertNever(phase);
+  }
+}
+
+function bufferingStartedAtMs(phase: JitterStallPhase): number | null {
+  switch (phase.kind) {
+    case "BUFFERING":
+    case "STALL_BUFFERING":
+      return phase.startedAtMs;
+    case "NORMAL":
+    case "STALL_DETECTED":
+      return null;
+    default:
+      return assertNever(phase);
+  }
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -51,9 +158,7 @@ export class JitterStallEstimator {
   private lastRttMs: number | null = null;
   private adaptiveDelayMs = 0;
   private stallCushionMs = 0;
-  private networkStallActive = false;
-  private isBuffering = false;
-  private bufferingStartedAtMs: number | null = null;
+  private phase: JitterStallPhase = { kind: "NORMAL" };
   private quietFrameStreak = 0;
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -95,32 +200,26 @@ export class JitterStallEstimator {
   // Spec: docs/specs/04-client-playback-avsync.md#4
   notifyVideoQueueEmpty(nowMs: number, audioRunning: boolean): void {
     // Static screen guard: ignore empty video queue while audio flows cleanly without active network stall.
-    if (audioRunning && !this.networkStallActive) {
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
+    if (audioRunning && !isStallActive(this.phase)) {
+      this.phase = withBufferingCleared(this.phase);
       return;
     }
     if (this.stallCushionMs <= 0) {
       return;
     }
-    if (!this.isBuffering) {
-      this.isBuffering = true;
-      this.bufferingStartedAtMs = nowMs;
+    if (!isBufferingPhase(this.phase)) {
+      this.phase = withBufferingStarted(this.phase, nowMs);
       return;
     }
-    if (
-      this.bufferingStartedAtMs !== null &&
-      nowMs - this.bufferingStartedAtMs >= JITTER_STALL_CONSTANTS.stallCushionMaxMs
-    ) {
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
+    const startedAtMs = bufferingStartedAtMs(this.phase);
+    if (startedAtMs !== null && nowMs - startedAtMs >= JITTER_STALL_CONSTANTS.stallCushionMaxMs) {
+      this.phase = withBufferingCleared(this.phase);
     }
   }
 
   // 描画成功や静穏到着でバッファリング表示を即時解除する（クッション値そのものは減衰側で扱う）。
   clearBuffering(): void {
-    this.isBuffering = false;
-    this.bufferingStartedAtMs = null;
+    this.phase = withBufferingCleared(this.phase);
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -128,7 +227,7 @@ export class JitterStallEstimator {
     return {
       adaptiveDelayMs: this.adaptiveDelayMs,
       stallCushionMs: this.stallCushionMs,
-      isBuffering: this.isBuffering,
+      isBuffering: isBufferingPhase(this.phase),
     };
   }
 
@@ -139,9 +238,7 @@ export class JitterStallEstimator {
     this.lastRttMs = null;
     this.adaptiveDelayMs = 0;
     this.stallCushionMs = 0;
-    this.networkStallActive = false;
-    this.isBuffering = false;
-    this.bufferingStartedAtMs = null;
+    this.phase = { kind: "NORMAL" };
     this.quietFrameStreak = 0;
   }
 
@@ -190,7 +287,7 @@ export class JitterStallEstimator {
       (!audioRunning || transferDelayIncreasing)
     ) {
       this.quietFrameStreak = 0;
-      this.networkStallActive = true;
+      this.phase = withStallActive(this.phase);
       this.stallCushionMs =
         this.stallCushionMs === 0
           ? JITTER_STALL_CONSTANTS.stallCushionMinMs
@@ -203,10 +300,9 @@ export class JitterStallEstimator {
 
     if (intervalMs < JITTER_STALL_CONSTANTS.stallIntervalThresholdMs) {
       this.quietFrameStreak += 1;
-      this.isBuffering = false;
-      this.bufferingStartedAtMs = null;
+      this.phase = withBufferingCleared(this.phase);
       if (!transferDelayIncreasing) {
-        this.networkStallActive = false;
+        this.phase = withStallCleared(this.phase);
       }
       if (
         this.quietFrameStreak >= JITTER_STALL_CONSTANTS.stallQuietFramesForDecay &&

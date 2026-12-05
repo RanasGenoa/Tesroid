@@ -39,7 +39,7 @@
 | 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（`audio-pcm-queue.ts` `collectScheduleCandidates` L146） | 「音声先読み」 |
 | 映像バッファリング保留 | `setHoldForVideoBuffering` → 遷移イベント `HOLD_ON`/`HOLD_OFF`/`HOLD_EXPIRED`（`audio-player-state.ts` L124-154） | `JitterState.isBuffering` 起点の音声一時保留。450ms（`stallCushionMaxMs`、`jitter-stall-estimator.ts` L15）で自動解除 | `pause`, buffering |
 | デクリックフェード | `needsDeclickFade`（SCHEDULED payload、`audio-player-state.ts` L65）/ `applyDeclickFadeIn`（`audio-pcm-utils.ts` L65、1ms 線形） | SCHEDULED 進入後初回 chunk のみの角取り | 「フェードインフラグ」 |
-| 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`jitter-stall-estimator.ts` L21-25。定数は `JITTER_STALL_CONSTANTS` L5-19 を `SYNC_CLOCK_CONSTANTS`（`sync-clock.ts` L27-45）へスプレッドして単一定義） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
+| 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`jitter-stall-estimator.ts` L21-25。内部状態は停滞検出とバッファリング表示の 2 ラッチを統合した排他的判別ユニオン `JitterStallPhase`（`NORMAL` / `STALL_DETECTED` / `BUFFERING` / `STALL_BUFFERING`）。定数は `JITTER_STALL_CONSTANTS` L5-19 を `SYNC_CLOCK_CONSTANTS`（`sync-clock.ts` L27-45）へスプレッドして単一定義） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
 | キーフレームゲート | `waitingForKeyframe` / `EpochGateDecision`（`epoch-gate.ts` L9） | 新世代の最初キーフレームまでデルタ破棄 | 「コールドスタート状態」 |
 | デコーダ世代 | `decoderGen` / `probeGen` | 非同期デコーダ出力の世代遮断トークン（音声 `audio-decoder-subsystem.ts` L28/L56/L88、映像 `video-decoder-pipeline.ts` L99、reset・エラー時に L252/L271/L283 で前進） | 「リセット回数」 |
 | GOP キー対応表 | `pendingKeyFlags`（`video-decoder-pipeline.ts` L108。入力時 set L229、出力照合 L193） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |

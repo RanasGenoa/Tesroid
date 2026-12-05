@@ -84,7 +84,7 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
       }
       let jumpTarget = jumpTargetPtsUs;
       if (jumpTarget === null && selectQueueKind(k.currentStreamingState()) === "LIVE") {
-        // 仕様 04 §6（スロット層フォールバック）: 圧縮蓄積が空/キーフレーム無しで planFeeds が排出済みの場合、
+        // 仕様 04 §2.1 / AC-22（スロット層フォールバック）: 圧縮蓄積が空/キーフレーム無しで planFeeds が排出済みの場合、
         // 目標を描画スロット層の最新キーフレームから取り、その GOP 以降を LIVE キューへ継承する。
         const slot = k.catchupQueue().liveJumpToLatestKeyframe();
         if (slot.dropped > 0) {
