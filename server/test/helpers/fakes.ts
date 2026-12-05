@@ -134,6 +134,11 @@ export class FakeClock implements Clock {
   setNowMs(nowMs: number): void {
     this.currentNowMs = nowMs;
   }
+
+  // 単調時計の逆行を模した検証（タイムラインの単調床クランプ確認用）のための加法的 setter。
+  setMonotonicMs(monotonicMs: number): void {
+    this.currentMonotonicMs = monotonicMs;
+  }
 }
 
 export class FakeAtomicJsonStore implements AtomicJsonStore {

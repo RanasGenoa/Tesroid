@@ -19,7 +19,8 @@
 - **音声エンコード要件**:
   - PulseAudio 仮想シンクのモニタ出力を映像プロセスと連携しつつ独立して `libopus`（20ms フレーム・VBR・`lowdelay`・フラッシュ有効）エンコードし、OggOpus ページから `OpusHead`（19 バイト以上）を `CONFIG` として送出、`OpusTags` をスキップ、生 Opus パケットを 20ms 単位で配信する。最新の有効 `OpusHead` はキャッシュし、`streamEpoch` 更新時（リサイズ・配信リセット・電源復帰・プライマリ昇格等）に即座に再送出する。また音声単独再起動時は音声 PTS 基準状態をリセットする。
   - 音声キャプチャの FFmpeg 入力デバイス指定は `-f pulse -i default` とする。libpulse バックエンドは `default` でデフォルトシンクのモニタを解決するため、具体的なシンク名（`virtual_sink.monitor` 等）や `default.monitor` の直書きを禁止する（後者は Input/output error で起動失敗）。
-  - **音声キャプチャ遅延上限**: FFmpeg 音声入力に `-fragment_size 1920 -frame_size 1920`（48kHz で 40ms 断片）を指定し、音声サブプロセス環境の `PULSE_LATENCY_MSEC=20` と併せて Pulse キャプチャ経路のバッファ遅延を 100ms 未満に収束させる（A/V 同期は音声の実再生 PTS 基準のため、サーバー側のキャプチャ遅延揺らぎは同期器で吸収できず上限制御が必須）。
+  - **音声キャプチャ遅延上限と Ogg 出口ページ確定**: FFmpeg 音声入力に `-fragment_size 1920 -frame_size 1920`（48kHz で 40ms 断片）を指定し、音声サブプロセス環境の `PULSE_LATENCY_MSEC=20` と併せて Pulse キャプチャ経路のバッファ遅延を 100ms 未満に収束させる。音声出力は `-page_duration 20000` で Ogg ページを 20ms 以内に確定する（muxer 既定 `page_duration=1s` のページ集約は初包ラッチ時点のパイプライン滞留を最大 1 秒、全音声 PTS に定数オフセットとして焼き込む。この content skew は再生 PTS 基準の同期機構では補正不能なため出口で根絶する）。
+  - **音声 PTS 採番の単一遷移関数化と閉ループ校正**: 音声 PTS 採番は `transitionAudioClock`（排他的状態 `UNANCHORED / DRAINING / TRACKING` の単一純粋遷移関数）に集約する。起動直後に 1 チャンクあたり 4 パケット以上のバースト到着（Pulse monitor 初期バックログの排出）を検知した間は破棄し（上限 125 パケットで現在マスター時刻へ強制アンカー）、非バーストチャンクではチャンク内最終パケットが到着時点のマスター PTS と一致するよう逆算アンカーする。以後、サンプル数時計の自由走行漂移を `peekMasterPtsUs()`（非破壊読み取り）基準で ±50µs/パケット・deadband 20ms の閉ループ微小校正により追跡し、送出 PTS は常に狭義単調増加とする。音声プロセスの全起動（初回・異常終了再起動・単独再起動）で採番状態をリセットする。
   - 音声ビットレートのみの変更時は映像プロセスを止めず、映像のみの設定変更時は音声プロセスを止めない（ただしサーバー側リセット / 電源復帰時は双方を同時再起動して同期させる）。
 - **単一マスタークロック・世代 ID & ライフサイクル**:
   - 映像・音声エンコーダは単一のマスタークロック基準および単調増加するストリーム世代 ID（`streamEpoch`）を基準として PTS を採番し、独立プロセス間の初期・定常タイムスタンプスキューを防ぐ。
@@ -110,10 +111,22 @@
   - **Given** VAAPI / NVENC / Software のいずれかのバックエンドで生成した映像 FFmpeg 起動引数と H.264 Annex-B ストリーム
   - **When** 入力側・出力側の引数を検査し、AUD NAL で区切られた 2 フレームをパーサへ入力する
   - **Then** 共通で `-thread_queue_size 64`、`-bsf:v h264_metadata=aud=insert`、muxer 直前の `-flush_packets 1` が含まれ、次フレームの AUD 到着時点で前フレームの Access Unit が即座にフラッシュされる。
-- **AC-08 (音声キャプチャ遅延上限)**:
+- **AC-08 (音声キャプチャ遅延上限と Ogg 出口ページ確定)**:
   - **Given** 音声 FFmpeg 起動引数と音声サブプロセス環境
-  - **When** 入力側引数と環境変数を検査する
-  - **Then** `-fragment_size 1920`・`-frame_size 1920` が含まれ、`PULSE_LATENCY_MSEC=20` が設定されている。
+  - **When** 入力側引数・出力側引数と環境変数を検査する
+  - **Then** `-fragment_size 1920`・`-frame_size 1920` が含まれ、`PULSE_LATENCY_MSEC=20` が設定され、`-flush_packets 1` の直後かつ Ogg muxer 指定より前に `-page_duration 20000` が含まれる。
+- **AC-09 (起動時バーストバックログのドレインと逆算アンカー)**:
+  - **Given** `UNANCHORED` 状態の音声 PTS 採番時計
+  - **When** 1 チャンクあたり 4 パケット以上のバースト到着が連続したのち通常到着へ移行する（別ケース: バーストが上限 125 パケットを超過する）
+  - **Then** 収束（または上限到達）までパケットは送出されず、以降はチャンク内最終パケットが到着時点のマスター PTS と一致するよう逆算された PTS で `TRACKING` 採番を開始する。
+- **AC-10 (サンプル数時計の閉ループ微小校正と単調性)**:
+  - **Given** `TRACKING` 状態の音声 PTS 採番時計
+  - **When** マスター単調時計より +100ppm 速い音声供給を 90 分相当入力する（別ケース: 単発の +80ms 到着遅延スパイクを混入させる）
+  - **Then** パケット補正量は ±50µs 以内で収束し、`|送出 PTS − マスター PTS|` は deadband 20ms + 1ms の帯域に留まり発散しない。単発スパイクでも送出 PTS は狭義単調増加を保つ。
+- **AC-11 (`peekMasterPtsUs` の非破壊性)**:
+  - **Given** 稼働中の `EncoderTimeline`
+  - **When** `peekMasterPtsUs()` を呼び出した直後に `computeMasterPtsUs()` を呼ぶ（別ケース: マスタークロック未開始で呼ぶ）
+  - **Then** `peekMasterPtsUs()` は `lastVideoPtsUs` の単調床もマスタークロック初期化も変更せず、直後の `computeMasterPtsUs()` の値は peek を呼ばなかった場合と同一である。未開始時は 0 を返す。
 ---
 
 ## 6. 要確認事項

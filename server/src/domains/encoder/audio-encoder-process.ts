@@ -2,6 +2,11 @@ import { AUDIO_FLAG } from "@tesroid/shared";
 import type { Clock, ManagedProcess, ProcessRunner, TimerHandle } from "../../infra/index.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import {
+  type AudioClockState,
+  initialAudioClockState,
+  transitionAudioClock,
+} from "./audio-pts-clock.js";
+import {
   type LifecycleGates,
   type PacketEmitter,
   terminateEncoderProcess,
@@ -10,8 +15,6 @@ import {
 import { buildAudioFfmpegArgs, buildEncoderProcessEnv } from "./ffmpeg-args.js";
 import { ENCODER_WATCHDOG_CONSTANTS } from "./gpu-detector.js";
 import { OggOpusParser } from "./ogg-opus-parser.js";
-
-const OPUS_FRAME_DURATION_US = 20_000n;
 
 export interface AudioProcessDeps {
   readonly clock: Clock;
@@ -24,6 +27,7 @@ export interface AudioProcessDeps {
 export interface AudioTimelineView {
   currentEpoch(): number;
   computeMasterPtsUs(): bigint;
+  peekMasterPtsUs(): bigint;
 }
 
 export interface AudioContext {
@@ -42,8 +46,7 @@ export class AudioEncoderProcess {
   private audioProc: ManagedProcess | null = null;
   private restartingAudio = false;
   private audioRetryTimer: TimerHandle | null = null;
-  private audioBasePtsUs: bigint | null = null;
-  private audioFrameCount = 0;
+  private audioClock: AudioClockState = initialAudioClockState();
   private cachedOpusHead: Uint8Array | null = null;
 
   constructor(deps: AudioProcessDeps, ctx: AudioContext) {
@@ -57,6 +60,9 @@ export class AudioEncoderProcess {
 
   spawn(audioBitrateBps: number): void {
     this.opusParser.reset();
+    // 音声プロセスの全起動（初回・異常終了再起動・単独再起動）で PTS 基準を再張る。
+    // 停止ギャップを跨いでサンプル数時計を継続させると、その分の content skew が恒久化する。
+    this.resetPtsState();
     this.cachedOpusHead = null;
     const args = buildAudioFfmpegArgs({
       audioBitrateBps,
@@ -90,19 +96,31 @@ export class AudioEncoderProcess {
             ptsUs: 0n,
             payload: packet.data,
           });
+        }
+      }
+      const audioPackets = packets.filter((packet) => packet.kind !== "CONFIG");
+      if (audioPackets.length === 0) {
+        return;
+      }
+      const masterPtsUs = this.ctx.timeline.peekMasterPtsUs();
+      let indexInChunk = 0;
+      for (const packet of audioPackets) {
+        const transition = transitionAudioClock(this.audioClock, {
+          type: "AUDIO_PACKET_ARRIVED",
+          packetsInChunk: audioPackets.length,
+          packetIndexInChunk: indexInChunk,
+          masterPtsUs,
+        });
+        this.audioClock = transition.state;
+        indexInChunk += 1;
+        if (transition.effect?.type !== "EMIT_AUDIO_PACKET") {
           continue;
         }
-        if (this.audioBasePtsUs === null) {
-          this.audioBasePtsUs = this.ctx.timeline.computeMasterPtsUs();
-          this.audioFrameCount = 0;
-        }
-        const ptsUs = this.audioBasePtsUs + BigInt(this.audioFrameCount) * OPUS_FRAME_DURATION_US;
-        this.audioFrameCount += 1;
         this.ctx.emit({
           mediaType: "audio",
           flags: AUDIO_FLAG.KEYFRAME,
           streamEpoch: this.ctx.timeline.currentEpoch(),
-          ptsUs,
+          ptsUs: transition.effect.ptsUs,
           payload: packet.data,
         });
       }
@@ -142,7 +160,6 @@ export class AudioEncoderProcess {
       }
 
       const stream = this.deps.settings.getCurrent().stream;
-      this.resetPtsState();
       this.spawn(stream.audioBitrate);
     } finally {
       this.restartingAudio = false;
@@ -168,8 +185,7 @@ export class AudioEncoderProcess {
   }
 
   resetPtsState(): void {
-    this.audioBasePtsUs = null;
-    this.audioFrameCount = 0;
+    this.audioClock = transitionAudioClock(this.audioClock, { type: "RESET" }).state;
   }
 
   detach(): ManagedProcess | null {

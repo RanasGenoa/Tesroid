@@ -190,8 +190,8 @@ describe("server/domains/encoder (Spec 05)", () => {
     });
   });
 
-  describe("Spec 05 AC-08 音声キャプチャ遅延上限", () => {
-    it("AC-08: 音声入力は -fragment_size/-frame_size 1920、音声環境は PULSE_LATENCY_MSEC=20", () => {
+  describe("Spec 05 AC-08 音声キャプチャ遅延上限と Ogg 出口ページ確定", () => {
+    it("AC-08: 音声入力は -fragment_size/-frame_size 1920、音声環境は PULSE_LATENCY_MSEC=20、Ogg は -page_duration 20000 で 20ms ごとにページ確定する", () => {
       const args = buildAudioFfmpegArgs({
         audioBitrateBps: 128_000,
         pulseSocketPath: "/tmp/pulse-socket",
@@ -199,6 +199,12 @@ describe("server/domains/encoder (Spec 05)", () => {
       expect(args[args.indexOf("-fragment_size") + 1]).toBe("1920");
       expect(args[args.indexOf("-frame_size") + 1]).toBe("1920");
       expect(args.indexOf("-fragment_size")).toBeLessThan(args.indexOf("-f"));
+
+      // 既定 page_duration=1s のページ集約は初包ラッチ滞留を全 PTS に焼き込むため 20ms に固定する。
+      expect(args[args.indexOf("-page_duration") + 1]).toBe("20000");
+      expect(args.indexOf("-flush_packets")).toBeLessThan(args.indexOf("-page_duration"));
+      expect(args.indexOf("-page_duration")).toBeLessThan(args.lastIndexOf("-f"));
+      expect(args[args.lastIndexOf("-f") + 1]).toBe("ogg");
 
       const env = buildEncoderProcessEnv({}, null, "/tmp/pulse-socket");
       expect(env.PULSE_LATENCY_MSEC).toBe("20");
@@ -765,8 +771,9 @@ describe("server/domains/encoder (Spec 05)", () => {
     const audioPkts = packets.filter((p) => p.mediaType === "audio" && p.streamEpoch === epoch2);
     expect(audioPkts[0]?.flags).toBe(AUDIO_FLAG.CONFIG);
     expect(audioPkts[0]?.ptsUs).toBe(0n);
-    expect(audioPkts[1]?.ptsUs).toBe(6_699_000n);
-    expect(audioPkts[2]?.ptsUs).toBe(6_719_000n);
+    // チャンク内最終パケットが到着時点のマスター PTS と一致するよう逆算アンカーされる（仕様 05 AC-09）。
+    expect(audioPkts[1]?.ptsUs).toBe(6_679_000n);
+    expect(audioPkts[2]?.ptsUs).toBe(6_699_000n);
 
     await service.stopAll();
     service.clearTimelineComp();
