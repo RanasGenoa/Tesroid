@@ -2188,18 +2188,18 @@ describe("仕様 04 AC-18 トランスポート再接続時の再生パイプラ
     // 再生クロックがライブエッジへ追いつくと描画が再開する（ギャップ物理遅延を挟み 4 秒以内に再開）。
     mediaClockMs = 4_000;
     let resumed = false;
-    let lastVideoPtsMs = 0;
     for (let sec = 0; sec < 4; sec += 1) {
       for (let s = 0; s < 30; s += 1) {
         advance(33, true);
         if (mediaClockMs > 5_000) {
-          // 受理ゲートは飽和後キーフレームから受理を再開する（仕様 04 §2.1）: 配送もサーバーの GOP（2 秒）格子に従う。
-          const gopAligned = Math.round(mediaClockMs) % 2_000 < 33;
-          lastVideoPtsMs = Math.round(mediaClockMs);
+          // 配送は音声と同一のコンテンツ時系列に従う（サーバーは音声・映像を同一ソースから生成する）。
+          // GOP（2 秒）格子のキーフレーム: 受理ゲートは飽和後キーフレームから受理を再開する（仕様 04 §2.1）。
+          const contentMs = audioProducedMs;
+          const gopAligned = contentMs % 2_000 < 33;
           controller.handleMediaFrame(
             makeVideoFrame(
               1,
-              Math.round(mediaClockMs * 1_000),
+              contentMs * 1_000,
               gopAligned ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC,
             ),
           );
@@ -2209,13 +2209,9 @@ describe("仕様 04 AC-18 トランスポート再接続時の再生パイプラ
         resumed = true;
       }
     }
-    // 最終配送は直近評価のドリフトから推定するライブエッジ（マスタークロック位置）へ合わせる。
-    // サーバーは音声・映像を同一ソースから生成しライブエッジフレームのドリフトは 0 になるの
-    // に対し、供給時評価はハーネスの構造的オフセットをそのまま記録するため収束の観測点にならない。
-    const liveEdgePtsMs = lastVideoPtsMs - controller.getStatsSnapshot().avDriftMs;
-    controller.handleMediaFrame(
-      makeVideoFrame(1, Math.round(liveEdgePtsMs * 1_000), VIDEO_FLAG.AVCC),
-    );
+    // 保留中の描画タイマーを発火させ、描画時点のドリフトでサンプリングする
+    // （供給時評価は WAIT 前提のオフセットをそのまま記録するため収束の観測点にならない）。
+    clock.advanceBy(60);
     expect(resumed).toBe(true);
     expect(controller.getStatsSnapshot().renderedFps).toBeGreaterThan(0);
     expect(Math.abs(controller.getStatsSnapshot().avDriftMs)).toBeLessThanOrEqual(60);
