@@ -1,4 +1,4 @@
-import { CATCHUP_FLOW_CONSTANTS } from "@tesroid/shared";
+import { CATCHUP_FLOW_CONSTANTS, LIVE_FLOW_CONSTANTS } from "@tesroid/shared";
 import type { VideoFrameLike } from "./ports.js";
 
 export interface QueuedVideoFrame {
@@ -21,7 +21,7 @@ export interface LiveJumpResult {
   readonly jumpTargetPtsUs: number | null;
 }
 
-const DEFAULT_LIVE_QUEUE_MAX_FRAMES = 16;
+const DEFAULT_LIVE_QUEUE_MAX_FRAMES = LIVE_FLOW_CONSTANTS.renderSlotMaxFrames;
 
 function safeCloseFrame(frame: VideoFrameLike): void {
   try {
@@ -143,7 +143,7 @@ export class LiveVideoQueue extends BaseVideoFrameQueue {
   private readonly maxFrames: number;
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
-  constructor(maxFrames = DEFAULT_LIVE_QUEUE_MAX_FRAMES) {
+  constructor(maxFrames: number = DEFAULT_LIVE_QUEUE_MAX_FRAMES) {
     super();
     this.maxFrames =
       Number.isInteger(maxFrames) && maxFrames >= 1 ? maxFrames : DEFAULT_LIVE_QUEUE_MAX_FRAMES;

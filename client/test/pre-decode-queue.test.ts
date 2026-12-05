@@ -1,4 +1,8 @@
-import { calculateClientAccumulateMaxDepthMs, evaluateCatchupFlowGate } from "@tesroid/shared";
+import {
+  calculateClientAccumulateMaxDepthMs,
+  evaluateCatchupFlowGate,
+  LIVE_FLOW_CONSTANTS,
+} from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 import { CatchupVideoQueue } from "../src/media/frame-queues.js";
 import type { VideoDecoderFactory, VideoFrameLike } from "../src/media/ports.js";
@@ -39,9 +43,13 @@ function pkt(ptsMs: number, isKeyframe = false): EncodedVideoPacket {
   };
 }
 
-const livePolicy = (limitFrames: number): PreDecodePolicy => ({
+const livePolicy = (
+  limitFrames: number,
+  slotFrames: number = LIVE_FLOW_CONSTANTS.renderSlotMaxFrames,
+): PreDecodePolicy => ({
   mode: "live_bound",
   limitFrames,
+  slotFrames,
 });
 
 function accumulatePolicy(maxDepthMs: number, slotFrames: number): PreDecodePolicy {
@@ -102,6 +110,48 @@ describe("仕様 04 AC-21 PreDecodePacketQueue 総投入深度上限と GOP 安�
     const r = queue.enqueue({ ...key, streamEpoch: 2 }, livePolicy(14));
     expect(r.dropped).toBe(0);
     expect(port.fed.at(-1)).toMatchObject({ streamEpoch: 2, isKeyframe: true });
+  });
+});
+
+describe("仕様 04 AC-29 live_bound の描画スロット満杯投入停止と前方ドリフト滞留保持", () => {
+  it("描画スロットが満杯の間はデコード投入を停止し、滞留はデコード前圧縮層に保持される", () => {
+    const port = new FakeFeedPort();
+    port.slotOccupancy = LIVE_FLOW_CONSTANTS.renderSlotMaxFrames;
+    const queue = new PreDecodePacketQueue(port);
+    let dropped = 0;
+    for (let i = 0; i < 10; i += 1) {
+      dropped += queue.enqueue(pkt(i * 33, i === 0), livePolicy(14)).dropped;
+    }
+    // AC-21 予算（滞留 + in-flight < 14）に未達なので破棄は起きない。
+    expect(dropped).toBe(0);
+    // スロット満杯 → 投入停止。前方ドリフト滞留は圧縮層に残る。
+    expect(port.fed.length).toBe(0);
+    expect(queue.backlogSize()).toBe(10);
+  });
+
+  it("in-flight のデコーダ未排出出力もスロット満杯判定に計上される（AC-26 完全性）", () => {
+    const port = new FakeFeedPort();
+    port.slotOccupancy = LIVE_FLOW_CONSTANTS.renderSlotMaxFrames - 1;
+    port.queueSize = 1; // 未排出出力 1 件が in-flight
+    const queue = new PreDecodePacketQueue(port);
+    queue.enqueue(pkt(0, true), livePolicy(14));
+    // in-flight 1 + スロット 15 ≥ 16 → 投入停止。
+    expect(port.fed.length).toBe(0);
+    expect(queue.backlogSize()).toBe(1);
+  });
+
+  it("スロットに空きが生じると圧縮層から投入が再開する", () => {
+    const port = new FakeFeedPort();
+    port.slotOccupancy = LIVE_FLOW_CONSTANTS.renderSlotMaxFrames;
+    const queue = new PreDecodePacketQueue(port);
+    queue.enqueue(pkt(0, true), livePolicy(14));
+    queue.enqueue(pkt(33), livePolicy(14));
+    expect(port.fed.length).toBe(0);
+    port.slotOccupancy = 10; // 描画排水でスロットが空く
+    queue.planFeeds(livePolicy(14));
+    // in-flight は投入予算（14）に未達なので 2 件とも投入される。
+    expect(port.fed.length).toBe(2);
+    expect(queue.backlogSize()).toBe(0);
   });
 });
 

@@ -71,6 +71,11 @@ export class AudioPcmQueue {
     return dropped;
   }
 
+  /** 最新断片の開始 PTS（音声バックログのライブ端）。復帰剪定のライブ端復帰基準点（仕様 04 §2.2 / AC-30）。 */
+  tailPtsUs(): number | null {
+    return this.chunks[this.chunks.length - 1]?.ptsUs ?? null;
+  }
+
   /** 目標まで届く最新断片が存在するか（バックログ実在ガード、仕様 04 AC-04 保護）。 */
   hasCoverageReaching(targetPtsUs: number): boolean {
     const tail = this.chunks[this.chunks.length - 1];
@@ -101,11 +106,13 @@ export class AudioPcmQueue {
   }
 
   /**
-   * 復帰剪定（仕様 04 §2.2 一次防御）。retainMs のクッションを保ちつつ、映像がまだ
-   * 到達していない未来断片を供給リードとして残し、過去 backlog のみ先頭から破棄する。
+   * 復帰剪定（仕様 04 §2.2 / AC-30）。retainMs のクッションを保ちつつ、ライブ端復帰基準点
+   * （tailPtsUs: このキューのライブ端）より古い過去バックログのみ先頭から破棄する。基準点より
+   * 新しい断片は供給リードとして保持する。最終描画映像 PTS は映像停滞中に stale 化するため
+   * 基準にしてはならない（stale 基準では過去バックログの剪定が 0 件に固定される）。
    * 破棄数を返す。
    */
-  pruneBacklogKeepingCushion(retainMs: number, videoProgressPtsUs: number | null): number {
+  pruneBacklogKeepingCushion(retainMs: number, recoveryReferencePtsUs: number | null): number {
     const requiredCushionUs = retainMs * 1_000;
     let dropped = 0;
     while (this.chunks.length > 1) {
@@ -114,7 +121,10 @@ export class AudioPcmQueue {
         break;
       }
       const head = this.chunks[0];
-      if (head === undefined || (videoProgressPtsUs !== null && head.ptsUs >= videoProgressPtsUs)) {
+      if (
+        head === undefined ||
+        (recoveryReferencePtsUs !== null && head.ptsUs >= recoveryReferencePtsUs)
+      ) {
         break;
       }
       this.shiftHead();

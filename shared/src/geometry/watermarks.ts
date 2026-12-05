@@ -9,6 +9,14 @@ export const LIVE_HYSTERESIS_BOUNDS = {
   audioMaxBufferedBytes: 2 * 1024 * 1024,
 } as const;
 
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+export const LIVE_FLOW_CONSTANTS = {
+  // LIVE 描画スロットのフレーム数上限（ライブ端近傍の浅いスロット）。AC-29 の投入予算
+  // （前方ドリフト WAIT 中先頭の push 超過 eviction 抑止）はこの値と整合させる。
+  // §6 のとおり暫定値で、実機テレメトリ（av_drift / video_long_wait / slot_evict）によりキャリブレーションする。
+  renderSlotMaxFrames: 16,
+} as const;
+
 export const CATCHUP_FLOW_CONSTANTS = {
   ringBufferMaxSeconds: 60,
   ringBufferMaxBytes: 48 * 1024 * 1024,

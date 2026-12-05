@@ -15,6 +15,10 @@ export const JITTER_STALL_CONSTANTS = {
   stallCushionMaxMs: 450,
   stallQuietFramesForDecay: 8,
   sampleWindowSize: 60,
+  // 回復追従の直近 RTT サブ窓（仕様 04 §2.3 / AC-31）。履歴窓（60 サンプル ≒ 60 秒）内に
+  // 古いスパイクが残っても直近サンプルが健康ならラッチを減衰解除する。仕様 04 §6 のとおり
+  // 暫定値で実機テレメトリによりキャリブレーションする。
+  recentRttSubWindowSamples: 8,
   minJitterSamples: 4,
 } as const;
 
@@ -155,6 +159,7 @@ export class JitterStallEstimator {
   private lastArrivalAtMs: number | null = null;
   private arrivalIntervalsMs: number[] = [];
   private rttSamplesMs: number[] = [];
+  private recentRttSamplesMs: number[] = [];
   private lastRttMs: number | null = null;
   private adaptiveDelayMs = 0;
   private stallCushionMs = 0;
@@ -193,6 +198,10 @@ export class JitterStallEstimator {
     this.rttSamplesMs.push(rttMs);
     if (this.rttSamplesMs.length > JITTER_STALL_CONSTANTS.sampleWindowSize) {
       this.rttSamplesMs.shift();
+    }
+    this.recentRttSamplesMs.push(rttMs);
+    if (this.recentRttSamplesMs.length > JITTER_STALL_CONSTANTS.recentRttSubWindowSamples) {
+      this.recentRttSamplesMs.shift();
     }
     this.lastRttMs = rttMs;
   }
@@ -235,6 +244,7 @@ export class JitterStallEstimator {
     this.lastArrivalAtMs = null;
     this.arrivalIntervalsMs = [];
     this.rttSamplesMs = [];
+    this.recentRttSamplesMs = [];
     this.lastRttMs = null;
     this.adaptiveDelayMs = 0;
     this.stallCushionMs = 0;
@@ -243,10 +253,10 @@ export class JitterStallEstimator {
   }
 
   private updateAdaptiveDelay(intervalMs: number): void {
-    const maxSpread = Math.max(
-      computeSpreadMs(this.arrivalIntervalsMs),
-      computeSpreadMs(this.rttSamplesMs),
-    );
+    // 直近 RTT が健康なら履歴窓内の古いスパイクを目標から除外する（仕様 04 §2.3 / AC-31 回復追従）。
+    // サンプル不足時は従来どおり履歴窓判定で保護を維持する。
+    const rttSpreadMs = this.isRecentRttHealthy() ? 0 : computeSpreadMs(this.rttSamplesMs);
+    const maxSpread = Math.max(computeSpreadMs(this.arrivalIntervalsMs), rttSpreadMs);
     const targetAdaptive =
       maxSpread >= JITTER_STALL_CONSTANTS.jitterSpreadThresholdMs
         ? clamp(
@@ -267,12 +277,12 @@ export class JitterStallEstimator {
     }
   }
 
-  private isOngoingTransferDelayIncreasing(): boolean {
-    if (computeSpreadMs(this.rttSamplesMs) >= JITTER_STALL_CONSTANTS.jitterSpreadThresholdMs) {
+  private isTransferDelayIncreasingIn(window: readonly number[]): boolean {
+    if (computeSpreadMs(window) >= JITTER_STALL_CONSTANTS.jitterSpreadThresholdMs) {
       return true;
     }
-    if (this.rttSamplesMs.length >= 2 && this.lastRttMs !== null) {
-      const baselineRttMs = percentile(this.rttSamplesMs.slice(0, -1), 50);
+    if (window.length >= 2 && this.lastRttMs !== null) {
+      const baselineRttMs = percentile(window.slice(0, -1), 50);
       if (this.lastRttMs - baselineRttMs >= JITTER_STALL_CONSTANTS.jitterSpreadThresholdMs) {
         return true;
       }
@@ -280,8 +290,22 @@ export class JitterStallEstimator {
     return false;
   }
 
+  private isOngoingTransferDelayIncreasing(): boolean {
+    return this.isTransferDelayIncreasingIn(this.rttSamplesMs);
+  }
+
+  // 回復追従（仕様 04 §2.3 / AC-31）: 直近 RTT サブ窓が健康であれば、履歴窓内に古いスパイクが
+  // 残っていても停滞ラッチ・適応遅延を減衰解除する。サンプル不足時は unhealthy 扱いで従来挙動。
+  private isRecentRttHealthy(): boolean {
+    if (this.recentRttSamplesMs.length < JITTER_STALL_CONSTANTS.minJitterSamples) {
+      return false;
+    }
+    return !this.isTransferDelayIncreasingIn(this.recentRttSamplesMs);
+  }
+
   private updateStallCushion(intervalMs: number, audioRunning: boolean): void {
-    const transferDelayIncreasing = this.isOngoingTransferDelayIncreasing();
+    const transferDelayIncreasing =
+      !this.isRecentRttHealthy() && this.isOngoingTransferDelayIncreasing();
     if (
       intervalMs >= JITTER_STALL_CONSTANTS.stallIntervalThresholdMs &&
       (!audioRunning || transferDelayIncreasing)

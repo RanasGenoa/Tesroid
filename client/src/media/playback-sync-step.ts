@@ -146,6 +146,8 @@ function stepMasterClockSync(
     k.setAvDriftMs(evaluation.signedDriftMs);
     if (Math.abs(evaluation.signedDriftMs) >= OBSERVER_AV_DRIFT_TELEMETRY_MS) {
       const diag = k.syncClock().getDiagnostics(nowMs);
+      // 停滞・適応遅延の付帯診断は AC-31 の回復ラッチ判別とキャリブレーションの観測源（仕様 08 AC-09）。
+      const jitterState = k.syncClock().getJitterState();
       k.deps.observer?.recordThrottledSync("av_drift", {
         signedDriftMs: Math.round(evaluation.signedDriftMs),
         action: evaluation.action,
@@ -156,6 +158,9 @@ function stepMasterClockSync(
         sinceLastRenderMs: diag.sinceLastRenderMs,
         plannedLeadMs: diag.plannedLeadMs,
         drops: k.snapshotDropBreakdown(),
+        adaptiveDelayMs: jitterState.adaptiveDelayMs,
+        stallCushionMs: jitterState.stallCushionMs,
+        videoBuffering: jitterState.isBuffering,
       });
     }
 

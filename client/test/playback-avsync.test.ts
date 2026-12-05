@@ -2192,8 +2192,16 @@ describe("仕様 04 AC-18 トランスポート再接続時の再生パイプラ
       for (let s = 0; s < 30; s += 1) {
         advance(33, true);
         if (mediaClockMs > 5_000) {
+          // 配送は音声と同一のコンテンツ時系列に従う（サーバーは音声・映像を同一ソースから生成する）。
+          // GOP（2 秒）格子のキーフレーム: 受理ゲートは飽和後キーフレームから受理を再開する（仕様 04 §2.1）。
+          const contentMs = audioProducedMs;
+          const gopAligned = contentMs % 2_000 < 33;
           controller.handleMediaFrame(
-            makeVideoFrame(1, Math.round(mediaClockMs * 1_000), VIDEO_FLAG.AVCC),
+            makeVideoFrame(
+              1,
+              contentMs * 1_000,
+              gopAligned ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC,
+            ),
           );
         }
       }
@@ -2201,6 +2209,9 @@ describe("仕様 04 AC-18 トランスポート再接続時の再生パイプラ
         resumed = true;
       }
     }
+    // 保留中の描画タイマーを発火させ、描画時点のドリフトでサンプリングする
+    // （供給時評価は WAIT 前提のオフセットをそのまま記録するため収束の観測点にならない）。
+    clock.advanceBy(60);
     expect(resumed).toBe(true);
     expect(controller.getStatsSnapshot().renderedFps).toBeGreaterThan(0);
     expect(Math.abs(controller.getStatsSnapshot().avDriftMs)).toBeLessThanOrEqual(60);
@@ -2829,6 +2840,214 @@ describe("仕様 04 AC-22 BUFFER_HOLD から HOLD_DRAINED 経路の音声同時�
     // 復帰後の |avDriftMs| 収束（4 秒以内）は同一 epoch の CATCHUP_DRAINED 経路テストと
     // 車載相当長時間リグレッション（lab）で担保するため、ここでは WebAudio Port 上の
     // 外部観測（全 source 停止・LIVE 復帰）までを検証する。
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-29 LIVE 前方ドリフト WAIT 中の描画スロット eviction 抑止", () => {
+  /**
+   * デッドゾーン再現: 音声マスタークロックを映像コンテンツより 800 ms 後方に置き、LIVE 中に
+   * 回復バーストで 24 連続フレームを投入する。修正前は投入予算が in-flight のみを見るため、
+   * 描画スロット満杯後も WAIT 中の先頭フレームが push 超過 eviction で破棄され（slot_evict）、
+   * 計画無効化を伴う低 FPS 循環に入る。修正後はスロット満杯（デコーダ未排出出力を含む）で
+   * 投入が停止し、先頭は予定時刻に 1x ペースで描画される。
+   */
+  const runDeadZoneEpisode = async (targetFps: number) => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    let resetRequests = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {
+        resetRequests += 1;
+      },
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    controller.setTargetFps(targetFps);
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    // 音声のみのウォームアップ: マスタークロックを映像コンテンツより 800 ms 後方の SCHEDULED
+    // へ遷移させる（前方ドリフト基準）。映像は投入せず描画スロットは空のまま保つ。
+    let mediaMs = 800;
+    for (let i = 0; i < 30; i += 1) {
+      mediaMs += 20;
+      controller.handleMediaFrame(makeAudioFrame(1, (mediaMs - 800) * 1_000));
+      clock.advanceBy(20);
+      audioHarness.currentTimeSec = mediaMs / 1_000;
+    }
+
+    // 回復バースト: 映像 24 連続フレーム（先頭はキーフレーム、フレームあたり 20 ms ≈ 1x 時計）。
+    // 先頭の前方ドリフトは保持幅 + デッドゾーン超〜再アンカー閾値（1,500 ms）以下のデッドゾーン帯。
+    // 総投入は描画スロット（16）+ デコード前予算内に収まり、破棄は発生しない見込み。
+    const firstBurstPtsUs = (mediaMs + 33) * 1_000;
+    for (let i = 0; i < 24; i += 1) {
+      mediaMs += 33;
+      const key = i === 0;
+      controller.handleMediaFrame(
+        makeVideoFrame(1, mediaMs * 1_000, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+      );
+      clock.advanceBy(20);
+      audioHarness.currentTimeSec = mediaMs / 1_000;
+    }
+    expect(controller.getDropBreakdown().slot_evict).toBe(0);
+    // 前方ドリフト滞留はデコード前圧縮層に保持される（AC-21 予算内で破棄なし）。
+    expect(controller.getDropBreakdown().pre_decode).toBe(0);
+
+    // 先頭フレームは予定時刻に描画され、後続は 1x ペースで圧縮層から排出される。
+    // 描画窓中も音声供給を継続しマスタークロックを有効値へ保つ。音声コンテンツは
+    // ウォームアップ時系列（映像より 800 ms 後方の 1x 進行）へ連続させ、ジャンプによる
+    // 先頭フレームのオーバーシュートを起こさない。
+    let renderMs = mediaMs;
+    for (let i = 0; i < 75; i += 1) {
+      renderMs += 20;
+      controller.handleMediaFrame(makeAudioFrame(1, 620_000 + i * 20_000));
+      clock.advanceBy(20);
+      audioHarness.currentTimeSec = renderMs / 1_000;
+    }
+    expect(canvas.drawnTimestamps).toContain(firstBurstPtsUs);
+    expect(audioHarness.state).toBe("running");
+    expect(resetRequests).toBe(0);
+    controller.dispose();
+  };
+
+  it("仕様 04 AC-29 (30 fps): デッドゾーン帯で先頭フレームがスロット eviction されず予定時刻に描画される", async () => {
+    await runDeadZoneEpisode(30);
+  });
+
+  it("仕様 04 AC-29 (60 fps): デッドゾーン帯で先頭フレームがスロット eviction されず予定時刻に描画される", async () => {
+    await runDeadZoneEpisode(60);
+  });
+});
+
+describe("仕様 04 AC-30 映像停滞下の underrun 復帰剪定", () => {
+  it("仕様 04 AC-30: videoProgress が stale でクッション超バックログが滞留する LIVE 境界で、underrun 復帰はライブ端復帰基準点より古い過去バックログを破棄し旧位置 0 件剪定復帰とならない", async () => {
+    const clock = new FakeClock(20_000);
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const pruneEvents: Array<Record<string, unknown>> = [];
+    const pipeline = new AudioPlayerPipeline({
+      clock,
+      decoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        emitTelemetry: (
+          category: TelemetryCategory,
+          event: string,
+          data?: Record<string, unknown>,
+        ) => {
+          if (category === "audio" && event === "stale_drop") {
+            pruneEvents.push(data ?? {});
+          }
+        },
+      },
+    });
+    audioFactory.defaultFormat = "f32";
+    await pipeline.unlock();
+    expect(await pipeline.configure(SAMPLE_OPUS_HEAD, 1)).toBe(true);
+
+    // 初期再生: 音声 180 ms（9 × 20 ms）で SCHEDULED 遷移（初期クッション 160 ms）。
+    for (let i = 0; i < 9; i += 1) {
+      pipeline.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+    }
+    // 映像停滞: videoProgress を最終描画 PTS 100 ms で凍結し、以後更新しない。
+    pipeline.setVideoProgressPtsUs(100_000);
+    // 適応遅延 240 ms ラッチ（再バッファ窓 = 80 + 240 = 320 ms）。
+    pipeline.setAdaptiveDelayMs(240);
+
+    // 供給輻輳 300 ms 後、PTS 120..440 ms の旧バックログ（いずれも stale な
+    // videoProgress より新しい）が一括到着する。
+    audioHarness.currentTimeSec = 0.5;
+    for (let i = 0; i < 17; i += 1) {
+      pipeline.decode(new Uint8Array([0xfc]), 120_000 + i * 20_000, 1);
+    }
+
+    const pruneCount = pruneEvents.reduce((sum, d) => sum + Number(d.count ?? 0), 0);
+    // 修正前は stale 基準（videoProgress=100 ms）で先頭チャンクが即 break し 0 件剪定だった。
+    expect(pruneCount).toBeGreaterThanOrEqual(1);
+    // ライブ端近傍で再生が再開する（マスタークロック供給の継続）。
+    expect(pipeline.getPlaybackPtsUs()).not.toBeNull();
+    expect(audioHarness.state).toBe("running");
+    pipeline.dispose();
+  });
+});
+
+describe("仕様 08 AC-09 av_drift イベントのジッタ・停滞付帯診断", () => {
+  it("AC-09: av_drift イベント data に評価時点の adaptiveDelayMs / stallCushionMs / videoBuffering が含まれる", async () => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const telemetry = new ClientTelemetryReporter({ transport, clock });
+    telemetry.setEnabled(true);
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        onFrameRendered: () => {},
+        onDroppedFrames: () => {},
+        onDecoderError: () => {},
+        emitTelemetry: (
+          category: TelemetryCategory,
+          event: string,
+          data?: Record<string, unknown>,
+        ) => telemetry.record(category, event, data),
+        recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+          telemetry.recordThrottledSync(event, data),
+      },
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    for (let i = 0; i < 5; i += 1) {
+      const flags = i === 0 ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC;
+      controller.handleMediaFrame(makeVideoFrame(1, i * 33_333, flags));
+      clock.advanceBy(10);
+    }
+    audioFactory.defaultFormat = "f32";
+    for (let i = 0; i < 50; i += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+    }
+    audioHarness.currentTimeSec = 0.5;
+    clock.advanceBy(50);
+    // 音声クロックより 150 ms 超後方のフレームで DROP_LATE を経由し av_drift を発火させる。
+    controller.handleMediaFrame(makeVideoFrame(1, 200_000, VIDEO_FLAG.AVCC));
+    clock.advanceBy(1_000);
+
+    const telemetryFrames = transport.sentFrames.filter((f) => f[0] === 0x15);
+    expect(telemetryFrames.length).toBeGreaterThanOrEqual(1);
+    const batch = decodeTelemetryFrame(
+      telemetryFrames[telemetryFrames.length - 1] ?? new Uint8Array(0),
+    );
+    const avDrift = batch.events.find((e) => e.event === "av_drift");
+    expect(avDrift).toBeDefined();
+    const data = avDrift?.data as Record<string, unknown>;
+    expect(data).toHaveProperty("adaptiveDelayMs");
+    expect(data).toHaveProperty("stallCushionMs");
+    expect(data).toHaveProperty("videoBuffering");
+    expect(typeof data.adaptiveDelayMs).toBe("number");
+    expect(typeof data.stallCushionMs).toBe("number");
+    expect(typeof data.videoBuffering).toBe("boolean");
     controller.dispose();
   });
 });
