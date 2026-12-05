@@ -97,7 +97,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 - **お気に入りの編集・並び替え・ホーム変更**:
   - ドロワーの **「編集 / 管理」**（または HUD 右端の設定ボタン ➔ **「Webブラウザ」タブ**）から管理画面を開きます。
   - サイトの追加・編集・削除・上下の並び替え、**「ホームに設定」** の切り替え、**「初期プリセットに戻す」** が行えます。
-  - 設定内容はサーバー側（`data/config.json`）に保存されるため、スマホや PC から事前登録したお気に入りをそのまま車内で利用でき、コンテナ起動時の初期ページも「ホーム」に設定したサイトと連動します（環境変数 `BROWSER_URL` 未指定時）。
+  - 設定内容はサーバー側（`data/config.json`）に保存されるため、スマホや PC から事前登録したお気に入りをそのまま車内で利用でき、コンテナ起動時の初期ページも「ホーム」に設定したサイトと連動します。
 
 ### 3. Google / YouTube へのサインイン手順（文字入力方法）
 テスラ車載ブラウザでは、映像キャンバスを直接タップしても車載キーボードが起動しない仕様となっています。サインインや検索は以下の手順で行ってください：
@@ -189,7 +189,7 @@ Tesroid は低遅延・省リソースを実現するため、ハードウェア
 git clone https://github.com/RanasGenoa/Tesroid.git
 cd Tesroid
 
-# 2. 環境変数ファイルの作成（必要に応じてポートや初期URLを調整）
+# 2. 環境変数ファイルの作成（必要に応じてポート等を調整）
 cp .env.example .env
 
 # 3. コンテナイメージのローカルビルド & バックグラウンド起動
@@ -208,12 +208,7 @@ curl http://localhost:9001/api/health
 | 変数名 | デフォルト値 | 説明 |
 | :--- | :--- | :--- |
 | `TESROID_PORT` | `9001` | ホスト側に公開する HTTP / WebSocket ポート |
-| `BROWSER_URL` | `https://www.youtube.com` | 起動時に開く初期 URL |
-| `DISPLAY_WIDTH` | `1280` | 仮想ディスプレイ横解像度 |
-| `DISPLAY_HEIGHT` | `720` | 仮想ディスプレイ縦解像度 |
-| `FPS` | `30` | エンコードフレームレート (`30` または `60`) |
-| `VIDEO_BITRATE` | `1000k` | 初期映像ビットレート（車載 UI から動的に変更可能） |
-| `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: VAAPI 優先・不可時 `libx264` 自動フォールバック / `vaapi` / `software`） |
+| `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`） |
 | `VAAPI_DEVICE` | *(自動検出)* | 使用する VAAPI レンダーノード（未指定時は `/dev/dri/renderD*` を走査し Intel/AMD を優先選択、D3D12/`software` 時は空欄可） |
 | `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi` / `d3d12`） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動） |
