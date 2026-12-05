@@ -106,7 +106,10 @@ export class PlaybackController implements PlaybackControllerPort {
       },
       { clock: this.clock, decoderFactory: deps.videoDecoderFactory },
     );
-    this.preDecodeQueue = createPreDecodeSubsystem(this.videoDecoder, this.catchupQueue);
+    this.preDecodeQueue = createPreDecodeSubsystem(
+      this.videoDecoder,
+      () => this.getActiveQueue()?.getMetrics().count ?? 0,
+    );
     this.audioPlayer = createAudioSubsystem({
       clock: this.clock,
       decoderFactory: deps.audioDecoderFactory,

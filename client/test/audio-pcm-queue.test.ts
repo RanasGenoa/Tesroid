@@ -74,22 +74,22 @@ describe("AudioPcmQueue 純粋境界: dropStaleUpTo（仕様 04 AC-14 stale 一�
   });
 });
 
-describe("AudioPcmQueue 純粋境界: pruneBacklogKeepingCushion（仕様 04 §2.2 復帰剪定）", () => {
-  it("retainMs クッションを保ち、映像が未到達の未来断片は供給リードとして保持する", () => {
+describe("AudioPcmQueue 純粋境界: pruneBacklogKeepingCushion（仕様 04 §2.2 / AC-30 復帰剪定）", () => {
+  it("retainMs クッションを保ち、ライブ端復帰基準点より古い過去バックログのみを破棄する", () => {
     const queue = buildQueue([
       [0, 1_000_000],
       [1_000_000, 1_000_000],
       [2_000_000, 1_000_000],
       [3_000_000, 1_000_000],
     ]);
-    // videoProgress=2_500_000: head(pts<2.5M)のみ剪定候補、末尾は retainMs=1s クッションとして保持。
+    // 復帰基準点=2_500_000: head(pts<2.5M)のみ剪定候補、末尾は retainMs=1s クッションとして保持。
     const dropped = queue.pruneBacklogKeepingCushion(1_000, 2_500_000);
     expect(dropped).toBe(3);
     expect(queue.size()).toBe(1);
     expect(queue.totalDurationUs()).toBe(1_000_000);
   });
 
-  it("videoProgress=null（映像進行不明）でもクッション下限は割らない", () => {
+  it("基準点=null（基準点未知）でもクッション下限は割らない", () => {
     const queue = buildQueue([
       [0, 1_000_000],
       [1_000_000, 1_000_000],
@@ -98,6 +98,32 @@ describe("AudioPcmQueue 純粋境界: pruneBacklogKeepingCushion（仕様 04 §2
     expect(queue.pruneBacklogKeepingCushion(1_000, null)).toBe(1);
     expect(queue.size()).toBe(1);
     expect(queue.totalDurationUs()).toBe(1_000_000);
+  });
+
+  it("ライブ端復帰基準点（キュー終端）では基準点より古いバックログをクッション分まで破棄し終端断片は保持する", () => {
+    const queue = buildQueue([
+      [0, 20_000],
+      [20_000, 20_000],
+      [40_000, 20_000],
+      [60_000, 20_000],
+      [80_000, 20_000],
+      [100_000, 20_000],
+    ]);
+    // 基準点 = tailPtsUs()（ライブ端 100 ms）。クッション 80 ms 分まで先頭から破棄する。
+    const dropped = queue.pruneBacklogKeepingCushion(80, queue.tailPtsUs());
+    expect(dropped).toBe(2);
+    expect(queue.peekHead()?.ptsUs).toBe(40_000);
+    // 終端断片（供給リード）は保持される。
+    expect(queue.tailPtsUs()).toBe(100_000);
+  });
+
+  it("tailPtsUs は最新断片の開始 PTS を返し、空キューでは null", () => {
+    const queue = buildQueue([
+      [0, 1_000_000],
+      [2_000_000, 1_000_000],
+    ]);
+    expect(queue.tailPtsUs()).toBe(2_000_000);
+    expect(new AudioPcmQueue().tailPtsUs()).toBeNull();
   });
 });
 

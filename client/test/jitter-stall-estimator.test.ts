@@ -32,7 +32,7 @@ describe("仕様 04 §2.3 ジッタ・停滞推定の純粋境界（JitterStallE
 
     const targetMs = Math.min(C.adaptiveDelayMaxMs, Math.max(C.adaptiveDelayMinMs, 151 - 33));
     expect(targetMs).toBeGreaterThan(C.adaptiveRiseMaxMsPerFrame);
-    // 瞬時に目标へ飛ばず、1 フレーム分の上限分だけしか上昇しない。
+    // 瞬時に目標へ飛ばず、1 フレーム分の上限分だけしか上昇しない。
     expect(est.getState().adaptiveDelayMs).toBe(C.adaptiveRiseMaxMsPerFrame);
     expect(est.getState().adaptiveDelayMs).toBeLessThan(targetMs);
   });
@@ -88,5 +88,88 @@ describe("仕様 04 §2.3 ジッタ・停滞推定の純粋境界（JitterStallE
       stallCushionMs: C.stallCushionMinMs,
       isBuffering: false,
     });
+  });
+});
+
+describe("仕様 04 AC-31 停滞・適応遅延の回復解除", () => {
+  it("RTT スパイク回復後、直近サブ窓の健康判定が有界時間で停滞ラッチとキュー枯渇 HOLD を解除する", () => {
+    const est = new JitterStallEstimator();
+    // 健康な RTT 履歴 20 サンプル（30 ms）。
+    for (let i = 0; i < 20; i += 1) {
+      est.recordRtt(30);
+    }
+    // RTT スパイク 4 サンプル（400 ms）→ 履歴窓散布 ≥ 閾値で転送遅延増大と判定される。
+    for (let i = 0; i < 4; i += 1) {
+      est.recordRtt(400);
+    }
+    est.recordArrival(0, true);
+    est.recordArrival(150, true); // 区間 150 ms ≥ 120 かつ増大判定 → 停滞発動
+    expect(est.getState().stallCushionMs).toBe(C.stallCushionMinMs);
+    est.notifyVideoQueueEmpty(160, true);
+    // 実停滞時の保護: 停滞ラッチ中は静止画ガードを素通りしキュー枯渇がバッファリングになる。
+    expect(est.getState().isBuffering).toBe(true);
+
+    // 回復: 健康 RTT と静穏到着を交互に投入する。直近サブ窓に古いスパイクが残る間は
+    // ラッチは解除されない（有界ではあるが即時ではない）。
+    let t = 160;
+    for (let i = 0; i < 4; i += 1) {
+      t += 33;
+      est.recordArrival(t, true);
+      est.recordRtt(30);
+    }
+    est.notifyVideoQueueEmpty(t + 1, true);
+    expect(est.getState().isBuffering).toBe(true);
+
+    // さらに健康サンプル 6 件（スパイク後計 10 ≥ サブ窓 8）で直近サブ窓がすべて健康になる。
+    // 解除までのサンプル数は履歴窓全長（60）より短く、有界時間を満たす。
+    for (let i = 0; i < 6; i += 1) {
+      t += 33;
+      est.recordArrival(t, true);
+      est.recordRtt(30);
+    }
+    // 回復後のキュー枯渇は音声 HOLD を誘発しない（静止画ガードが有効）。
+    est.notifyVideoQueueEmpty(t + 1, true);
+    expect(est.getState().isBuffering).toBe(false);
+
+    // 適応遅延は健康基準へ減衰する（静穏到着の継続で目標 0 へ向けて下がる）。
+    const adaptiveBeforeDecay = est.getState().adaptiveDelayMs;
+    for (let i = 0; i < 60; i += 1) {
+      t += 33;
+      est.recordArrival(t, true);
+      est.recordRtt(30);
+    }
+    expect(est.getState().adaptiveDelayMs).toBeLessThan(adaptiveBeforeDecay);
+    // 停滞クッションも減衰が始まる（ラッチ解除の観測可能な後続状態）。
+    expect(est.getState().stallCushionMs).toBeLessThan(C.stallCushionMinMs);
+  });
+
+  it("実停滞時の保護は維持される: 直近 RTT が不健康な間、停滞ラッチとバッファリングは回復追従で解除されない", () => {
+    const est = new JitterStallEstimator();
+    for (let i = 0; i < 10; i += 1) {
+      est.recordRtt(30);
+    }
+    // 継続スパイク: 直近サブ窓もすべて不健康。
+    for (let i = 0; i < 12; i += 1) {
+      est.recordRtt(400);
+    }
+    est.recordArrival(0, false);
+    est.recordArrival(200, false); // 区間 ≥ 120 かつ音声非稼働 → 停滞発動
+    expect(est.getState().stallCushionMs).toBe(C.stallCushionMinMs);
+    est.notifyVideoQueueEmpty(210, false);
+    expect(est.getState().isBuffering).toBe(true);
+
+    // 停滞到着が継続するとクッションは段階上昇し、バッファリングは解除されない。
+    let t = 210;
+    for (let i = 0; i < 6; i += 1) {
+      t += 150;
+      est.recordArrival(t, false);
+      est.recordRtt(400);
+    }
+    expect(est.getState().stallCushionMs).toBeGreaterThan(C.stallCushionMinMs);
+    // 古い hold は 450 ms の満了で解除されるが、停滞が継続する限り次のキュー枯渇で
+    // 改めてバッファリングが再発動する（実停滞時の保護維持）。
+    est.notifyVideoQueueEmpty(t + 1, false);
+    est.notifyVideoQueueEmpty(t + 2, false);
+    expect(est.getState().isBuffering).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import {
   assertNever,
   CATCHUP_FLOW_CONSTANTS,
   calculateClientAccumulateMaxDepthMs,
+  LIVE_FLOW_CONSTANTS,
   selectQueueKind,
 } from "@tesroid/shared";
 import type { LiveJumpResult } from "./frame-queues.js";
@@ -28,7 +29,7 @@ export interface PreDecodeFeedPort {
 
 // 視聴状態セレクタから呼び出し側が導出する投入方針 VO。集約は StreamingState を読まない（docs/domain/client-media.md §集約）。
 export type PreDecodePolicy =
-  | { mode: "live_bound"; limitFrames: number }
+  | { mode: "live_bound"; limitFrames: number; slotFrames: number }
   | { mode: "accumulate"; maxBytes: number; maxDepthMs: number; slotFrames: number };
 
 // 方針 VO は視聴状態セレクタからのみ導出する（集約は StreamingState を読まない）。intake と同期ステップの
@@ -46,6 +47,7 @@ export function derivePreDecodePolicy(k: PlaybackRuntimeKernel): PreDecodePolicy
   return {
     mode: "live_bound",
     limitFrames: k.videoDecoder().getMaxQueueLimit(k.targetFps()),
+    slotFrames: LIVE_FLOW_CONSTANTS.renderSlotMaxFrames,
   };
 }
 
@@ -106,17 +108,18 @@ export class PreDecodePacketQueue {
     return assertNever(policy);
   }
 
-  // 投入は呼び出し側が導出した方針 VO に従う（集約は視聴状態を保持しない）。live_bound は
-  // 総投入深度（滞留 + decodeQueueSize）上限まで、accumulate は描画スロットの空きへ順次
-  //（連続頭出しで参照連鎖＝GOP 境界整合は保たれる）。
+  // 投入は呼び出し側が導出した方針 VO に従う（集約は視聴状態を保持しない）。
+  // live_bound: レンダーパイプライン総深度（in-flight + 描画スロット）は、スロット満杯
+  // （デコーダ未排出出力を含む）の間は投入を停止する。前方ドリフト滞留はデコード前圧縮層
+  // に残り、描画待機中の先頭フレームが push 超過 eviction で破棄されない（仕様 04 §2.1 / AC-29）。
+  // 総投入深度上限（滞留 + decodeQueueSize、AC-21）は受理層の decideLiveIntake が別途判定する。
+  // accumulate: 描画スロットの空きへ順次投入（連続頭出しで参照連鎖＝GOP 境界整合は保たれる）。
   planFeeds(policy: PreDecodePolicy): void {
     while (this.packets.length > 0) {
-      const occupied =
-        policy.mode === "live_bound"
-          ? this.feedPort.decodeQueueSize()
-          : this.feedPort.decodeQueueSize() + this.feedPort.renderSlotOccupancy();
-      const capacity = policy.mode === "live_bound" ? policy.limitFrames : policy.slotFrames;
-      if (occupied >= capacity) {
+      const inFlight = this.feedPort.decodeQueueSize();
+      const slotFull = inFlight + this.feedPort.renderSlotOccupancy() >= policy.slotFrames;
+      const feedBudgetExhausted = policy.mode === "live_bound" && inFlight >= policy.limitFrames;
+      if (slotFull || feedBudgetExhausted) {
         return;
       }
       const head = this.packets[0];

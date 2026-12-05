@@ -283,6 +283,8 @@ export class AudioPlaybackScheduler {
    * 一次防御の剪定（LIVE_BOUND の underrun 復帰時のみ）。クッション超に滞留した過去
    * backlog を破棄し再生位置をライブ端近傍へ戻す。これをしないと音声クロックが音切れ
    * 時間分だけ恒久的に遅れ続け avDrift が単調蓄積する。
+   * 基準点はライブ端（このキューの終端）であり、最終描画映像 PTS に束縛されない
+   * （映像停滞中は stale 化し剪定が 0 件に固定されるため、仕様 04 §2.2 / AC-30）。
    * 通常再生中（SCHEDULED）の ≤1.5 s ジッタ無破棄保証（AC-14）は stop 済み経路のため影響しない。
    */
   private pruneBacklogOnRecovery(): void {
@@ -293,7 +295,7 @@ export class AudioPlaybackScheduler {
     if (retainMs === null) {
       return;
     }
-    const droppedCount = this.queue.pruneBacklogKeepingCushion(retainMs, this.ctx.videoProgress());
+    const droppedCount = this.queue.pruneBacklogKeepingCushion(retainMs, this.queue.tailPtsUs());
     if (droppedCount > 0) {
       this.ctx.emitTelemetry("stale_drop", {
         count: droppedCount,

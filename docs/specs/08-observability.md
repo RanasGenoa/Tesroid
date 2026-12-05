@@ -29,7 +29,7 @@
   - 既定は **無効（OFF）** とし、有効/無効フラグはサーバー設定に一元保存する（`localStorage` 不使用）。無効時はイベント記録・コンソールフック・フラッシュを行わずゼロオーバーヘッドとする。
   - 有効化時は `1,000 ms` 周期（キュー上限 `500` 件）で WS `0x15` チャンネルへ送信し、`console.warn` / `console.error` も再帰ガードおよび循環参照安全なシリアライズ付きで記録する。無効化時は停止前に最終イベント（`telemetry_disabled`）をフラッシュする。
   - 高頻度の同期微調整イベントは `500 ms` スロットル＋抑止件数カウンタで記録量を抑制する。
-  - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、および破棄内訳 `drops` を読み取り専用の付帯診断として含む。付帯診断は制御経路へ一切影響しない。
+  - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、破棄内訳 `drops`、および評価時点のジッタ・停滞状態（`adaptiveDelayMs` / `stallCushionMs` / `videoBuffering`）を読み取り専用の付帯診断として含む。付帯診断は制御経路へ一切影響しない。
   - クライアントの破棄計上は、既存の総計契約（`droppedFrames`）を不変に保ったまま、排他的な理由別内訳（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）を保持する。理由別カウンタの合計は常に総計と一致しなければならない。
 - **サーバー永続化 & ローテーション**:
   - セッション開始時はメモリ上で一意なセッション ID（`session-YYYYMMDD-HHMMSS-<ランダム>`）を発行するのみとし、**最初のイベントが実際に到着するまでディスク I/O を行わない（遅延ファイル作成）**。
@@ -110,6 +110,10 @@
   - **Given** テレメトリを有効化したクライアント
   - **When** A/V ドリフトが検出閾値（150 ms）を超えて `av_drift` を発火させる
   - **Then** イベント data に `signedDriftMs` のほか `action`・`streamingKind`・`slotCount`・`preDecodeCount`・`decodeQueueSize`・`sinceLastRenderMs`・`plannedLeadMs`・`drops` が含まれる。
+- **AC-09 (av_drift イベントのジッタ・停滞付帯診断)**:
+  - **Given** テレメトリを有効化したクライアント
+  - **When** A/V ドリフトが検出閾値（150 ms）を超えて `av_drift` を発火させる
+  - **Then** イベント data に評価時点のジッタ・停滞状態 `adaptiveDelayMs`・`stallCushionMs`・`videoBuffering` が含まれ、制御経路へ影響しない。
 
 ---
 
