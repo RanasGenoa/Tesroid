@@ -31,7 +31,8 @@ export type AudioClockEvent =
       readonly packetsInChunk: number;
       readonly packetIndexInChunk: number;
       // 到着時点のマスター PTS（EncoderTimeline.peekMasterPtsUs()。非破壊）。
-      readonly masterPtsUs: bigint;
+      // 映像初フレーム前（マスタークロック未開始）は null。その間は張らない（仕様 05 §2.1）。
+      readonly masterPtsUs: bigint | null;
     }
   | { readonly type: "RESET" };
 
@@ -48,8 +49,21 @@ function assertNever(value: never): never {
   throw new Error(`unreachable audio clock event: ${String(value)}`);
 }
 
+type ArrivedWithMaster = AudioClockEvent & {
+  type: "AUDIO_PACKET_ARRIVED";
+  masterPtsUs: bigint;
+};
+
 // チャンク末尾パケットが masterPtsUs と一致するよう逆算して張る（Ogg ページ内フレーム数分の手ズレをゼロ化）。
-function anchorPtsUs(event: Extract<AudioClockEvent, { type: "AUDIO_PACKET_ARRIVED" }>): bigint {
+// 映像初フレーム直後のアンカーは 0n を下回り得るため下限を 0n とする（負 PTS は UInt64BE 出力で不正）。
+function anchorPtsUs(event: ArrivedWithMaster): bigint {
+  const behind = BigInt(event.packetsInChunk - 1 - event.packetIndexInChunk);
+  const ptsUs = event.masterPtsUs - behind * AUDIO_CLOCK_CONSTANTS.frameDurationUs;
+  return ptsUs < 0n ? 0n : ptsUs;
+}
+
+// パケット実際の取り込み時刻に対応するマスター PTS（チャンク末尾基準の逆算）。
+function expectedMasterPtsUs(event: ArrivedWithMaster): bigint {
   const behind = BigInt(event.packetsInChunk - 1 - event.packetIndexInChunk);
   return event.masterPtsUs - behind * AUDIO_CLOCK_CONSTANTS.frameDurationUs;
 }
@@ -67,15 +81,12 @@ function clampSlew(value: number): number {
 
 function trackPacket(
   state: Extract<AudioClockState, { kind: "TRACKING" }>,
-  event: Extract<AudioClockEvent, { type: "AUDIO_PACKET_ARRIVED" }>,
+  event: ArrivedWithMaster,
 ): AudioClockTransition {
   const nominal = state.lastPtsUs + AUDIO_CLOCK_CONSTANTS.frameDurationUs;
-  const rawLeadUs = Number(nominal - event.masterPtsUs);
-  // 負方向（供給が遅延＝サンプル取りこぼし）は即時追従、正方向（単発到着スパイク）は減速追従で誤補正を防ぐ。
-  const smoothedLeadUs =
-    rawLeadUs < state.smoothedLeadUs
-      ? rawLeadUs
-      : state.smoothedLeadUs + 0.02 * (rawLeadUs - state.smoothedLeadUs);
+  // 単発の到着ジッタは対称平滑化（α=0.02）で deadband 未満に減衰し、持続的な時計漂移のみが越える。
+  const rawLeadUs = Number(nominal - expectedMasterPtsUs(event));
+  const smoothedLeadUs = state.smoothedLeadUs + 0.02 * (rawLeadUs - state.smoothedLeadUs);
 
   let correctionUs = 0;
   if (Math.abs(smoothedLeadUs) > AUDIO_CLOCK_CONSTANTS.leadDeadbandUs) {
@@ -99,36 +110,43 @@ export function transitionAudioClock(
     return { state: { kind: "UNANCHORED" }, effect: null };
   }
 
+  // マスタークロック（映像 PTS 基準）未開始の間は張らない。映像と同じ基準時刻で開始させるため
+  // 全パケットを起動バックログとして破棄する（仕様 05 §2.1）。
+  if (event.masterPtsUs === null) {
+    return { state, effect: { type: "DROP_STARTUP_BACKLOG_PACKET" } };
+  }
+  const arrived: ArrivedWithMaster = { ...event, masterPtsUs: event.masterPtsUs };
+
   switch (state.kind) {
     case "UNANCHORED": {
-      if (event.packetsInChunk >= AUDIO_CLOCK_CONSTANTS.drainBurstMinPackets) {
+      if (arrived.packetsInChunk >= AUDIO_CLOCK_CONSTANTS.drainBurstMinPackets) {
         return {
           state: { kind: "DRAINING", drainedPackets: 1 },
           effect: { type: "DROP_STARTUP_BACKLOG_PACKET" },
         };
       }
-      const ptsUs = anchorPtsUs(event);
+      const ptsUs = anchorPtsUs(arrived);
       return {
         state: { kind: "TRACKING", lastPtsUs: ptsUs, smoothedLeadUs: 0 },
         effect: { type: "EMIT_AUDIO_PACKET", ptsUs },
       };
     }
     case "DRAINING": {
-      const inBurst = event.packetsInChunk >= AUDIO_CLOCK_CONSTANTS.drainBurstMinPackets;
+      const inBurst = arrived.packetsInChunk >= AUDIO_CLOCK_CONSTANTS.drainBurstMinPackets;
       if (inBurst && state.drainedPackets < AUDIO_CLOCK_CONSTANTS.drainMaxPackets) {
         return {
           state: { kind: "DRAINING", drainedPackets: state.drainedPackets + 1 },
           effect: { type: "DROP_STARTUP_BACKLOG_PACKET" },
         };
       }
-      const ptsUs = anchorPtsUs(event);
+      const ptsUs = anchorPtsUs(arrived);
       return {
         state: { kind: "TRACKING", lastPtsUs: ptsUs, smoothedLeadUs: 0 },
         effect: { type: "EMIT_AUDIO_PACKET", ptsUs },
       };
     }
     case "TRACKING":
-      return trackPacket(state, event);
+      return trackPacket(state, arrived);
     default:
       return assertNever(state);
   }

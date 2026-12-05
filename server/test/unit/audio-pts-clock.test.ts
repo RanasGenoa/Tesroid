@@ -10,12 +10,12 @@ import { FakeClock } from "../helpers/fakes.js";
 
 const FRAME_US = AUDIO_CLOCK_CONSTANTS.frameDurationUs;
 
-function arrived(packetsInChunk: number, packetIndexInChunk: number, masterPtsUs: number) {
+function arrived(packetsInChunk: number, packetIndexInChunk: number, masterPtsUs: number | null) {
   return {
     type: "AUDIO_PACKET_ARRIVED" as const,
     packetsInChunk,
     packetIndexInChunk,
-    masterPtsUs: BigInt(masterPtsUs),
+    masterPtsUs: masterPtsUs === null ? null : BigInt(masterPtsUs),
   };
 }
 
@@ -76,6 +76,32 @@ describe("Spec 05 AC-09 起動時バーストバックログのドレインと�
     }
   });
 
+  it("AC-09: マスタークロック未開始（peek=null）の到着は全破棄でアンカーを張らず、映像初フレーム以降に正常張する", () => {
+    let state: AudioClockState = initialAudioClockState();
+    for (let i = 0; i < 10; i += 1) {
+      const t = transitionAudioClock(state, arrived(i % 2 === 0 ? 1 : 5, 0, null));
+      state = t.state;
+      expect(t.effect).toEqual({ type: "DROP_STARTUP_BACKLOG_PACKET" });
+      expect(state.kind).toBe("UNANCHORED");
+    }
+    const t = transitionAudioClock(state, arrived(1, 0, 40_000));
+    state = t.state;
+    expect(t.effect).toEqual({ type: "EMIT_AUDIO_PACKET", ptsUs: 40_000n });
+    expect(state.kind).toBe("TRACKING");
+  });
+
+  it("AC-09: 初フレーム直後の逆算アンカーは 0n を下限とし、負の PTS を出力しない", () => {
+    const state = initialAudioClockState();
+    const t = transitionAudioClock(state, arrived(3, 0, 10_000));
+    expect(t.effect).toEqual({ type: "EMIT_AUDIO_PACKET", ptsUs: 0n });
+
+    const next = transitionAudioClock(t.state, arrived(3, 2, 50_000));
+    expect(next.effect?.type).toBe("EMIT_AUDIO_PACKET");
+    if (next.effect?.type === "EMIT_AUDIO_PACKET") {
+      expect(next.effect.ptsUs).toBeGreaterThan(0n);
+    }
+  });
+
   it("AC-09: RESET は全状態から UNANCHORED へ戻り、チャンク内最終パケットがマスター時刻と一致するよう逆算アンカーする", () => {
     let state: AudioClockState = initialAudioClockState();
     const start = transitionAudioClock(state, arrived(1, 0, 100_000));
@@ -112,8 +138,8 @@ describe("Spec 05 AC-10 サンプル数時計の閉ループ微小校正と単�
         maxLeadUs = Math.max(maxLeadUs, lead);
       }
     }
-    // 校正ループの追従遅延による微小な越境（<1ms）を許容し、発散しないことを検証する。
-    expect(maxLeadUs).toBeLessThanOrEqual(AUDIO_CLOCK_CONSTANTS.leadDeadbandUs + 1_000);
+    // 対称平滑化フィルタの追従遅延による微小な越境（<5ms）を許容し、発散しないことを検証する。
+    expect(maxLeadUs).toBeLessThanOrEqual(AUDIO_CLOCK_CONSTANTS.leadDeadbandUs + 5_000);
 
     // 直前パケットの補正量は nominal との差分で評価し上限を超えない。
     const masterFinal = Math.round(((totalPackets - 1) * 20_000) / (1 + ppm / 1_000_000));
@@ -129,32 +155,59 @@ describe("Spec 05 AC-10 サンプル数時計の閉ループ微小校正と単�
     );
   });
 
-  it("AC-10: 単発の +80ms 到着遅延スパイク後もPTS 狭義単調を保ち、スルーレート上限で deadband へ復帰する", () => {
+  it("AC-10: 単発の +80ms 到着遅延スパイクは補正を生まず、PTS 増分はフレーム長と正確に一致し続ける", () => {
     let state = initialAudioClockState();
     let lastPtsUs = -1n;
     const base = 0;
     for (let i = 0; i < 500; i += 1) {
       const spikeMs = i === 250 ? 80 : 0;
       const masterUs = base + i * 20_000 + spikeMs * 1_000;
+      const stateBefore = state as Extract<AudioClockState, { kind: "TRACKING" }>;
       const t = transitionAudioClock(state, arrived(1, 0, masterUs));
       state = t.state;
       if (t.effect?.type !== "EMIT_AUDIO_PACKET") {
         throw new Error("unexpected drop");
       }
       expect(t.effect.ptsUs).toBeGreaterThan(lastPtsUs);
+      // スパイク直後の 30 パケットで補正（nominal からの乖離）が発生しないことを検証する。
+      if (i > 250 && i <= 280) {
+        expect(t.effect.ptsUs).toBe(stateBefore.lastPtsUs + FRAME_US);
+      }
       lastPtsUs = t.effect.ptsUs;
     }
-    // スパイク後の追従は ±50us/pkt 上限で、最終的に lead は deadband 内へ収束する。
-    const finalMaster = base + 600 * 20_000;
-    let stateFinal = state as Extract<AudioClockState, { kind: "TRACKING" }>;
-    for (let i = 501; i <= 600; i += 1) {
-      const t = transitionAudioClock(stateFinal, arrived(1, 0, base + i * 20_000));
-      stateFinal = t.state as Extract<AudioClockState, { kind: "TRACKING" }>;
-    }
-    const nominal = Number(stateFinal.lastPtsUs);
-    expect(Math.abs(nominal - finalMaster)).toBeLessThanOrEqual(
-      AUDIO_CLOCK_CONSTANTS.leadDeadbandUs + AUDIO_CLOCK_CONSTANTS.maxSlewUsPerPacket,
+    // 対称平滑化によりスパイク由来の drift 補正は生じず、lead は deadband 内に留まる。
+    const finalMaster = base + 499 * 20_000;
+    const stateFinal = state as Extract<AudioClockState, { kind: "TRACKING" }>;
+    expect(Math.abs(Number(stateFinal.lastPtsUs) - finalMaster)).toBeLessThanOrEqual(
+      AUDIO_CLOCK_CONSTANTS.leadDeadbandUs,
     );
+  });
+
+  it("AC-10: 定刻到着の 3 パケット結合チャンクでは期待マスター逆算により誤補正が生じない", () => {
+    let state = initialAudioClockState();
+    const first = transitionAudioClock(state, arrived(1, 0, 1_000_000));
+    state = first.state;
+    expect(first.effect?.type).toBe("EMIT_AUDIO_PACKET");
+
+    let lastPtsUs = (first.effect as { type: "EMIT_AUDIO_PACKET"; ptsUs: bigint }).ptsUs;
+    for (let chunk = 0; chunk < 50; chunk += 1) {
+      // 直前チャンク末尾の取り込みは 1_000_000。本チャンク 3 パケットは 1_020_000〜1_060_000 で取り込まれる。
+      const chunkEndMaster = 1_060_000 + chunk * 60_000;
+      for (let i = 0; i < 3; i += 1) {
+        const stateAt = state as Extract<AudioClockState, { kind: "TRACKING" }>;
+        const t = transitionAudioClock(state, arrived(3, i, chunkEndMaster));
+        state = t.state;
+        if (t.effect?.type !== "EMIT_AUDIO_PACKET") {
+          throw new Error("unexpected drop");
+        }
+        // 誤補正がなければ PTS はフレーム長の厳密等差数列（+20ms）で進む。
+        expect(t.effect.ptsUs).toBe(stateAt.lastPtsUs + FRAME_US);
+        lastPtsUs = t.effect.ptsUs;
+      }
+    }
+    const stateFinal = state as Extract<AudioClockState, { kind: "TRACKING" }>;
+    expect(stateFinal.smoothedLeadUs).toBeCloseTo(0, 6);
+    expect(lastPtsUs).toBe(1_000_000n + 150n * FRAME_US);
   });
 });
 
@@ -188,12 +241,14 @@ describe("Spec 05 AC-11 peekMasterPtsUs の非破壊性", () => {
     expect(timeline.peekMasterPtsUs()).toBeGreaterThanOrEqual(0n);
   });
 
-  it("AC-11: マスタークロック未開始の peekMasterPtsUs は 0 を返し、初期化副作用を持たない", () => {
+  it("AC-11: マスタークロック未開始の peekMasterPtsUs は null を返し、初期化副作用を持たない", () => {
     const clock = new FakeClock();
     clock.setMonotonicMs(5_000);
     const timeline = new EncoderTimeline(clock);
-    expect(timeline.peekMasterPtsUs()).toBe(0n);
+    expect(timeline.peekMasterPtsUs()).toBeNull();
     clock.setMonotonicMs(6_000);
-    expect(timeline.peekMasterPtsUs()).toBe(0n);
+    expect(timeline.peekMasterPtsUs()).toBeNull();
+    // 未開始の peek はマスタークロックを初期化しない: 初フレームの compute はその時点基準で始まる。
+    expect(timeline.computeMasterPtsUs()).toBe(0n);
   });
 });

@@ -26,8 +26,7 @@ export interface AudioProcessDeps {
 
 export interface AudioTimelineView {
   currentEpoch(): number;
-  computeMasterPtsUs(): bigint;
-  peekMasterPtsUs(): bigint;
+  peekMasterPtsUs(): bigint | null;
 }
 
 export interface AudioContext {
