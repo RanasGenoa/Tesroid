@@ -53,6 +53,21 @@ export class EncoderTimeline {
     this.timelineCompMs = 0;
   }
 
+  // 音声 PTS 採番・診断用の読み取り専用マスター PTS。lastVideoPtsUs を更新せず、
+  // computeMasterPtsUs() の単調床や映像 PTS 採番へ副作用を与えない（仕様 05 AC-11）。
+  // マスタークロック未開始（映像初フレーム前）は null を返す。音声はこの間アンカーを張らない。
+  peekMasterPtsUs(): bigint | null {
+    if (this.masterClockStartMs === null) {
+      return null;
+    }
+    const elapsedMs = Math.max(
+      0,
+      this.clock.monotonicMs() - this.masterClockStartMs - this.timelineCompMs,
+    );
+    const ptsUs = BigInt(Math.round(elapsedMs * 1_000));
+    return ptsUs < this.lastVideoPtsUs ? this.lastVideoPtsUs : ptsUs;
+  }
+
   computeMasterPtsUs(): bigint {
     if (this.masterClockStartMs === null) {
       this.masterClockStartMs = this.clock.monotonicMs();

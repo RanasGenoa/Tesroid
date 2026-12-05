@@ -184,6 +184,10 @@ export function buildAudioFfmpegArgs(input: AudioEncodeArgsInput): readonly stri
     "20",
     "-flush_packets",
     "1",
+    // Ogg muxer 既定 page_duration=1s は初包ラッチ時点の最大 1s 滞留を全 PTS に定数オフセットとして
+    // 焼き込む（実測 content skew 支配因）。20ms ごとにページを確定し出口滞留を根絶する。
+    "-page_duration",
+    "20000",
     "-f",
     "ogg",
     "pipe:1",
