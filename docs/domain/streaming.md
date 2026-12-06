@@ -50,8 +50,8 @@
 | `SESSION_ACTIVATED` | event | `coordinator.handleWsAuthMessage` → `handleSessionActivated`、`power.onPowerActive` | `streamEpoch`, `resumeCatchup?: { targetBufferMs, resumePtsUs }` | `StreamingController` | 済み（shared streaming-fsm） |
 | `USER_INTERACTION` | event | `coordinator.runInteractiveAction` → `handleUserInteraction`、`power.onPowerHoldExited("INTERACTION")` | `atMs`, `newStreamEpoch` | `StreamingController` | 済み。遷移が `REQUEST_POWER_RESUME` / `ADVANCE_EPOCH_AND_RESET` を宣言し、外部実行は `StreamingLifecyclePort` 経由 |
 | `INTERACTION_TIMEOUT` | event | `StreamingController.armInteractionTimer`（`Clock`） | なし | `StreamingController` | 済み |
-| `CATCHUP_DRAINED` | event | `CatchupPacer.onDrained` コールバック | なし | `StreamingController` | 済み |
-| `SOCKET_CONGESTED` | event | `SocketLiveHysteresis.evaluatePacket` の `congestionTriggered` | なし | `StreamingController` | 済み（`LIVE`/`INTERACTIVE` では `ENTER_LIVE_HYSTERESIS` 宣言のみで自己遷移しない） |
+| `CATCHUP_DRAINED` | event | `CatchupPacer.onDrained` コールバック（`targetBufferMs === 0` 時のみ発火。`targetBufferMs > 0` では pacer は武装維持で発火しない） | なし | `StreamingController` | 済み（仕様 03 AC-23 / AC-24） |
+| `SOCKET_CONGESTED` | event | `SocketLiveHysteresis.evaluatePacket` の `congestionTriggered`（`IngestRouter` が settings の `targetBufferMs` とプライマリ確認済み PTS を添えて投入） | `targetBufferMs`, `resumePtsUs: number \| null` | `StreamingController` | 済み（`LIVE` かつ `targetBufferMs > 0` かつ `resumePtsUs` 既知で `BROADCAST_STATE` + `START_CATCHUP_PACER` をこの順で宣言する `CATCHUP` 遷移（先頭から順次実行: ブロードキャストが先）。それ以外は `ENTER_LIVE_HYSTERESIS` 宣言のみ。`INTERACTIVE` では従来どおり自己遷移しない。仕様 03 §2.3/§2.4 / AC-25・AC-26） |
 | `HOLD_THRESHOLD_REACHED` | event | `power.onPowerHoldEntered`（`requestBufferHold` 要求後の電源側コミット） | `atMs` | `StreamingController` | 済み |
 | `HOLD_DRAINED` | event | `power.onPowerHoldExited`（`reason === "DRAINED"`） | `newStreamEpoch` | `StreamingController` | 済み |
 | `POWER_SLEEP` | event | `power.onPowerSleep` | なし | `StreamingController` | 済み |
@@ -78,7 +78,7 @@
 - 不変条件（常に真でなければならない制約）:
 1. 状態は `StreamingState` 排他的判別ユニオンただ 1 つで保持し、独立 boolean フラグ（`isLive` 等）での状態表現を禁止する。書き込みは `commitTransition` → `transitionStreamingState` のみで、返却 `effects` は `assertNever` 網羅のシェルで実行する（仕様 03 §2.2 / AC-06）。
 2. 世代隔離: メディア投入・プライマリフィードバックは `isCurrentStreamEpoch(packetEpoch, state.streamEpoch)` 不一致で即時破棄する。`streamEpoch` が変わった遷移では `lastClientBuffers = null` と `session.clearPrimaryFeedback()` で基準点を即 `null` へリセットする（仕様 03 AC-01 / AC-09）。
-3. `LIVE` 配信中のソケット輻輳で `CATCHUP` へ遷移しない。`SOCKET_CONGESTED` は `LIVE` / `INTERACTIVE` で `nextState = state`・`ENTER_LIVE_HYSTERESIS` 宣言のみ（仕様 03 §2.3 / AC-11）。
+3. ソケット輻輳の責務境界: `INTERACTIVE` および `targetBufferMs === 0` のプライマリでは `SOCKET_CONGESTED` が `nextState = state`・`ENTER_LIVE_HYSTERESIS` 宣言のみを行い（GOP スキップで低遅延維持）、`targetBufferMs > 0` の `LIVE` プライマリかつ `resumePtsUs` 既知では `streamEpoch` を進めずに `CATCHUP` へ遷移して `BROADCAST_STATE` + `START_CATCHUP_PACER` をこの順で宣言する（タイムシフト移行。効果は先頭から順次実行され、ブロードキャストが先。不変条件 13）。`SECONDARY_STREAMING` は本イベントを commit しない（ヒステリシスは per-socket・不変条件 4。仕様 03 §2.3 / AC-11・AC-25・AC-26）。
 4. バックプレッシャーは接続単位で完全独立: `SessionConnectionId` ごとに `SocketLiveHysteresis` を保持し、セカンダリの輻輳・遅延・切断はプライマリ送出とエンコーダ稼働へ波及しない。`SECONDARY_STREAMING` へは映像（CONFIG 含む）のみ送り、音声パケットは送らない（`ingestEncodedPacket` の二次配信ループは `mediaType === "video"` のときのみ実行。仕様 03 AC-02、architecture §2.2-2）。
 5. LIVE ヒステリシス水位はビットレート連動式の唯一正典: 高水位 = `clamp(round(bps / 8 × 3.0), 512 KiB, 1536 KiB)`、低水位 = `max(96 KiB, round(高水位 × 0.2))`（`calculateLiveWatermarks`）。復帰は残量が低水位以下 **かつ** 新 IDR キーフレーム到達時のみ。音声は GOP ドロップ対象外で `bufferedAmount <= 2 MiB`（`LIVE_HYSTERESIS_BOUNDS.audioMaxBufferedBytes`）で送信。注記: 現行正典（仕様 03 §2.3・`shared/src/geometry/watermarks.ts`）に「固定 768 KiB / 128 KiB」は存在せず、`healthySocketGuardBytes = 128 KiB` は CATCHUP リンク認識の別ガードであり混用しない。
 6. `BUFFER_HOLD` 発動・解除閾値は固定: 未消費占有率（`calculateBufferHoldOccupancy`、唯一基準点 = 現世代プライマリ/`ACTING_PRIMARY` 確認済み PTS。セカンダリ位置を計算に入れない）が `BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio`（0.85）以上で `requestBufferHold()`、`resumeOccupancyRatio`（0.1）以下かつプライマリ存在で `requestExitBufferHold("DRAINED")`（仕様 03 §2.4 / AC-09・AC-10）。
@@ -87,6 +87,8 @@
 9. `CATCHUP` キュー破棄は世代更新と原子的: `USER_INTERACTION` / `STREAM_RESET` 遷移では `FLUSH_CATCHUP_QUEUE` と `ADVANCE_EPOCH_AND_RESET` が対で宣言され、`catchupPacer.flush()` と `clearBufferAndQueues()`（ringBuffer クリア・ヒステリシス reset・フィードバック基準クリア）が同一 `commitTransition` 内で実行される（仕様 03 AC-12）。
 10. 破棄の冪等性: `disposed = true` 後は全入力口が即 return し、pacer flush・ringBuffer clear・設定購読解除・ヒステリシス削除を行う。
 11. **供給窓とクライアント破棄窓の厳密分離と 1.0x 保存則**: CATCHUP 送出ゲート窓（`CatchupFlowProfile.effectiveWindowMs` ≤ 目標バッファ深度）とクライアント圧縮蓄積の破棄窓（`calculateClientAccumulateMaxDepthMs`、shared SSOT = 目標 + 蓄積ヘッドルーム）は厳密に分離し、破棄窓 > 供給窓 ≥ 2 GOP を常に維持する（同一境界の共有による 0ms 衝突は GOP 粒度制御の定常発振を生むため不可）。生成 1.0x × 再生 1.0x のもとではリングバックログは自然に変化せず、`B > targetBufferMs` の平衡で `CATCHUP_DRAINED` は発火しない——追っかけは無欠落タイムシフト再生として継続し、復帰は明示的な遷移経路のみ（仕様 03 §2.4 / AC-22、docs/plans/004-catchup-equilibrium.md）。
+12. **CATCHUP 無欠落タイムシフト継続（armed-idle）**: `targetBufferMs > 0` では `CatchupPacer` が初期バックログ送出完了後も武装状態を維持し、新規生成フレーム（`selectQueueKind = CATCHUP` の enqueue 経路）を同一フローゲート経由で 1.0x 継続供給する。`CATCHUP_DRAINED` は `targetBufferMs === 0` 時のみ発火する。`CATCHUP` の離脱は明示経路（`USER_INTERACTION` / `STREAM_RESET` / `BUFFER_HOLD` 生成再開時の世代進行 / バックログなしの `SESSION_ACTIVATED`）に限定する（仕様 03 §2.4 / AC-22〜AC-24）。
+13. **タイムシフト移行の実行順序とヒステリシスリセット**: 遷移は effects を `[BROADCAST_STATE, START_CATCHUP_PACER]` の順序で宣言し先頭から順次実行する。`BROADCAST_STATE` が先に `STREAM_STATE CATCHUP` をブロードキャストし、続いて `START_CATCHUP_PACER` シェルが ① 当該プライマリへの映像・音声 `CONFIG` 再送（`sendCurrentConfigsToPrimary` 相当。クライアントは `RESET_PLAYBACK_PIPELINE` でデコーダ未構成になるため再配送フレームのデコードに CONFIG が必須）→ ② `resumePtsUs` キーフレームから再シーディングした `CatchupPacer` の送出開始 → ③ 当該ソケットの `SocketLiveHysteresis`（`droppingGop`）リセット（後続の `LIVE` 復帰への古いドロップ状態の残留防止）を実行する（仕様 03 §2.4 / AC-25）。
 - 状態変更経路: ルート経由 / 遷移関数へのイベント投入のみ（bool フラグでの状態表現は不可）
 
 ## 5. 値オブジェクトと公開契約
@@ -130,3 +132,9 @@
 5. **`MediaRingBuffer` / `CatchupPacer` の配置**: 現状維持で移動しない。`container.ts` が構築し `StreamingControllerDeps` 経由で注入される §4 の集約内エンティティのままとし、5C 分割はオーケストレーションコードのみを域内スライスへ移す。集約境界と Port 表面は不変。
 6. **`socketHysteresis` Map と settings ビットレート購読の所有**: 域内内部モジュール `HysteresisRegistry` へ集約する。Map の所有、`settings.subscribe()` の登録・解除と `updateBitrate` fan-out は本モジュールのみが保持し、スライスは `ControllerCore.hysteresisFor` が公開する `getOrCreate` 経由でのみアクセスし、`resetAll` / `remove` / `dispose` は facade が固定順序で呼ぶ。§4 の集約内メンバー帰属は変わらない。
 7. **`lastClientBuffers` の所有と読み口**: 域内 feedback スライス（`FeedbackTracker`。占有率評価 `evaluateBufferHoldOccupancy` も併せて担当）が唯一所有する。PONG 生成と CATCHUP 排水送出ゲートは epoch タグ付き単一スナップショット accessor（`ControllerCore.clientBufferSnapshot`）経由でのみ読み、クリアは facade による epoch 前進遷移・`clearBufferAndQueues`・`dispose` の固定順序経路に限定する。
+
+### 無欠落タイムシフト継続裁定（Plan 005。オーナー合意 2026-12-06）
+
+8. **無欠落タイムシフト単一モデル**: `targetBufferMs > 0` のプライマリはいかなる通信悪化経路においても「クライアント保持 ≤ `targetBufferMs` ＋ サーバーリングバッファ残量」の無欠落タイムシフトとして 1.0x 連続再生を継続する。ライブエッジへの復帰は明示経路（`USER_INTERACTION` / HUD LIVE タップ = `STREAM_RESET` / `BUFFER_HOLD` 生成再開時の世代進行 / 新規セッション参加）のみ。`targetBufferMs === 0`・`INTERACTIVE`・`SECONDARY_STREAMING` は従来どおりの低遅延 GOP スキップを維持する（不変条件 3・12・13。仕様 03 §2.2〜§2.4 / AC-23〜AC-26）。
+9. **`CATCHUP_DRAINED` の意味縮小**: `B ≤ targetBufferMs` の `CATCHUP_DRAINED` 自動遷移（Plan 004 §2.2 および docs/domain/client-media.md §7 裁定 15）は本書の改訂により廃止し、同イベントは `targetBufferMs === 0` 時の低遅延合流専用とする。Plan 004 §2.3 却下案⑤（FLUSH 削除）の反論は「LIVE へ遷移したまま 14 枚収束する」場合のものであり、本裁定は「CATCHUP のまま accumulate 方針（破棄窓 = 目標 + 4,000 ms）で保持」するため抵触しない。
+10. **実施順序・ヒステリシスリセットの必須化**: タイムシフト移行は ① ブロードキャスト → ② CONFIG 再送 → ③ pacer 送出の順序を保証し、当該ソケットの `droppingGop` をリセットする（不変条件 13）。

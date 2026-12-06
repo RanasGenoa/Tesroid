@@ -255,8 +255,8 @@ export type StreamingEvent =
   | { type: "ENTER_STANDBY"; reason: "REAR_STANDBY" | "SLEEP_PAUSED" | "UNAUTHENTICATED" }
   | { type: "USER_INTERACTION"; atMs: number; newStreamEpoch: number }
   | { type: "INTERACTION_TIMEOUT" } // 最終操作から 4,000 ms 経過
-  | { type: "CATCHUP_DRAINED" }
-  | { type: "SOCKET_CONGESTED" }
+  | { type: "CATCHUP_DRAINED" } // targetBufferMs === 0 時のみ発火（低遅延設定の排水完了）
+  | { type: "SOCKET_CONGESTED"; targetBufferMs: number; resumePtsUs: number | null } // 高水位超過。targetBufferMs > 0 かつ resumePtsUs 既知で LIVE 輻輳タイムシフト移行
   | { type: "HOLD_THRESHOLD_REACHED"; atMs: number }
   | { type: "HOLD_DRAINED"; newStreamEpoch: number }
   | { type: "STREAM_RESET"; newStreamEpoch: number }
@@ -272,6 +272,7 @@ export type StreamingEffect =
   | { type: "REQUEST_POWER_HOLD" }
   | { type: "REQUEST_POWER_RESUME" }
   | { type: "ENTER_LIVE_HYSTERESIS" }
+  | { type: "START_CATCHUP_PACER" } // サーバー側のみ実行。BROADCAST_STATE の後に実行され、CONFIG 再送 → CatchupPacer 再シーディング送出 → ヒステリシスリセットを行う
   | { type: "BROADCAST_STATE" };
 
 export interface StreamingTransition {
@@ -298,10 +299,12 @@ export const shouldPauseGeneration = (state: StreamingState): boolean =>
 | **`STANDBY`** | `SESSION_ACTIVATED` (通常 / 追っかけあり) | `LIVE` or `CATCHUP` | `BROADCAST_STATE`（`STANDBY` 中の操作・輻輳・Hold イベントはすべて無視） |
 | **`INTERACTIVE`** | `INTERACTION_TIMEOUT` (`4,000 ms`) | `LIVE` | 音声は止めず単一マスタークロック同期へ移行 |
 | **`INTERACTIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `lastInteractionAtMs` 更新 + `ARM_INTERACTION_TIMER(4000)` |
-| **`LIVE`** | `SOCKET_CONGESTED` | **`LIVE`（不変）** | `ENTER_LIVE_HYSTERESIS` のみ。**絶対に `CATCHUP` へ遷移しない** |
+| **`LIVE`** | `SOCKET_CONGESTED` (`targetBufferMs > 0` かつ `resumePtsUs` 既知) | `CATCHUP` | `BROADCAST_STATE` + `START_CATCHUP_PACER`（先頭から順次実行: `STREAM_STATE CATCHUP` ブロードキャストが先）。**`streamEpoch` は進めない**。`START_CATCHUP_PACER` シェルはブロードキャスト後に CONFIG 再送 → CatchupPacer 再シーディング送出 → 当該ソケットのヒステリシス ドロップ状態リセットを行う（仕様 03 §2.4 / AC-25） |
+| **`LIVE` / `INTERACTIVE`** | `SOCKET_CONGESTED` (`targetBufferMs === 0` または `resumePtsUs` 未知) | **自状態（不変）** | `ENTER_LIVE_HYSTERESIS` のみ。**`CATCHUP` へ遷移しない**（GOP スキップで低遅延維持。AC-11 / AC-26） |
+| **`LIVE`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | `CATCHUP` | `RESET_PLAYBACK_PIPELINE` + `BROADCAST_STATE`（同一 epoch のパイプライン再初期化により保持分とリング再配送分の重複配送を遮断。仕様 04 §2.3） |
 | **`LIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `ARM_INTERACTION_TIMER(4000)` |
 | **`LIVE` / `CATCHUP`** | `HOLD_THRESHOLD_REACHED` (`>= 85%`) | `BUFFER_HOLD` | `CANCEL_INTERACTION_TIMER` + `REQUEST_POWER_HOLD` + `BROADCAST_STATE` |
-| **`CATCHUP`** | `CATCHUP_DRAINED` | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `BROADCAST_STATE` |
+| **`CATCHUP`** | `CATCHUP_DRAINED` (`targetBufferMs === 0` 時のみ発火) | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `BROADCAST_STATE`（`targetBufferMs > 0` では発火せず `CATCHUP` を維持する。仕様 03 AC-23 / AC-24） |
 | **`CATCHUP`** | `USER_INTERACTION` | `INTERACTIVE` | `FLUSH_CATCHUP_QUEUE` + `ADVANCE_EPOCH_AND_RESET` + `ARM_INTERACTION_TIMER(4000)` |
 | **`BUFFER_HOLD`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | **`BUFFER_HOLD`（維持）** | `BROADCAST_STATE`（生成停止を維持したまま既生成バッファを CATCHUP 送出） |
 | **`LIVE` / `CATCHUP` / `BUFFER_HOLD`** | `TRANSPORT_RECONNECTED` | **自状態（kind・epoch 不変）** | `RESET_PLAYBACK_PIPELINE` のみ（切断ギャップを跨いだ旧キュー・音声スケジュール・同期クロックを同一 epoch のまま再生パイプライン再初期化。`STANDBY` / `INTERACTIVE` では無効） |
@@ -320,8 +323,11 @@ stateDiagram-v2
   INTERACTIVE --> LIVE: INTERACTION_TIMEOUT (4000ms)
   LIVE --> INTERACTIVE: USER_INTERACTION
 
-  CATCHUP --> LIVE: CATCHUP_DRAINED
+  CATCHUP --> LIVE: CATCHUP_DRAINED (targetBufferMs === 0 のみ)
   CATCHUP --> INTERACTIVE: USER_INTERACTION (queue破棄 + 新epoch)
+
+  LIVE --> CATCHUP: SOCKET_CONGESTED (targetBufferMs > 0, タイムシフト移行)
+  LIVE --> CATCHUP: SESSION_ACTIVATED (resumeCatchup, パイプライン再初期化)
 
   LIVE --> BUFFER_HOLD: HOLD_THRESHOLD_REACHED
   CATCHUP --> BUFFER_HOLD: HOLD_THRESHOLD_REACHED
