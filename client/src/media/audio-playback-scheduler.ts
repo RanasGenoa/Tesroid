@@ -67,6 +67,15 @@ export class AudioPlaybackScheduler {
     return this.queue.totalDurationUs();
   }
 
+  /**
+   * 指定 PTS 境界を超える断片が存在するか（最新断片の開始 PTS で判定・キューは PTS 昇順）。
+   * 映像進行による videoLeadHoldMs 保留解除の検出に用いる（仕様 04 AC-36）。
+   */
+  hasChunksBeyond(boundaryPtsUs: number): boolean {
+    const tail = this.queue.tailPtsUs();
+    return tail !== null && tail > boundaryPtsUs;
+  }
+
   /** dispose 終端遷移（CLOSED）。以後の lifecycle 系イベントは全て no-op。 */
   transitionClosed(): void {
     this.transition({ type: "CLOSED" });

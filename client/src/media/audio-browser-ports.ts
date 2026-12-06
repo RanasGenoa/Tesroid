@@ -77,6 +77,15 @@ export const defaultBrowserAudioContextFactory: AudioContextFactory = (options) 
       return ctx.sampleRate;
     },
     destination: ctx.destination,
+    // 状態変化通知を透過接続する（仕様 08 AC-10）。
+    // ブラウザ側シグネチャは (this, ev) を含むため、Port へは 0 引数通知へ包んで接続する。
+    get onstatechange(): (() => void) | null {
+      const handler = ctx.onstatechange;
+      return handler === null ? null : () => handler.call(ctx, new Event("statechange"));
+    },
+    set onstatechange(handler: (() => void) | null) {
+      ctx.onstatechange = handler === null ? null : () => handler();
+    },
     resume: () => ctx.resume(),
     close: () => ctx.close(),
     createGain: () => {

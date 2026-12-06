@@ -142,6 +142,8 @@ export interface AudioContextLike {
   readonly currentTime: number;
   readonly sampleRate: number;
   readonly destination: unknown;
+  // 状態変化通知（任意。ブラウザ AudioContext アダプタへ透過。仕様 08 AC-10）。
+  onstatechange?: (() => void) | null;
   resume(): Promise<void>;
   close(): Promise<void>;
   createGain(): AudioGainNodeLike;

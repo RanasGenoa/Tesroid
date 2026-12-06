@@ -212,7 +212,8 @@ export class PlaybackController implements PlaybackControllerPort {
 
   // Spec: docs/specs/02-session-multidisplay.md#2.4
   updatePrimarySyncRef(metadata: PrimarySyncMetadata): void {
-    if (this.isDisposed()) {
+    // プライマリ権威は自己の PONG エコーを取り込まない（自己エコーによる凍結クロック化、仕様 04 AC-35）。
+    if (this.isDisposed() || this.hasPrimaryAuthority()) {
       return;
     }
     this.syncClock.updateSecondaryPrimaryRef(metadata, this.clock.nowMs());
@@ -255,6 +256,10 @@ export class PlaybackController implements PlaybackControllerPort {
       return;
     }
     this.lifecycle = { kind: "ACTIVE", authority: isPrimary ? "PRIMARY" : "SECONDARY" };
+    if (isPrimary) {
+      // 昇格時に保持中の PRIMARY_REF を即時破棄する（仕様 04 AC-35）。
+      this.syncClock.clearSecondaryPrimaryRef();
+    }
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#3

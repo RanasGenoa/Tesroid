@@ -28,7 +28,7 @@
 | ストリーミング状態 | `StreamingState`（`STANDBY`/`INTERACTIVE`/`LIVE`/`CATCHUP`/`BUFFER_HOLD`） | 共有の排他的判別ユニオン（facade 内フィールド `playback-controller.ts` L84） | `isLive` 等 bool 群 |
 | 同期ポリシー | `SyncPolicy`（`NONE`/`DIRECT_LOW_LATENCY`/`MASTER_CLOCK`）、セレクタ `selectSyncPolicy`（`playback-sync-step.ts` L17-30） | `StreamingState` からの純粋射影 | 「低遅延モード」等の別概念 |
 | 音声 backlog 方針 | `AudioBacklogPolicy`（`LIVE_BOUND`/`ACCUMULATE`）、射影 `audioBacklogPolicyFromQueueKind(QueueKind)`（`audio-player-state.ts` L22-34） | 映像側 pre-decode 方針と対称の純粋射影。LIVE のみ過去 backlog を剪定対象、CATCHUP/NONE は意図的なタイムシフト蓄積なので剪定しない。sync-step が毎ステップ供給する（`playback-sync-step.ts` L61-63） | 「音声バッファモード」「音声トリム切替」 |
-| 音声マスタークロック | `MasterSyncClock` / `MasterClockSnapshot`（`source`: `LOCAL_AUDIO`/`PRIMARY_REF`/`NONE`） | プライマリ音声実再生時刻（セカンダリはプライマリ基準 PTS 追従）を唯一の時刻基準とする単一モデル | 「映像基準クロック」 |
+| 音声マスタークロック | `MasterSyncClock` / `MasterClockSnapshot`（`source`: `LOCAL_AUDIO`/`PRIMARY_REF`/`NONE`） | プライマリ音声実再生時刻（セカンダリはプライマリ基準 PTS 追従）を唯一の時刻基準とする単一モデル。`PRIMARY_REF` はセカンダリ権威のみが取り込み、プライマリ権威は自己エコーによる凍結クロック化を防ぐため取り込まない（昇格時は保持中参照を即時破棄、AC-35）。`AudioContext` 非稼働時（`state !== "running"`）は有効マスターとして供給しない（AC-37） | 「映像基準クロック」 |
 | strict 1x 予定 | `plannedRenderAtMs` / `plannedPtsUs`（`sync-clock.ts` L66-67） | 前フレーム予定描画時刻 + 実 PTS 差分で進む厳密 1.0x 予定。同一フレーム再評価では予定保持（L167-172）。連鎖は実キュー内容に対するもの限り有効で、予定フレームが非描画経路（eviction/DROP_LATE）で除去されたら無効化（`invalidateRenderPlanUpTo` L251-257、DROP_LATE 側対称 L147-151。仕様 04 §2.3 計画妥当性、AC-24/25） | 「次回描画時刻推定」 |
 | PLL マイクロ同期 | `pllDeadzoneMs`(45) / `pllMaxShiftMsPerFrame`(0.75) / `pllLargeMaxShiftMsPerFrame`(2.0)（`sync-clock.ts` L33-37） | デッドバンド外のみ毎フレーム速度微小補正。同一フレーム再評価での再加算スキップ（L182）で非累積 | 「音ズレ補正パッチ」 |
 | ライブエッジ再アンカー | `reAnchorThresholdMs`（1,500ms、`sync-clock.ts` L40）、評価アクション `REANCHOR_LIVE`（L11） | 前方大ズレ安全網。LOCAL_AUDIO 基準の 1,500ms 超でのみ返し、予定を破棄して即描画窓へ移す + 音声同時再アンカー（`reanchorToLiveTarget`）を要求する。PRIMARY_REF（セカンダリ）では返さない。`CATCHUP` / `BUFFER_HOLD` では `LiveEdgeReanchorPolicy` ゲートで返さない（AC-34） | 「タイムスタンプ再同期」 |
@@ -37,7 +37,7 @@
 | アンダーラン復帰 | 遷移イベント `CUSHION_REACHED` → テレメトリ `resume`（`audio-player-state.ts` L169-193） | 80ms 再バッファ（`underrunRebufferMs`、`audio-player-constants.ts` L10）充足での再生再開 | `restart` |
 | underrun 復帰剪定 | `pruneBacklogOnRecovery()`（`audio-playback-scheduler.ts` L288。保持量は内部で `recoveryPruneRetainMs` から算出し `audio-pcm-queue.ts` `pruneBacklogKeepingCushion` L108-124 へ委譲）、発火条件セレクタ `recoveryPruneRetainMs` / フラグ `resumedAfterUnderrun`（`audio-player-state.ts` L57, L364） | LIVE_BOUND かつ underrun 由来停止の復帰時のみ、クッション超に滞留した過去 backlog を剪定し再生位置をライブ端近傍へ戻す（保持量 = 再バッファ閾値）。これをしないと音声クロックが音切れ時間分恒久的に遅れ avDrift が単調蓄積する（仕様 04 §2.2、AC-27） | 「stale 一括破棄」（再生中の別経路）、「trim」 |
 | stale 一括破棄 | `dropStaleChunks()`（`audio-playback-scheduler.ts` L269-280。境界は `audio-pcm-queue.ts` `dropStaleUpTo` L84-101）→ テレメトリ `stale_drop`（境界定数 `staleDropBehindMs`/`staleResyncLeadMs`、`audio-player-constants.ts` L17-18） | 再生地点 >1.5s 遅れ時のみ、+60ms 地点まで一括再同期 | `trim`, prune |
-| 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（`audio-pcm-queue.ts` `collectScheduleCandidates` L146） | 「音声先読み」 |
+| 音声先走り保持 | `videoLeadHoldMs`(8,000) / `setVideoProgressPtsUs` / `videoProgressPtsUs` | 映像進行より 8s 超先行する音声はスケジュールしない（`audio-pcm-queue.ts` `collectScheduleCandidates` L146）。`setVideoProgressPtsUs` が前方 PTS へ更新され旧保留境界を超える保留断が存在する場合、新規音声パケット到着を待たず退避キューを再スケジュールし、配送停止下でも保持済み PCM を自己再開させる（AC-36） | 「音声先読み」 |
 | 映像バッファリング保留 | `setHoldForVideoBuffering` → 遷移イベント `HOLD_ON`/`HOLD_OFF`/`HOLD_EXPIRED`（`audio-player-state.ts` L124-154） | `JitterState.isBuffering` 起点の音声一時保留。450ms（`stallCushionMaxMs`、`jitter-stall-estimator.ts` L15）で自動解除 | `pause`, buffering |
 | デクリックフェード | `needsDeclickFade`（SCHEDULED payload、`audio-player-state.ts` L65）/ `applyDeclickFadeIn`（`audio-pcm-utils.ts` L65、1ms 線形） | SCHEDULED 進入後初回 chunk のみの角取り | 「フェードインフラグ」 |
 | 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`jitter-stall-estimator.ts` L21-25。内部状態は停滞検出とバッファリング表示の 2 ラッチを統合した排他的判別ユニオン `JitterStallPhase`（`NORMAL` / `STALL_DETECTED` / `BUFFERING` / `STALL_BUFFERING`）。定数は `JITTER_STALL_CONSTANTS` L5-19 を `SYNC_CLOCK_CONSTANTS`（`sync-clock.ts` L27-45）へスプレッドして単一定義） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
@@ -104,6 +104,8 @@
 12. ライブエッジ再アンカーの音声同時追従（`reanchorToLiveTarget` L170-196、AC-28）: 前提条件は `LIVE_BOUND` かつ目標まで届く最新断片が存在する場合のみ（バックログ実在ガード）。不成立時は一切変更せず false を返し、呼び出し側は従来どおり即評価へ落ちる。目標を跨ぐ断片は継ぎ目の無音窓回避のため保持し、実行後は `MasterSyncClock.clearLocalAudioClock` で旧再生位置の供給を即時 idle 化する（同一 signedDrift の再現による再アンカー連発を遮断）。`CATCHUP` / `BUFFER_HOLD` では映像側が `LiveEdgeReanchorPolicy` ゲートで `REANCHOR_LIVE` を発火しないため（AC-34）、本メソッドの `LIVE_BOUND` 前提は防御的な多層ゲートとして機能する。
 13. live-jump flush への音声同時追従（AC-22）: 圧縮層ジャンプ目標より完全に古い PCM を頭から破棄し、ライフサイクルは 80ms 再バッファで停止する（`jumpToLive` L147-163 → `LIVE_JUMP_RESYNC`、`audio-player-state.ts` L156-167）。旧音声バックログを LIVE へ継承しない。
 14. スケジュール枯渇後の idle 判定（AC-15）: 天井 PTS から `audioExtrapolationMaxMs` を超えたら音声クロックは null（idle）を返し、凍結値を有効マスターとして供給し続けない（`playbackPtsUsFromState` L329-341）。
+15. `setVideoProgressPtsUs` の前方更新は、旧保留境界（tail PTS > 旧 `videoProgressPtsUs + videoLeadHoldMs`）を超える断片が存在する場合のみ `scheduler.drain()` を駆動する（AC-36）: 新規音声パケット到着や source 完了イベントを待たず退避キューから再スケジュールし、`BUFFER_HOLD` 中の配送停止下でも保持済み PCM の再生と音声マスタークロック供給を自己再開させる。限定は定常時に保留断不存在であり、冗長な drain が underrun 検出の副作用を生じて AC-27 の復帰意味論を毀損するため。後方更新・同一値・null・保留断不存在では駆動しない。
+16. `getPlaybackPtsUs()` は `AudioContext.state !== "running"` のとき即 null（idle）を返す（AC-37）: 凍結 `currentTime` に基づく PTS を有効マスターとして供給しない。状態変化時のみ `audio/context_state`（from/to）テレメトリを発火し、`dispose()` では購読を解除する（仕様 08 AC-10）。
 
 ### 集約: PreDecodePacketQueue（実装済み。オーナー合意 2026-12-03 D1〜D5）
 
@@ -143,6 +145,7 @@
 8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
 9. 音声 backlog 方針・pre-decode 方針・ライブエッジ再アンカー方針（`LiveEdgeReanchorPolicy`、AC-34）のいずれも共有 `StreamingState` からの純粋射影のみが供給源で、実行シェル側に視聴状態条件分岐を作らない。
 10. **タイムシフト移行時のパイプライン再初期化**: `LIVE` 中に `STREAM_STATE CATCHUP`（`resumeCatchup` 付き `SESSION_ACTIVATED`）を受信した場合は同一 `streamEpoch` のまま `CATCHUP` へ遷移し `RESET_PLAYBACK_PIPELINE` を実行する（圧縮蓄積・復号後スロット・音声スケジュール・同期クロックの全消去により、保持分とサーバー側リング再配送分の重複配送を構造的に遮断する。仕様 04 §2.3 / 仕様 03 AC-25）。
+11. **`PRIMARY_REF` の取り込みはセカンダリ権威限定**: `updatePrimarySyncRef` は `hasPrimaryAuthority()` で早期 return する単一経路のみ（プライマリ自己の `PLAYBACK_FEEDBACK` がサーバー `PONG` へ折り返されても自己エコーで取り込まない。凍結クロック化による無限 WAIT を遮断、仕様 04 AC-35）。`setPrimaryAuthority(true)`（昇格）では `clearSecondaryPrimaryRef()` で保持中参照を即時破棄する。
 - 状態変更経路: シェルのイベント投入のみ。スライスは状態変更 API を公開しない。
 
 ## 5. 値オブジェクトと公開契約

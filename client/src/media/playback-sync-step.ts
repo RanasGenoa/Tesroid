@@ -184,6 +184,8 @@ function stepMasterClockSync(
         adaptiveDelayMs: jitterState.adaptiveDelayMs,
         stallCushionMs: jitterState.stallCushionMs,
         videoBuffering: jitterState.isBuffering,
+        masterSource: diag.masterSource,
+        audioContextState: k.audioPlayer().getAudioContextState(),
       });
     }
 

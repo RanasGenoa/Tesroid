@@ -29,6 +29,9 @@ import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
 export { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
 
+// av_drift 付帯診断の読み取り専用型（仕様 08 AC-10）。
+export type AudioContextDiagState = AudioContextState | "none";
+
 export interface AudioPlayerPipelineOptions {
   readonly clock?: ClientClock;
   readonly decoderFactory?: AudioDecoderFactory;
@@ -51,6 +54,8 @@ export class AudioPlayerPipeline {
 
   private ctx: AudioContextLike | null = null;
   private gainNode: AudioGainNodeLike | null = null;
+  // context_state テレメトリの直前状態（仕様 08 AC-10）。null は購読解除済み。
+  private ctxStateForTelemetry: AudioContextState | null = null;
 
   private readonly scheduler: AudioPlaybackScheduler;
   private readonly decoder: AudioDecoderSubsystem;
@@ -175,7 +180,19 @@ export class AudioPlayerPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.2
   setVideoProgressPtsUs(ptsUs: number | null): void {
-    this.videoProgressPtsUs = ptsUs !== null && Number.isFinite(ptsUs) ? ptsUs : null;
+    const next = ptsUs !== null && Number.isFinite(ptsUs) ? ptsUs : null;
+    const previous = this.videoProgressPtsUs;
+    this.videoProgressPtsUs = next;
+    // 旧保留境界を超える断片が存在する場合のみ drain を駆動する（保持済み PCM の自己再開、仕様 04 AC-36）。
+    // 定常時は保留断片が存在せず、無条件 drain は冗長な underrun 検出の副作用を生む（AC-27 復帰意味論の保持）。
+    const holdReleased =
+      next !== null &&
+      previous !== null &&
+      next > previous &&
+      this.scheduler.hasChunksBeyond(previous + AUDIO_PLAYER_CONSTANTS.videoLeadHoldMs * 1_000);
+    if (holdReleased) {
+      this.scheduler.drain();
+    }
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
@@ -214,11 +231,16 @@ export class AudioPlayerPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   getPlaybackPtsUs(): number | null {
-    // ミュート時は null ゲート（出力ゲート射影）。SCHEDULED 以外も null（純セレクタ側で判定）。
-    if (this.muted || this.ctx === null) {
+    // ミュート時は null ゲート（出力ゲート射影）。`"running"` 以外も null（凍結 currentTime 防止、仕様 04 AC-37）。
+    if (this.muted || this.ctx === null || this.ctx.state !== "running") {
       return null;
     }
     return playbackPtsUsFromState(this.scheduler.state(), this.ctx.currentTime);
+  }
+
+  // av_drift 付帯診断の読み取り専用セレクタ（仕様 08 AC-10）。
+  getAudioContextState(): AudioContextDiagState {
+    return this.ctx === null ? "none" : this.ctx.state;
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.2
@@ -254,6 +276,9 @@ export class AudioPlayerPipeline {
     }
     this.gainNode = null;
     if (this.ctx !== null) {
+      // close 前に購読解除し、closed 遷移による処分後テレメトリ送出を防ぐ（仕様 08 AC-10）。
+      this.ctx.onstatechange = null;
+      this.ctxStateForTelemetry = null;
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
@@ -281,6 +306,16 @@ export class AudioPlayerPipeline {
       gainNode.connect(ctx.destination);
       this.ctx = ctx;
       this.gainNode = gainNode;
+      // 状態変化時のみ記録する（定常時ゼロ件。dispose 時に購読解除、仕様 08 AC-10）。
+      this.ctxStateForTelemetry = ctx.state;
+      ctx.onstatechange = () => {
+        const previous = this.ctxStateForTelemetry;
+        const next = ctx.state;
+        this.ctxStateForTelemetry = next;
+        if (previous !== null && previous !== next) {
+          this.observer?.emitTelemetry("audio", "context_state", { from: previous, to: next });
+        }
+      };
     } catch {
       this.ctx = null;
       this.gainNode = null;

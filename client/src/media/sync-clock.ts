@@ -107,6 +107,12 @@ export class MasterSyncClock {
     };
   }
 
+  // プライマリ権威への昇格時に保持中参照を即時破棄する（clearLocalAudioClock と対称。
+  // 自己エコー PRIMARY_REF の凍結化を防ぐ。仕様 04 AC-35）。
+  clearSecondaryPrimaryRef(): void {
+    this.primaryRef = null;
+  }
+
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   recordVideoArrival(nowMs: number, audioRunning: boolean): void {
     this.jitterEstimator.recordArrival(nowMs, audioRunning);
