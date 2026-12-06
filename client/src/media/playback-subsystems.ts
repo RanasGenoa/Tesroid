@@ -28,6 +28,7 @@ export function createPreDecodeSubsystem(
   return new PreDecodePacketQueue({
     decodeQueueSize: () => videoDecoder.getDecodeQueueSize(),
     renderSlotOccupancy,
+    decoderReady: () => videoDecoder.isReadyToDecode(),
     feed: (packet) => {
       videoDecoder.decode(packet.payload, packet.ptsUs, packet.isKeyframe, packet.streamEpoch);
     },

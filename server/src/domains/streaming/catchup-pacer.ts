@@ -55,7 +55,7 @@ export class CatchupPacer {
     this.trimExcessBacklog();
 
     if (this.queue.length === 0) {
-      this.finishDrain();
+      this.settleQueueEmpty();
       return;
     }
     // 間引き後の先頭 PTS を再開アンカーの初期値とする（keyframeLookback 前方選択でもデッドロックしない）。
@@ -153,7 +153,7 @@ export class CatchupPacer {
       return;
     }
     if (this.queue.length === 0) {
-      this.finishDrain();
+      this.settleQueueEmpty();
       return;
     }
 
@@ -174,7 +174,7 @@ export class CatchupPacer {
       return;
     }
     if (this.queue.length === 0) {
-      this.finishDrain();
+      this.settleQueueEmpty();
       return;
     }
     this.schedulePump();
@@ -198,6 +198,17 @@ export class CatchupPacer {
     this.onEmit = null;
     this.onDrained = null;
     drained?.();
+  }
+
+  // targetBufferMs > 0 では初期送出完了後も武装状態（armed-idle）を維持する: ポンプタイマーのみ停止し、
+  // コールバックとフローゲートを保持して後続 enqueue でポンプを再開し 1.0x 継続供給する（Spec 03 §2.4 / AC-23）。
+  // CATCHUP_DRAINED は targetBufferMs === 0 でのみ発火する（ゼロバッファ設定の低遅延意味論、AC-24）。
+  private settleQueueEmpty(): void {
+    if (this.targetBufferMs > 0) {
+      this.clearPumpTimer();
+      return;
+    }
+    this.finishDrain();
   }
 
   private clearPumpTimer(): void {

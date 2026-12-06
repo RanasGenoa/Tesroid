@@ -109,6 +109,7 @@ PR #203〜#205（LIVE デッドゾーン是正）反映後に観測された 2 �
   - 30 fps: `max(14, ceil(105) − 16) = 89` 枚（総保持幅 105 枚 = 3.5 秒）
   - 60 fps: `max(20, ceil(210) − 16) = 194` 枚（総保持幅 210 枚 = 3.5 秒）
 - メモリ目安: 1080p 平均 ~17 KB/フレーム換算で 194 枚 ≈ 3.3 MB（圧縮単位のまま。車載で十分）。
+- 実装 PR 確定（2026-12-06・裁定 D-6）: 決定論的シミュレーションにより式へ **+2 のグラニュリティ補正**（`ceil(coverage × fps / 1,000) − renderSlotMaxFrames + 2`）を適用して確定した。受理検査深度が `backlog + decodeQueueSize`（inFlight ≥ 1）かつ厳密不等式で判定するため、補正なしでは 3.5 秒境界で coverage が 1〜2 枚不足する。RED→GREEN 実測と境界結果は仕様 04 §6 に記録する。
 - **inFlight は shallow のまま（追加要件 3）**: `planFeeds` の `inFlight + renderSlotOccupancy ≥ slot(16)` 抑止は不変のため、WebCodecs デコーダ同時投入数は上限拡大と無関係に < 16 を維持。深くなるのは `PreDecodePacketQueue` の圧縮層のみ。`feedBudgetExhausted`（`inFlight ≥ limitFrames`）は実質非活きのバックストップになる。
 
 ### 4.4 保証範囲の帰結（境界の両側）

@@ -24,6 +24,8 @@ import {
 export interface PreDecodeFeedPort {
   decodeQueueSize(): number;
   renderSlotOccupancy(): number;
+  // デコーダが投入可能か（configure 保留・エラー回復中は false）。planFeeds は保持で応える（Spec 04 AC-33）。
+  decoderReady(): boolean;
   feed(packet: EncodedVideoPacket): void;
 }
 
@@ -115,6 +117,12 @@ export class PreDecodePacketQueue {
   // 総投入深度上限（滞留 + decodeQueueSize、AC-21）は受理層の decideLiveIntake が別途判定する。
   // accumulate: 描画スロットの空きへ順次投入（連続頭出しで参照連鎖＝GOP 境界整合は保たれる）。
   planFeeds(policy: PreDecodePolicy): void {
+    // デコーダ未構成（configure 進行中・エラー回復窓）では dequeue+feed が decode() の無言
+    // ガードでキーフレーム喪失 → デルタ DataError 連鎖になるため保持する（仕様 04 AC-33）。
+    // 再計画は後続パケット到着時の enqueue が駆動する（LIVE / CATCHUP いずれも連続流入）。
+    if (!this.feedPort.decoderReady()) {
+      return;
+    }
     while (this.packets.length > 0) {
       const inFlight = this.feedPort.decodeQueueSize();
       const slotFull = inFlight + this.feedPort.renderSlotOccupancy() >= policy.slotFrames;
