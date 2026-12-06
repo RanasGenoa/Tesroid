@@ -3,6 +3,7 @@ import {
   calculateVideoFeedDepthLimit,
   evaluateCatchupFlowGate,
   LIVE_FLOW_CONSTANTS,
+  STREAM_EPOCH_INITIAL,
 } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 import { CatchupVideoQueue } from "../src/media/frame-queues.js";
@@ -19,6 +20,7 @@ class FakeFeedPort implements PreDecodeFeedPort {
   readonly fed: EncodedVideoPacket[] = [];
   queueSize = 0;
   slotOccupancy = 0;
+  readyFlag = true;
 
   decodeQueueSize(): number {
     return this.queueSize;
@@ -26,6 +28,10 @@ class FakeFeedPort implements PreDecodeFeedPort {
 
   renderSlotOccupancy(): number {
     return this.slotOccupancy;
+  }
+
+  decoderReady(): boolean {
+    return this.readyFlag;
   }
 
   feed(packet: EncodedVideoPacket): void {
@@ -460,6 +466,7 @@ describe("仕様 04 AC-26 総投入深度の実測完全性（未排出出力を
     const preQueue = new PreDecodePacketQueue({
       decodeQueueSize: () => pipeline.getDecodeQueueSize(),
       renderSlotOccupancy: () => slot.getMetrics().count,
+      decoderReady: () => pipeline.isReadyToDecode(),
       feed: (packet) => pipeline.decode(packet.payload, packet.ptsUs, packet.isKeyframe, 1),
     });
     const policy = accumulatePolicy(30_000, 16);
@@ -493,5 +500,59 @@ describe("仕様 04 AC-21 総投入深度上限拡大でもデコーダ同時投
     expect(port.fed).toHaveLength(LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
     expect(port.queueSize).toBe(LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
     expect(queue.backlogSize()).toBe(40 - LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
+  });
+});
+
+describe("仕様 04 AC-33 デコーダ未構成時の到着パケットは保持し構成完了後に順序通り投入する", () => {
+  it("Spec 04 AC-33: configure() 保留窓に到着したキーフレームは破棄されずに保持され、構成完了後は到着順序（キーフレーム先頭）でデコーダに投入される", async () => {
+    // 遅延 isConfigSupported で実ブラウザの configure() 未完了窓を再現する（Spec 04 AC-33）。
+    const probeHolder: { resolve: ((value: boolean) => void) | undefined } = { resolve: undefined };
+    const fedPts: number[] = [];
+    const factory: VideoDecoderFactory = {
+      isConfigSupported: () =>
+        new Promise<boolean>((resolve) => {
+          probeHolder.resolve = resolve;
+        }),
+      create: () => ({
+        get state() {
+          return "configured" as const;
+        },
+        get decodeQueueSize() {
+          return 0;
+        },
+        configure: () => {},
+        decode: (_payload: Uint8Array, ptsUs: number) => {
+          fedPts.push(ptsUs);
+        },
+        close: () => {},
+      }),
+    };
+    const pipeline = new VideoDecoderPipeline(
+      { onFrame: () => {}, onDecoderError: () => {}, onNeedsReset: () => {} },
+      { decoderFactory: factory },
+    );
+    const queue = new PreDecodePacketQueue({
+      decodeQueueSize: () => pipeline.getDecodeQueueSize(),
+      renderSlotOccupancy: () => 0,
+      decoderReady: () => pipeline.isReadyToDecode(),
+      feed: (packet) =>
+        pipeline.decode(packet.payload, packet.ptsUs, packet.isKeyframe, packet.streamEpoch),
+    });
+    const configBytes = new Uint8Array([0x01, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04]);
+    void pipeline.configure(configBytes, STREAM_EPOCH_INITIAL);
+
+    // RING バースト先頭のキーフレーム到着（configure() はまだプローブ保留）
+    queue.enqueue(pkt(1000, true), livePolicy(calculateVideoFeedDepthLimit(30)));
+    expect(fedPts, "configure 保留中にキーフレームをデコーダへ投入してはならない").toEqual([]);
+    expect(
+      queue.backlogSize(),
+      "デコーダ未構成のキーフレームはバックログに保持されなければならない",
+    ).toBe(1);
+
+    // 構成完了後の後続到着で再計画され、キーフレーム先頭の到着順序で全投入される
+    probeHolder.resolve?.(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queue.enqueue(pkt(1033), livePolicy(calculateVideoFeedDepthLimit(30)));
+    expect(fedPts).toEqual([1_000_000, 1_033_000]);
   });
 });

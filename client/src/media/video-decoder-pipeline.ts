@@ -235,6 +235,16 @@ export class VideoDecoderPipeline {
     }
   }
 
+  // Spec: docs/specs/04-client-playback-avsync.md#2.1（AC-33）
+  isReadyToDecode(): boolean {
+    return (
+      !this.disposed &&
+      this.configured &&
+      this.decoder !== null &&
+      this.decoder.state === "configured"
+    );
+  }
+
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   getDecodeQueueSize(): number {
     return Math.max(this.decoder?.decodeQueueSize ?? 0, this.outstandingFeeds);
