@@ -257,6 +257,7 @@ export type StreamingEvent =
   | { type: "INTERACTION_TIMEOUT" } // 最終操作から 4,000 ms 経過
   | { type: "CATCHUP_DRAINED" } // targetBufferMs === 0 時のみ発火（低遅延設定の排水完了）
   | { type: "SOCKET_CONGESTED"; targetBufferMs: number; resumePtsUs: number | null } // 高水位超過。targetBufferMs > 0 かつ resumePtsUs 既知で LIVE 輻輳タイムシフト移行
+  | { type: "STREAM_LAG_DETECTED"; targetBufferMs: number; resumePtsUs: number | null } // エンドツーエンド実滞留（確認済み PTS 基準）の閾値持続超過。移行経路は SOCKET_CONGESTED と単一（仕様 03 §2.4 / AC-27）。低遅延 3 条件ではサーバー側で投入せず、遷移関数でも全状態 no-op
   | { type: "HOLD_THRESHOLD_REACHED"; atMs: number }
   | { type: "HOLD_DRAINED"; newStreamEpoch: number }
   | { type: "STREAM_RESET"; newStreamEpoch: number }
@@ -290,6 +291,16 @@ export const isInputAllowed = (state: StreamingState): boolean => state.kind !==
 export const shouldSuppressMediaSend = (state: StreamingState): boolean => state.kind === "STANDBY";
 export const shouldPauseGeneration = (state: StreamingState): boolean =>
   state.kind === "STANDBY" || state.kind === "BUFFER_HOLD";
+
+// クライアントバッファ方針（デコード前投入・ライブエッジ再アンカー・音声バックログの単一正典。仕様 04 §2.1 / AC-38〜39）
+export type ClientBufferingMode = "NONE" | "LOW_LATENCY" | "LOSSLESS";
+export interface ClientBufferingContext {
+  hasPrimaryAuthority: boolean;
+  targetBufferMs: number;
+}
+export const selectClientBufferingMode = (state: StreamingState, ctx: ClientBufferingContext): ClientBufferingMode => ...;
+// LOSSLESS: LIVE（非 INTERACTIVE）かつプライマリ権威かつ targetBufferMs > 0、および CATCHUP / BUFFER_HOLD
+// LOW_LATENCY: INTERACTIVE、セカンダリ、targetBufferMs === 0 の LIVE / NONE: STANDBY
 ```
 
 #### 主要 State × Event 遷移マトリクス（不変条件）
@@ -300,6 +311,8 @@ export const shouldPauseGeneration = (state: StreamingState): boolean =>
 | **`INTERACTIVE`** | `INTERACTION_TIMEOUT` (`4,000 ms`) | `LIVE` | 音声は止めず単一マスタークロック同期へ移行 |
 | **`INTERACTIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `lastInteractionAtMs` 更新 + `ARM_INTERACTION_TIMER(4000)` |
 | **`LIVE`** | `SOCKET_CONGESTED` (`targetBufferMs > 0` かつ `resumePtsUs` 既知) | `CATCHUP` | `BROADCAST_STATE` + `START_CATCHUP_PACER`（先頭から順次実行: `STREAM_STATE CATCHUP` ブロードキャストが先）。**`streamEpoch` は進めない**。`START_CATCHUP_PACER` シェルはブロードキャスト後に CONFIG 再送 → CatchupPacer 再シーディング送出 → 当該ソケットのヒステリシス ドロップ状態リセットを行う（仕様 03 §2.4 / AC-25） |
+| **`LIVE`** | `STREAM_LAG_DETECTED` (`targetBufferMs > 0` かつ `resumePtsUs` 既知) | `CATCHUP` | `SOCKET_CONGESTED` と同一の effects `[BROADCAST_STATE, START_CATCHUP_PACER]`・**`streamEpoch` は進めない**・同一の移行シェル（仕様 03 §2.4 / AC-27）。閾値・デバウンス・鮮度ゲートはサーバー側 dispatch が所有し遷移関数は二重ゲートを持たない |
+| **全状態** | `STREAM_LAG_DETECTED` (`targetBufferMs === 0`・`resumePtsUs` 未知・低遅延 3 条件) | **自状態（不変）** | `effects: []` の no-op（`ENTER_LIVE_HYSTERESIS` は発火しない — ソケット水位固有の意味論ではない。低遅延 3 条件はサーバー側 dispatch ゲートが唯一所有。AC-28 / AC-29） |
 | **`LIVE` / `INTERACTIVE`** | `SOCKET_CONGESTED` (`targetBufferMs === 0` または `resumePtsUs` 未知) | **自状態（不変）** | `ENTER_LIVE_HYSTERESIS` のみ。**`CATCHUP` へ遷移しない**（GOP スキップで低遅延維持。AC-11 / AC-26） |
 | **`LIVE`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | `CATCHUP` | `RESET_PLAYBACK_PIPELINE` + `BROADCAST_STATE`（同一 epoch のパイプライン再初期化により保持分とリング再配送分の重複配送を遮断。仕様 04 §2.3） |
 | **`LIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `ARM_INTERACTION_TIMER(4000)` |
@@ -327,6 +340,7 @@ stateDiagram-v2
   CATCHUP --> INTERACTIVE: USER_INTERACTION (queue破棄 + 新epoch)
 
   LIVE --> CATCHUP: SOCKET_CONGESTED (targetBufferMs > 0, タイムシフト移行)
+  LIVE --> CATCHUP: STREAM_LAG_DETECTED (targetBufferMs > 0, E2E実滞留タイムシフト移行)
   LIVE --> CATCHUP: SESSION_ACTIVATED (resumeCatchup, パイプライン再初期化)
 
   LIVE --> BUFFER_HOLD: HOLD_THRESHOLD_REACHED

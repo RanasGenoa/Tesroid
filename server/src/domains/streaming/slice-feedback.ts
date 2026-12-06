@@ -4,7 +4,10 @@ import {
   assertNever,
   BUFFER_HOLD_CONSTANTS,
   calculateBufferHoldOccupancy,
+  calculateLiveLagMigrationThresholdMs,
   isCurrentStreamEpoch,
+  LIVE_LAG_MIGRATION_CONSTANTS,
+  PROTOCOL_TIMING,
   selectQueueKind,
 } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
@@ -28,6 +31,7 @@ export interface FeedbackTrackerDeps {
 
 export class FeedbackTracker {
   private lastClientBuffers: ClientBufferSnapshot | null = null;
+  private lagExceededSinceMs: number | null = null;
 
   constructor(private readonly deps: FeedbackTrackerDeps) {}
 
@@ -39,6 +43,7 @@ export class FeedbackTracker {
 
   clearSnapshot(): void {
     this.lastClientBuffers = null;
+    this.lagExceededSinceMs = null;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.6
@@ -87,10 +92,12 @@ export class FeedbackTracker {
         toPrimaryPlaybackMode(this.deps.core.state()) ?? "LIVE",
       );
     }
+    this.evaluateLiveLagMigration(confirmedPtsUs);
   }
 
   evaluateOccupancy(): void {
     this.evaluateBufferHoldOccupancy();
+    this.evaluateLiveLagMigration();
   }
 
   // Spec: docs/specs/08-observability.md#2.1 — 同一占有率式（calculateBufferHoldOccupancy）の読み取り専用評価。
@@ -151,5 +158,60 @@ export class FeedbackTracker {
       maxSeconds: this.deps.ringBuffer.getMaxSeconds(),
       maxBytes: this.deps.ringBuffer.getMaxBytes(),
     });
+  }
+
+  // Spec: docs/specs/03-streaming-transport.md#2.4
+  // エンドツーエンド実滞留（確認済み PTS 基準の未消費遅延）の閾値持続超過でタイムシフト移行する。
+  // 検知ゲート（閾値・デバウンス・鮮度・低遅延 3 条件）は本評価が唯一所有し、遷移関数は no-op フォールバックのみ。
+  private evaluateLiveLagMigration(confirmedPtsUsOverride?: bigint): void {
+    const state = this.deps.core.state();
+    if (state.kind !== "LIVE") {
+      this.lagExceededSinceMs = null;
+      return;
+    }
+    if (this.deps.session.getPrimaryAuthority() === null) {
+      this.lagExceededSinceMs = null;
+      return;
+    }
+    const targetBufferMs = this.deps.settings.getCurrent().stream.targetBufferMs;
+    const thresholdMs = calculateLiveLagMigrationThresholdMs(
+      targetBufferMs,
+      this.deps.ringBuffer.getMaxSeconds(),
+    );
+    if (thresholdMs === null) {
+      this.lagExceededSinceMs = null;
+      return;
+    }
+    const confirmedPtsUs =
+      confirmedPtsUsOverride ?? this.deps.session.getPrimaryConfirmedPtsUs(state.streamEpoch);
+    const latestGeneratedPtsUs = this.deps.ringBuffer.getStats().latestMediaPtsUs;
+    if (confirmedPtsUs === null || latestGeneratedPtsUs === null) {
+      this.lagExceededSinceMs = null;
+      return;
+    }
+    // 双方向滞留ではフィードバック鮮度ゲートが安全側に倒れるため、 ingest 経路評価と併設する。
+    const feedbackAgeMs = this.deps.session.getPrimarySyncMetadata().primaryFeedbackAgeMs;
+    if (feedbackAgeMs === null || feedbackAgeMs > PROTOCOL_TIMING.primaryFeedbackMaxAgeMs) {
+      this.lagExceededSinceMs = null;
+      return;
+    }
+    const unconsumedLagMs =
+      latestGeneratedPtsUs > confirmedPtsUs
+        ? Number(latestGeneratedPtsUs - confirmedPtsUs) / 1_000
+        : 0;
+    const nowMs = this.deps.clock.nowMs();
+    if (unconsumedLagMs > thresholdMs) {
+      this.lagExceededSinceMs ??= nowMs;
+      if (nowMs - this.lagExceededSinceMs >= LIVE_LAG_MIGRATION_CONSTANTS.sustainMs) {
+        this.lagExceededSinceMs = null;
+        this.deps.core.commit({
+          type: "STREAM_LAG_DETECTED",
+          targetBufferMs,
+          resumePtsUs: Number(confirmedPtsUs),
+        });
+      }
+    } else {
+      this.lagExceededSinceMs = null;
+    }
   }
 }

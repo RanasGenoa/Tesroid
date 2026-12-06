@@ -49,7 +49,7 @@
 - サーバーは状態遷移と認証成否を **1 イベント 1 行の JSON**（`event` と `at` を含む固定キー＋事象別フィールド）として標準出力へ出力する。人間向け自由文字列ログは追加しない。
 - 許可イベントとフィールド（値は列挙子・数値・真偽値・`null` のみ）:
   - `power_transition`: 電源 FSM の確定遷移のみ（`from`, `to`）。
-  - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
+  - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別。例: `SESSION_ACTIVATED` / `SOCKET_CONGESTED` / `STREAM_LAG_DETECTED` / `USER_INTERACTION`。`trigger` により遷移源を判別する — ソケット送信残量の水位超過（`SOCKET_CONGESTED`）とエンドツーエンド実滞留の閾値持続超過（`STREAM_LAG_DETECTED`、[仕様書 03 §2.4](03-streaming-transport.md)）を区別できる）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
   - `catchup_lifecycle`: CATCHUP 排水の開始と完了（`phase`（`start`/`drained`）、開始時のみ `backlogEntries`, `targetBufferMs`）。
   - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
   - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。

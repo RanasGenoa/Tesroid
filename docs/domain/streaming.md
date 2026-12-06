@@ -52,6 +52,7 @@
 | `INTERACTION_TIMEOUT` | event | `StreamingController.armInteractionTimer`（`Clock`） | なし | `StreamingController` | 済み |
 | `CATCHUP_DRAINED` | event | `CatchupPacer.onDrained` コールバック（`targetBufferMs === 0` 時のみ発火。`targetBufferMs > 0` では pacer は武装維持で発火しない） | なし | `StreamingController` | 済み（仕様 03 AC-23 / AC-24） |
 | `SOCKET_CONGESTED` | event | `SocketLiveHysteresis.evaluatePacket` の `congestionTriggered`（`IngestRouter` が settings の `targetBufferMs` とプライマリ確認済み PTS を添えて投入） | `targetBufferMs`, `resumePtsUs: number \| null` | `StreamingController` | 済み（`LIVE` かつ `targetBufferMs > 0` かつ `resumePtsUs` 既知で `BROADCAST_STATE` + `START_CATCHUP_PACER` をこの順で宣言する `CATCHUP` 遷移（先頭から順次実行: ブロードキャストが先）。それ以外は `ENTER_LIVE_HYSTERESIS` 宣言のみ。`INTERACTIVE` では従来どおり自己遷移しない。仕様 03 §2.3/§2.4 / AC-25・AC-26） |
+| `STREAM_LAG_DETECTED` | event | `slice-feedback.ts` の `evaluateLiveLagMigration` 二経路評価（`handlePrimaryFeedback` 受信時とメディア投入時の占有率評価）。未消費遅延 `unconsumedLagMs` が閾値 (`calculateLiveLagMigrationThresholdMs`) を 500 ms 持続超過した時点で投入（低遅延 3 条件・フィードバック鮮度切れは dispatch ゲートで排除） | `targetBufferMs`, `resumePtsUs: number \| null` | `StreamingController` | 済み（`LIVE` では `SOCKET_CONGESTED` と同一の `[BROADCAST_STATE, START_CATCHUP_PACER]` effects で `streamEpoch` を進めずに `CATCHUP` へ遷移。フォールバック・非 `LIVE` 状態は no-op 自己遷移（`ENTER_LIVE_HYSTERESIS` は発火しない）。仕様 03 §2.4 / AC-27〜AC-29） |
 | `HOLD_THRESHOLD_REACHED` | event | `power.onPowerHoldEntered`（`requestBufferHold` 要求後の電源側コミット） | `atMs` | `StreamingController` | 済み |
 | `HOLD_DRAINED` | event | `power.onPowerHoldExited`（`reason === "DRAINED"`） | `newStreamEpoch` | `StreamingController` | 済み |
 | `POWER_SLEEP` | event | `power.onPowerSleep` | なし | `StreamingController` | 済み |
@@ -75,6 +76,7 @@
   - `MediaRingBuffer`（`entries`・`videoConfig` / `audioConfig`・GOP 退避）と `CatchupPacer`（追っかけキュー・EWMA 排水レート・連続 stall）。両者は `container.ts` で構築され本集約境界内のエンティティとして所有される
   - `interactionTimer: TimerHandle | null`（`INTERACTION_TIMEOUT_MS` 専用。電源タイマーは持たない）
   - `lastClientBuffers: ClientBufferSnapshot | null`（世代タグ付きクライアント滞留スナップショット）、`lastInteractionAtMs`, `disposed`
+  - `lagExceededSinceMs: number | null`（`STREAM_LAG_DETECTED` のデバウンス専用タイムスタンプ。FeedbackTracker スライス所有の単一フィールドで、独立 boolean フラグを新設しない）
 - 不変条件（常に真でなければならない制約）:
 1. 状態は `StreamingState` 排他的判別ユニオンただ 1 つで保持し、独立 boolean フラグ（`isLive` 等）での状態表現を禁止する。書き込みは `commitTransition` → `transitionStreamingState` のみで、返却 `effects` は `assertNever` 網羅のシェルで実行する（仕様 03 §2.2 / AC-06）。
 2. 世代隔離: メディア投入・プライマリフィードバックは `isCurrentStreamEpoch(packetEpoch, state.streamEpoch)` 不一致で即時破棄する。`streamEpoch` が変わった遷移では `lastClientBuffers = null` と `session.clearPrimaryFeedback()` で基準点を即 `null` へリセットする（仕様 03 AC-01 / AC-09）。
@@ -117,7 +119,7 @@
 | encoder（`domains/encoder`） | encoder → streaming（データのみ。app 配線） | `EncodedMediaPacket` を `container.ts` の `encoder.subscribePackets` で `streaming.ingestEncodedPacket` へ fan-out。世代採番は `encoder.advanceEpochAndResetClock()`（呼び出しは coordinator saga） | 未記載（`PowerEncoderPort` 行は power ↔ encoder の契約。encoder → streaming のデータ契約は §3.5・§2.2-3 が根拠） |
 | session（`domains/session`） | session → streaming | `SessionServicePort`: `getPrimaryAuthority()`, `getStreamingSecondaries()`, `getAllSessions()`, `getSession()`, `getPrimaryConfirmedPtsUs()`, `getPrimarySyncMetadata()`, `recordPrimaryFeedback(...)`, `clearPrimaryFeedback()`; 送出は `SessionTransportPort.sendBinary()` / `getBufferedAmount()` 経由 | 未記載 → §2.3 行の新設提案 |
 | settings（`domains/settings`） | settings → streaming | `SettingsRepository`: `getCurrent().stream.videoBitrate` / `.targetBufferMs`, `subscribe()`（bitrate 変更で全 `SocketLiveHysteresis.updateBitrate`） | `SettingsRepository` 行（利用者列に streaming の追記を提案） |
-| shared（状態・水位正典） | 参照のみ | `transitionStreamingState` + 純粋セレクタ（`architecture.md` §3.5 の遷移契約が正典）、`calculateLiveWatermarks` / `calculateBufferHoldOccupancy` / `calculateCatchupFlowProfile` / `calculateServerRemainingBufferMs` / `encodeMediaFrame` / `encodeServerControlFrame` / `isCurrentStreamEpoch` | §2.3 表外（§3.5・§2.2-3・§2.2-7 が対応） |
+| shared（状態・水位正典） | 参照のみ | `transitionStreamingState` + 純粋セレクタ（`architecture.md` §3.5 の遷移契約が正典）、`calculateLiveWatermarks` / `calculateBufferHoldOccupancy` / `calculateCatchupFlowProfile` / `calculateLiveLagMigrationThresholdMs` / `calculateServerRemainingBufferMs` / `encodeMediaFrame` / `encodeServerControlFrame` / `isCurrentStreamEpoch` | §2.3 表外（§3.5・§2.2-3・§2.2-7 が対応） |
 | app/coordinator（`server/src/app`） | 双方向 | 入力: `StreamingControlPort` へ WS 由来コマンド。出力: `StreamingLifecyclePort` 実装 + `encoder.subscribePackets` fan-out 配線（`container.ts`）。coordinator は遷移条件を一切評価せず `isInputAllowed` / `getState()` のセレクタ照会のみ | §2.3 表外（app は配線層。§2.1 マトリクス `server/app` 行が根拠） |
 
 ## 7. 確定済み裁定（旧・未決事項。オーナー合意 2026-11-29）
@@ -138,3 +140,10 @@
 8. **無欠落タイムシフト単一モデル**: `targetBufferMs > 0` のプライマリはいかなる通信悪化経路においても「クライアント保持 ≤ `targetBufferMs` ＋ サーバーリングバッファ残量」の無欠落タイムシフトとして 1.0x 連続再生を継続する。ライブエッジへの復帰は明示経路（`USER_INTERACTION` / HUD LIVE タップ = `STREAM_RESET` / `BUFFER_HOLD` 生成再開時の世代進行 / 新規セッション参加）のみ。`targetBufferMs === 0`・`INTERACTIVE`・`SECONDARY_STREAMING` は従来どおりの低遅延 GOP スキップを維持する（不変条件 3・12・13。仕様 03 §2.2〜§2.4 / AC-23〜AC-26）。
 9. **`CATCHUP_DRAINED` の意味縮小**: `B ≤ targetBufferMs` の `CATCHUP_DRAINED` 自動遷移（Plan 004 §2.2 および docs/domain/client-media.md §7 裁定 15）は本書の改訂により廃止し、同イベントは `targetBufferMs === 0` 時の低遅延合流専用とする。Plan 004 §2.3 却下案⑤（FLUSH 削除）の反論は「LIVE へ遷移したまま 14 枚収束する」場合のものであり、本裁定は「CATCHUP のまま accumulate 方針（破棄窓 = 目標 + 4,000 ms）で保持」するため抵触しない。
 10. **実施順序・ヒステリシスリセットの必須化**: タイムシフト移行は ① ブロードキャスト → ② CONFIG 再送 → ③ pacer 送出の順序を保証し、当該ソケットの `droppingGop` をリセットする（不変条件 13）。
+
+### エンドツーエンド実滞留検知とタイムシフト移行裁定（Plan 006。オーナー合意 2026-12-06）
+
+11. **検知信号は `unconsumedLagMs` 単一 SSOT**: `max(0, (latestGeneratedPtsUs − primaryConfirmedPtsUs) / 1,000)` をエンドツーエンド実滞留の唯一信号とする（未消費占有率＝不変条件 6 と同一基準点）。クライアント側滞留は `clientBufferedMs <= unconsumedLagMs` が常時成立するため当該信号に包含され、第二信号（`clientBufferedMs`）は新設しない。`ws.bufferedAmount` 単独トリガーではトンネル／カーネルバッファ越しの実滞留を検知できないことが Phase 0 実測（2026-12-06・検証コンテナ・8 秒滞留で probe 全 LIVE・`SOCKET_CONGESTED` 0 件）で確定したため、ソケット高水位経路（不変条件 3）と並設する経路である。
+12. **新イベント `STREAM_LAG_DETECTED`（`SOCKET_CONGESTED` 再利用・リネームとも却下）**: 閾値持続超過で `STREAM_LAG_DETECTED`（`targetBufferMs`・`resumePtsUs`）を投入し、`streamEpoch` を進めずに `CATCHUP` へ遷移する。移行経路は AC-25 と単一（不変条件 13 の順序・同一シェル）で、`resumePtsUs` 未知時のフォールバックは no-op 自己遷移のみ（`ENTER_LIVE_HYSTERESIS` は発火しない — ソケット水位固有の意味論ではない）。構造化ログの `streaming_transition.trigger` でソケット水位超過と E2E 実滞留超過を判別可能にする（仕様 08 §2.3）。
+13. **検知ゲートはサーバー側 dispatch が唯一所有**: 閾値 `calculateLiveLagMigrationThresholdMs(targetBufferMs)`（`min(2000, max(800, round(targetBufferMs × 0.8)))`・`targetBufferMs <= 0` で無効・`BUFFER_HOLD` 発動時間未満を構造保証）、持続 `500 ms` デバウンス、フィードバック鮮度 `<= PROTOCOL_TIMING.primaryFeedbackMaxAgeMs`（5,000 ms）、低遅延 3 条件（`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` では投入しない）はすべて `FeedbackTracker` の評価が所有する。遷移関数は同イベントを全状態で no-op 自己遷移として宣言するのみ（二重ゲート禁止。不変条件 1）。評価経路は `PLAYBACK_FEEDBACK` 受信時とメディア投入時の双方とし、双方向滞留でも確実に発火させる。
+14. **滞留閾値は `BUFFER_HOLD` より先行する順序を構造保証**: 閾値は hold 発動時間（リング保持時間 × 0.85）未満を不変条件として保証し、「滞留蓄積 → タイムシフト移行 → 排水」の順序を維持する。`BUFFER_HOLD` は最終安全網として温存する（不変条件 6・12）。閾値・持続値の暫定記録は仕様 03 §6、境界値計算と実機キャリブレーション手順は docs/plans/006-tunnel-aware-lossless-buffering.md §4・§8。

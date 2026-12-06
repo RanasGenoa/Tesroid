@@ -1,5 +1,7 @@
 import {
   assertNever,
+  type ClientBufferingContext,
+  type ClientBufferingMode,
   type HudModeBadge,
   type HudProjectionInput,
   type QueueKind,
@@ -65,6 +67,28 @@ export function shouldPauseGeneration(state: StreamingState): boolean {
     case "LIVE":
     case "CATCHUP":
       return false;
+    default:
+      return assertNever(state);
+  }
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+// デコード前投入・ライブエッジ再アンカー・音声バックログの 3 射影の単一正典。
+// LOSSLESS = タイムシフト無欠落保持（LIVE プライマリかつ targetBufferMs > 0、および CATCHUP / BUFFER_HOLD）。
+export function selectClientBufferingMode(
+  state: StreamingState,
+  ctx: ClientBufferingContext,
+): ClientBufferingMode {
+  switch (state.kind) {
+    case "STANDBY":
+      return "NONE";
+    case "INTERACTIVE":
+      return "LOW_LATENCY";
+    case "LIVE":
+      return ctx.hasPrimaryAuthority && ctx.targetBufferMs > 0 ? "LOSSLESS" : "LOW_LATENCY";
+    case "CATCHUP":
+    case "BUFFER_HOLD":
+      return "LOSSLESS";
     default:
       return assertNever(state);
   }
