@@ -272,7 +272,7 @@ export type StreamingEffect =
   | { type: "REQUEST_POWER_HOLD" }
   | { type: "REQUEST_POWER_RESUME" }
   | { type: "ENTER_LIVE_HYSTERESIS" }
-  | { type: "START_CATCHUP_PACER" } // サーバー側のみ実行。ブロードキャスト → CONFIG 再送 → CatchupPacer 再シーディング送出の順序を保証
+  | { type: "START_CATCHUP_PACER" } // サーバー側のみ実行。BROADCAST_STATE の後に実行され、CONFIG 再送 → CatchupPacer 再シーディング送出 → ヒステリシスリセットを行う
   | { type: "BROADCAST_STATE" };
 
 export interface StreamingTransition {
@@ -299,7 +299,7 @@ export const shouldPauseGeneration = (state: StreamingState): boolean =>
 | **`STANDBY`** | `SESSION_ACTIVATED` (通常 / 追っかけあり) | `LIVE` or `CATCHUP` | `BROADCAST_STATE`（`STANDBY` 中の操作・輻輳・Hold イベントはすべて無視） |
 | **`INTERACTIVE`** | `INTERACTION_TIMEOUT` (`4,000 ms`) | `LIVE` | 音声は止めず単一マスタークロック同期へ移行 |
 | **`INTERACTIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `lastInteractionAtMs` 更新 + `ARM_INTERACTION_TIMER(4000)` |
-| **`LIVE`** | `SOCKET_CONGESTED` (`targetBufferMs > 0` かつ `resumePtsUs` 既知) | `CATCHUP` | `START_CATCHUP_PACER` + `BROADCAST_STATE`。**`streamEpoch` は進めない**。サーバー shell は `STREAM_STATE CATCHUP` ブロードキャスト → CONFIG 再送 → CatchupPacer 再シーディング送出の順序を保証し、当該ソケットのヒステリシス ドロップ状態をリセットする（仕様 03 §2.4 / AC-25） |
+| **`LIVE`** | `SOCKET_CONGESTED` (`targetBufferMs > 0` かつ `resumePtsUs` 既知) | `CATCHUP` | `BROADCAST_STATE` + `START_CATCHUP_PACER`（先頭から順次実行: `STREAM_STATE CATCHUP` ブロードキャストが先）。**`streamEpoch` は進めない**。`START_CATCHUP_PACER` シェルはブロードキャスト後に CONFIG 再送 → CatchupPacer 再シーディング送出 → 当該ソケットのヒステリシス ドロップ状態リセットを行う（仕様 03 §2.4 / AC-25） |
 | **`LIVE` / `INTERACTIVE`** | `SOCKET_CONGESTED` (`targetBufferMs === 0` または `resumePtsUs` 未知) | **自状態（不変）** | `ENTER_LIVE_HYSTERESIS` のみ。**`CATCHUP` へ遷移しない**（GOP スキップで低遅延維持。AC-11 / AC-26） |
 | **`LIVE`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | `CATCHUP` | `RESET_PLAYBACK_PIPELINE` + `BROADCAST_STATE`（同一 epoch のパイプライン再初期化により保持分とリング再配送分の重複配送を遮断。仕様 04 §2.3） |
 | **`LIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `ARM_INTERACTION_TIMER(4000)` |

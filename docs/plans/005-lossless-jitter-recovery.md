@@ -34,7 +34,7 @@ PR #203〜#205（LIVE デッドゾーン是正）反映後に観測された 2 �
 | D-6 | 保持幅定数 | 本書 §4 の境界値計算＋決定論的シミュレーション（AC-32 RED→GREEN）で暫定値を確定し、仕様 04 §6 に記録 |
 
 **追加要件 3 点（オーナー指示）**:
-1. **CONFIG 再送保証**: `START_CATCHUP_PACER` 効果シェルは ① `STREAM_STATE CATCHUP` ブロードキャスト → ② 映像・音声 `CONFIG` 再送（`sendCurrentConfigsToPrimary` 相当）→ ③ `CatchupPacer` 送出開始、の順序を保証する（クライアントは `RESET_PLAYBACK_PIPELINE` でデコーダ未構成になるため、CONFIG なしの再配送はデコード不能）。
+1. **CONFIG 再送保証**: `START_CATCHUP_PACER` 効果シェルは ① `STREAM_STATE CATCHUP` ブロードキャスト → ② 映像・音声 `CONFIG` 再送（`sendCurrentConfigsToPrimary` 相当）→ ③ `CatchupPacer` 送出開始、の順序を保証する（クライアントは `RESET_PLAYBACK_PIPELINE` でデコーダ未構成になるため、CONFIG なしの再配送はデコード不能）。ブロードキャストは遷移が先行宣言する `BROADCAST_STATE` 効果が実行し、シェルはその後段の CONFIG 再送と送出開始を行う（責務分担は §3.1 / §3.2 正典）。
 2. **ヒステリシス残留防止**: 移行時に当該プライマリソケットの `SocketLiveHysteresis`（`droppingGop`）をリセットし、後続 `LIVE` 復帰への古いドロップ状態の残留を防ぐ。
 3. **inFlight 上限の明文化**: `limitFrames` を拡大しても `planFeeds()` のスロット満杯抑止（`inFlight + 描画スロット占有率 ≥ renderSlotMaxFrames` で投入停止）により WebCodecs デコーダ同時投入数は従来どおり浅く保たれ、増加するのはデコード前圧縮パケット層のみであることを仕様 04 §2.1・AC-21/AC-32 および本書 §4.3 で担保する。
 
@@ -49,7 +49,7 @@ PR #203〜#205（LIVE デッドゾーン是正）反映後に観測された 2 �
 - `StreamingEvent`: `SOCKET_CONGESTED` にペイロード `targetBufferMs: number` と `resumePtsUs: number | null` を追加（投入側 `IngestRouter` が settings・確認済み PTS を読み、遷移関数は純粋のまま）。
 - `StreamingEffect`: `START_CATCHUP_PACER` を新設（サーバー側のみ実行。クライアント側シェルは no-op case 追加で `assertNever` 通過）。
 - 遷移表変更点:
-  - `LIVE + SOCKET_CONGESTED(targetBufferMs > 0, resumePtsUs ≠ null)` → `CATCHUP { targetBufferMs, resumePtsUs }`、effects `[START_CATCHUP_PACER, BROADCAST_STATE]`。**epoch は進めない**。
+  - `LIVE + SOCKET_CONGESTED(targetBufferMs > 0, resumePtsUs ≠ null)` → `CATCHUP { targetBufferMs, resumePtsUs }`、effects `[BROADCAST_STATE, START_CATCHUP_PACER]`（`commitTransition` は先頭から順次実行し、`BROADCAST_STATE` で `STREAM_STATE CATCHUP` を先にブロードキャストしてからシェルが CONFIG 再送と pacer 送出を実行する）。**epoch は進めない**。
   - `LIVE + SOCKET_CONGESTED(targetBufferMs === 0 または resumePtsUs === null)` → 自状態 + `ENTER_LIVE_HYSTERESIS`（従来維持）。
   - `INTERACTIVE + SOCKET_CONGESTED` → 無変更（自己遷移 + `ENTER_LIVE_HYSTERESIS`）。
   - `LIVE + SESSION_ACTIVATED(resumeCatchup)` → `CATCHUP`、effects に `RESET_PLAYBACK_PIPELINE` を追加（`BROADCAST_STATE` は既存の changed 判定維持）。クライアント側は同一 epoch の全層消去で重複配送を遮断する。
@@ -60,11 +60,10 @@ PR #203〜#205（LIVE デッドゾーン是正）反映後に観測された 2 �
 
 - `CatchupPacer`: 初期バックログ送出完了（キュー空）時の挙動を `targetBufferMs` で分岐。`targetBufferMs > 0` では非武装化せず **armed-idle** へ移行（ポンプタイマーのみ停止、コールバックとフローゲートは維持）。後続 `enqueue()`（CATCHUP 中の新規生成、`slice-ingest.ts:79` の既存経路）でポンプ再開し 1.0x 継続供給。`onDrained` は発火しない。`targetBufferMs === 0` では従来どおり `onDrained` 発火 → `CATCHUP_DRAINED` → `LIVE`。
 - `IngestRouter`: `congestionTriggered` 時の commit を `{ type: "SOCKET_CONGESTED", targetBufferMs, resumePtsUs }` へ拡張（`targetBufferMs` は settings、`resumePtsUs` は `session.getPrimaryConfirmedPtsUs(epoch)`）。セカンダリ ループは commit しない既存構造を維持（波及不変条件）。
-- `StreamingController.commitTransition`: `START_CATCHUP_PACER` 効果シェルを追加し、追加要件 1・2 の順序を保証する:
-  1. `BROADCAST_STATE` は遷移効果として既に宣言済み（順序: ブロードキャストが先）。
-  2. シェル内で当該プライマリへ `sendCurrentConfigsToPrimary` 相当（映像・音声 CONFIG）を再送。
-  3. `catchupPacer.start(ringBuffer.sliceFromKeyframe(resumePtsUs, keyframeLookbackMaxMs), targetBufferMs, ...)` で再シーディングし送出開始（join 経路 `startCatchupDrain` と同一処理へ集約）。
-  4. `registry` 経由で当該ソケットの `SocketLiveHysteresis.reset()` を実行（`droppingGop` 残留防止）。
+- `StreamingController.commitTransition`: 移行は effects を `[BROADCAST_STATE, START_CATCHUP_PACER]` の順序で宣言し先頭から順次実行する。責務分担: `BROADCAST_STATE` が先に `STREAM_STATE CATCHUP` のブロードキャストを実行し、`START_CATCHUP_PACER` シェルがその後で追加要件 1・2 を次の順序で実行する:
+  1. 当該プライマリへ `sendCurrentConfigsToPrimary` 相当（映像・音声 CONFIG）を再送。
+  2. `catchupPacer.start(ringBuffer.sliceFromKeyframe(resumePtsUs, keyframeLookbackMaxMs), targetBufferMs, ...)` で再シーディングし送出開始（join 経路 `startCatchupDrain` と同一処理へ集約）。
+  3. `registry` 経由で当該ソケットの `SocketLiveHysteresis.reset()` を実行（`droppingGop` 残留防止）。
 - `RESET_PLAYBACK_PIPELINE` はサーバー側シェルで no-op case 追加（クライアント側は既存 shell が実行）。
 
 ### 3.3 client/media
