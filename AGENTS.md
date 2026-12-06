@@ -78,7 +78,7 @@
 8. **電源・配信・セッション不変条件（[仕様書 02](docs/specs/02-session-multidisplay.md), [03](docs/specs/03-streaming-transport.md), [10](docs/specs/10-power-lifecycle.md)）**:
    - `autoSleepTimer` と `holdExpireTimer` を同時稼働させない（`autoSleepMinutes = 0` でも `BUFFER_HOLD` 中のプライマリ切断時は `holdExpireTimer` を再武装する）。
    - `ACTIVE` 復帰時は必ず映像・音声双方のエンコーダ稼働を保証する。
-   - LIVE 配信時のソケット輻輳で `CATCHUP` モードへ遷移させない。
+   - `INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリではソケット輻輳で `CATCHUP` へ遷移させず、ヒステリシスの GOP スキップで低遅延を維持する。`LIVE` かつ `targetBufferMs > 0` のプライマリでは高水位超過時に `CATCHUP` へのタイムシフト移行を行い、無欠落連続再生を優先する（仕様 03 §2.3/§2.4、AC-11・AC-25・AC-26）。
    - セカンダリ回線輻輳をプライマリおよびエンコーダへ波及させず、通常セカンダリへ音声パケットを送らない。
    - `STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD` のストリーミング状態を独立 boolean フラグ群で表現したり遷移条件を複数箇所へ散在させたりしない（必ず単一純粋遷移関数と純粋セレクタへ集約する）。
 9. **機密情報・環境固有情報の非コミット（[仕様書 01](docs/specs/01-auth-security.md), [09](docs/specs/09-deploy-infra.md)）**: 平文 PIN・トークン・API キー・SSH 鍵・プライベート固定 IP・ローカル絶対パスをリポジトリやログへ出力・コミットしない。

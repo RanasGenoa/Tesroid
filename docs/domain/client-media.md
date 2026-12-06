@@ -1,6 +1,6 @@
 # ドメインモデル: クライアント再生エンジン（client-media）
 
-<!-- 本書は DDD モデリング合意記録であり、コードを含まない。要件の正典は docs/specs/04-client-playback-avsync.md（AC-01〜AC-28）および docs/specs/08-observability.md（AC-07/AC-08 の破棄内訳・付帯診断）、層構造と Port 契約の正典は docs/architecture.md §2 にあり、本書はそれらに優先しない。 -->
+<!-- 本書は DDD モデリング合意記録であり、コードを含まない。要件の正典は docs/specs/04-client-playback-avsync.md（AC-01〜AC-32）および docs/specs/08-observability.md（AC-07/AC-08 の破棄内訳・付帯診断）、層構造と Port 契約の正典は docs/architecture.md §2 にあり、本書はそれらに優先しない。 -->
 
 ## 1. コンテキスト定義とスコープ
 
@@ -47,7 +47,7 @@
 | デコード前圧縮パケットキュー | `PreDecodePacketQueue`（`pre-decode-queue.ts` L51。純粋方針関数 `pre-decode-policy.ts`） | 圧縮 AVCC パケットのみ保持する一時保持層。CATCHUP 先読み蓄積の唯一の所在（仕様 04 §2.1） | 「圧縮バッファ」「pre-buffer」 |
 | 圧縮映像パケット | `EncodedVideoPacket`（`pre-decode-policy.ts` L2-8） | 不変 VO `{ streamEpoch, ptsUs, isKeyframe, payload(AVCC), byteLength }`。復号オブジェクトは構造的に含まれない | 「raw フレーム」「chunk」 |
 | 投入方針 VO | `PreDecodePolicy`（`live_bound` / `accumulate`）、`derivePreDecodePolicy(k)`（`pre-decode-queue.ts` L29-49） | 視聴状態セレクタ `selectQueueKind` からのみ導出する純粋射影。集約は `StreamingState` を読まない。intake と同期ステップが同一関数を使い、遷移直後の古い方針による誤投入を防ぐ | 「再生モード」 |
-| 総投入深度 | `calculateVideoFeedDepthLimit(targetFps)`（`shared/src/geometry/watermarks.ts` L57、`VIDEO_FEED_DEPTH_CONSTANTS` L50-55。30fps=14、60fps は `round(fps/3)` を `[14,24]` へクランプ） | LIVE 側の pre-decode 滞留 + デコーダ in-flight の一律上限基準。client 側は `VideoDecoderPipeline.getMaxQueueLimit`（`video-decoder-pipeline.ts` L244）経由でのみ読む。in-flight 実測は `getDecodeQueueSize = max(decodeQueueSize, outstandingFeeds)`（L240、AC-26） | 「デコードキュー上限」、サーバー側 `maxQueueFrames` との混同 |
+| 総投入深度 | `calculateVideoFeedDepthLimit(targetFps)`（`shared/src/geometry/watermarks.ts`。総保持幅（総投入深度上限 + `renderSlotMaxFrames`）× フレーム間隔 ≥ `reAnchorThresholdMs` + ジッタマージンの coverage 式。数値の暫定確定手順は仕様 04 §6・docs/plans/005-lossless-jitter-recovery.md） | LIVE 側の pre-decode 滞留 + デコーダ in-flight の一律上限基準。client 側は `VideoDecoderPipeline.getMaxQueueLimit`（`video-decoder-pipeline.ts` L244）経由でのみ読む。in-flight 実測は `getDecodeQueueSize = max(decodeQueueSize, outstandingFeeds)`（L240、AC-26）。上限拡大時も `inFlight` は `planFeeds` の描画スロット満杯抑止で浅く保たれ、深くなるのは圧縮層のみ（仕様 04 §2.1 / AC-32） | 「デコードキュー上限」、サーバー側 `maxQueueFrames` との混同 |
 | 蓄積ヘッドルーム | `clientAccumulateHeadroomMs` / `calculateClientAccumulateMaxDepthMs`（`shared/src/geometry/watermarks.ts` L38, L194） | CATCHUP/BUFFER_HOLD の圧縮蓄積破棄窓がサーバー供給窓（実効ウィンドウ）を超える余裕。サポート FPS すべてで GOP 2 本分以上（既定 `4,000 ms`）。供給窓との 0ms 衝突による GOP 間引きの定常発振を解消 | 「拡張バッファ」「追加マージン」 |
 | 破棄理由層別 | `DropReason`（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）と `DropBreakdownSnapshot`（`playback-kernel.ts` L31-38） | 単一計上経路 `noteDroppedFrames(count, reason)`（`playback-controller.ts` L132-135。台帳は `StatsLedger`（`playback-stats.ts`）が所有）で総数と層別内訳を同時に保持する理由タグ。`getDropBreakdown()`（`playback-controller.ts` L278）が仕様 08 AC-07 の観測点 | 「ドロップカウンタ」の単一値化 |
 
@@ -123,6 +123,7 @@
 8. **供給窓と破棄窓の厳密分離**: 破棄窓 `calculateClientAccumulateMaxDepthMs` はサーバー供給窓（`CatchupFlowProfile.effectiveWindowMs`、仕様 03 §2.4）より常に厳密に大きい（差 ≥ 2 GOP）。供給・再生ともに 1.0x の平衡状態では蓄積 PTS 深度は実効ウィンドウ直下で収束し破棄窓に到達しないため、予算超過による GOP 破棄は 0 件となる（AC-23）。
 9. **投入深度実測の完全性**: 投入ゲートが読む「デコーダ同時投入数」は生成済み・未 delivery の出力フレームを含む実測値でなければならない（AC-26）。`decodeQueueSize` 単独では WebCodecs の出力生成＝キュー除去と delivery タスク実行の窓だけ過小計上され、描画スロット容量超過投入 → 先頭 eviction が供給速度で持続する。`outstandingFeeds`（`video-decoder-pipeline.ts` L106、feed 時インクリメント L232・出力/リセットでデクリメント・ゼロ化）との max で実測する（L240）。
 10. 投入計画 `planFeeds` は new packet 受理時と描画スロット消費後の両方から呼ぶ（`playback-sync-step.ts` L80）。新 packet を待たず `BUFFER_HOLD` 中も排水が継続するため、スロット枯渇による再生停止を防ぐ。
+11. **LIVE 総保持幅 coverage と inFlight 浅さ**: `live_bound` の総保持幅（総投入深度上限 + `renderSlotMaxFrames`）× フレーム間隔 ≥ `reAnchorThresholdMs` + ジッタマージン（仕様 04 §2.1 / AC-32）。これにより再アンカー閾値以下の前方ドリフト帯域で受理ゲートが閉じず、pre-decode 層の GOP 途中閉鎖ループが発生しない。総投入深度上限を拡大しても WebCodecs デコーダ同時投入数（`inFlight`）は `planFeeds` の描画スロット満杯抑止により従来どおり浅く保たれ、バースト時に深くなるのはデコード前圧縮パケット層のみである。
 - 状態変更経路: キューのメソッド（`enqueue` / `planFeeds` / `discardOldestGops` / `liveJump` / `reset`）経由のみ。視聴状態の遷移は共有 FSM の単一遷移関数のまま本集約は方針 VO の入力としてのみ読む。
 - 随伴変更（D4、実装済み）: 復号後 `CatchupVideoQueue` はフレーム数上限（shared SSOT `renderSlotMaxFrames = 16`）のみの浅い描画スロット（`frame-queues.ts` L157）。byte/duration 上限管理は本層の二重管理を撤去し圧縮層へ移管済。`LiveVideoQueue` の 16 枠上限と同期ステップ・PLL・strict 1x 給源設計は無変更。
 
@@ -140,6 +141,7 @@
 7. 音声クロック参照は `getPlaybackPtsUs()` → `updateLocalAudioClock()` の受け渡し 1 経路のみ（`playback-sync-step.ts` L49-52）。`REANCHOR_LIVE` を実行した直後は `clearLocalAudioClock()` で旧再生位置の供給を即時 idle 化し、同一 signedDrift の再現で再アンカーが連発しない（L180-188、AC-28）。
 8. 描画間隔は実 PTS 差分（strict 1x、`immediateRenderWindowMs` 2ms、`minRenderIntervalMs` 8ms、AC-06）。
 9. 音声 backlog 方針・pre-decode 方針のいずれも共有 `StreamingState` からの純粋射影のみが供給源で、実行シェル側に視聴状態条件分岐を作らない。
+10. **タイムシフト移行時のパイプライン再初期化**: `LIVE` 中に `STREAM_STATE CATCHUP`（`resumeCatchup` 付き `SESSION_ACTIVATED`）を受信した場合は同一 `streamEpoch` のまま `CATCHUP` へ遷移し `RESET_PLAYBACK_PIPELINE` を実行する（圧縮蓄積・復号後スロット・音声スケジュール・同期クロックの全消去により、保持分とサーバー側リング再配送分の重複配送を構造的に遮断する。仕様 04 §2.3 / 仕様 03 AC-25）。
 - 状態変更経路: シェルのイベント投入のみ。スライスは状態変更 API を公開しない。
 
 ## 5. 値オブジェクトと公開契約
@@ -207,3 +209,9 @@
 14. **窓分離（案 a-1 ①）**: accumulate 方針の `maxDepthMs = targetBufferMs` 直書きを廃し、`calculateClientAccumulateMaxDepthMs`（= 目標バッファ深度 + `clientAccumulateHeadroomMs` 固定 `4,000 ms`。サポート FPS すべてで GOP 2 本分以上）を参照する。ヘッドルームはゲート開閉の GOP 粒度・バースト（16 枚/tick）・フィードバック遅延による超過入りの吸収のみを担い、目標深度そのものは不変。サーバー供給側（`catchup-pacer.ts` / `slice-join-catchup.ts`）は変更しない。
 15. **CATCHUP 完了意味論（案 a-1 ②）**: `B > targetBufferMs` の平衡は無欠落タイムシフト継続とし、ライブ端復帰は明示操作のみ。`B ≤ targetBufferMs` は `CATCHUP_DRAINED` 自動遷移 + live-jump flush（音声同時追従は AC-22 機構、evictedCount 非計上、スキップ ≤ B+1 GOP）で自動復帰する。AGY 追加提案⑤（同一 epoch `LIVE` 通知を `CATCHUP_DRAINED` へマッピングし FLUSH を削除）は不採用: 効果なしの場合、backlog が LIVE 側総投入深度上限（14 枚）収束の GOP 間引き（ドロップ計上）で消化され欠落が増える。現行 `SESSION_ACTIVATED` マッピングを維持し意味論のみ仕様へ明文化する。
 16. **却下案**: (a-2) 無操作での強制 LIVE 復帰は `B − targetBufferMs` 分の強制スキップを伴い仕様 03 AC-03 / AC-17 の 25〜30 秒無欠落保護と衝突。(b) サーバー realtime レート切替検出による自己復帰は、保存則下でその信号が存在せず検出不能。(c) `targetBufferMs` を下げる帯域適応は 0ms 衝突と保存則を解消せず AC-17 保証を壊す。詳細は docs/plans/004-catchup-equilibrium.md §2.3。
+
+### 無欠落タイムシフト継続裁定（Plan 005。オーナー合意 2026-12-06）
+
+17. **LIVE 総保持幅 coverage（D-1 選択肢 3-A）**: `calculateVideoFeedDepthLimit(targetFps)` の式を総保持幅（総投入深度上限 + `renderSlotMaxFrames`）× フレーム間隔 ≥ `reAnchorThresholdMs` + ジッタマージンとなる coverage 式へ拡大する。これにより再アンカー閾値以下の前方ドリフト帯域で受理ゲート閉鎖（GOP 途中閉鎖ループ）が発生しない（仕様 04 §2.1 / AC-32）。マージンの暫定値は docs/plans/005-lossless-jitter-recovery.md の境界値計算＋決定論的シミュレーションで確定し、仕様 04 §6 に暫定記録する。定常到着では保持幅は浅いままであり AC-03 の「通常 LIVE 視聴中の VOD 型大量滞留なし」と矛盾しない。`inFlight` の浅さは `planFeeds` の描画スロット満杯抑止（不変条件 11）により無変更で担保する。
+18. **タイムシフト移行のパイプライン再初期化（D-4）**: `LIVE` + `SESSION_ACTIVATED`（`resumeCatchup` 付き）→ `CATCHUP` 遷移に `RESET_PLAYBACK_PIPELINE` 効果を付与する（PlaybackController 不変条件 10）。サーバー側の移行順序・ヒステリシスリセットは streaming コンテキストの責務（docs/domain/streaming.md 不変条件 13）であり、本書のクライアント側は同一 epoch の全層消去のみで再生位置をジャンプさせない。
+19. **裁定 15 の改訂**: `B ≤ targetBufferMs` 時の `CATCHUP_DRAINED` 自動遷移 + live-jump flush 意味論は廃止し、`CATCHUP` 維持・非破棄・連続再生へ改訂する（仕様 03 §2.4 / AC-23）。`CATCHUP_DRAINED` は `targetBufferMs === 0` 専用に意味縮小する（仕様 03 AC-24）。AGY 追加提案⑤の反論理由（LIVE 側 14 枚収束の GOP 間引きで欠落増）は、移行先が LIVE ではなく CATCHUP（accumulate 方針・破棄窓 = 目標 + 4,000 ms）である新モデルでは該当しない。

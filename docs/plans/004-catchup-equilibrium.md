@@ -3,6 +3,8 @@
 > トラック: フル DDD（AGENTS.md §6.1。`shared`・`server/streaming`・`client/media` の 3 コンテキスト跨ぎ不変条件変更のため `docs/domain/` + 本書 + 先行仕様 PR が必須）。
 > 設計相談: agy-advisor plan（2026-12-03）。案 (a-1) 採択・候補 b/c 却下。オーナー合意は本先行仕様 PR（#187）で取得する（§3 決定点）。
 > 先行仕様: 本 PR 内の仕様 03 §2.4 改定 + AC-22 新設、仕様 04 §2.1 改定 + AC-23 新設。実装 PR #188 は本文に `Refs #187` を記載する。
+>
+> 後続改訂（2026-12-06）: §2.2 の `B ≤ targetBufferMs` 行（即 `CATCHUP_DRAINED` → `LIVE` + live-jump flush）は Plan 005 / 仕様 03 AC-23 により廃止された。`targetBufferMs > 0` では `CATCHUP` 維持・非破棄・連続再生が正典（`CATCHUP_DRAINED` は `targetBufferMs === 0` 専用）。本書は当時の裁定の歴史的位置づけでそのまま残す。
 
 ---
 
