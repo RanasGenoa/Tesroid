@@ -38,6 +38,7 @@ import {
   playbackPtsUsFromState,
   StreamEpochGate,
   SYNC_CLOCK_CONSTANTS,
+  selectLiveEdgeReanchorPolicy,
   selectSyncPolicy,
   type VideoDecoderAdapter,
   type VideoDecoderConfigProbe,
@@ -1300,6 +1301,126 @@ describe("client/media (Spec 04)", () => {
       secController.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
       expect(secController.getStatsSnapshot().avDriftMs).toBe(-7_250);
       secController.dispose();
+    });
+  });
+
+  describe("Spec 04 AC-34 CATCHUP/BUFFER_HOLD 中のライブエッジ再アンカー抑止", () => {
+    it("AC-34: SUPPRESS 方針では +1,500ms 超ドリフトでも REANCHOR_LIVE・即描画フォールバックを発火せず WAIT を返す", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(5_000_000, 1_000);
+
+      // 映像が音声マスタークロックより +3,000ms 先行: SUPPRESS では strict 1x 評価で待機する
+      const suppressed = syncClock.evaluateVideoFrame(8_000_000, 1_000, "SUPPRESS");
+      expect(suppressed.action).toBe("WAIT");
+      expect(suppressed.signedDriftMs).toBe(3_000);
+      expect(suppressed.waitMs).toBeGreaterThan(0);
+
+      // ALLOW（LIVE）では既存の二次安全網がそのまま発火する（第 3 引数省略は後方互換）
+      const allowed = syncClock.evaluateVideoFrame(8_000_000, 1_000);
+      expect(allowed.action).toBe("REANCHOR_LIVE");
+      expect(allowed.signedDriftMs).toBe(3_000);
+    });
+
+    it("AC-34: SUPPRESS でも後方 DROP_LATE と音声クロック無効時の AC-19 外挿再アンカーは維持される", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(5_000_000, 1_000);
+      const behind = syncClock.evaluateVideoFrame(2_000_000, 1_000, "SUPPRESS");
+      expect(behind.action).toBe("DROP_LATE");
+      expect(behind.signedDriftMs).toBe(-3_000);
+
+      // 音声マスタークロック無効時の AC-19 外挿再アンカーは抑止対象外（無限 WAIT 防止）
+      const fallbackClock = new MasterSyncClock();
+      fallbackClock.recordFrameRendered(0, 1_000);
+      const extrapolated = fallbackClock.evaluateVideoFrame(5_000_000, 1_200, "SUPPRESS");
+      expect(extrapolated.action).toBe("RENDER_NOW");
+    });
+
+    it("AC-34: strict 境界 +1,500ms は不変 — ちょうど 1,500 では発火せず 1,501 で ALLOW が発火する", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(0, 1_000);
+      expect(syncClock.evaluateVideoFrame(1_500_000, 1_000).action).not.toBe("REANCHOR_LIVE");
+      expect(syncClock.evaluateVideoFrame(1_501_000, 1_000).action).toBe("REANCHOR_LIVE");
+    });
+
+    it("AC-34: selectLiveEdgeReanchorPolicy は単一状態から網羅射影し AudioBacklogPolicy と対称になる", () => {
+      expect(selectLiveEdgeReanchorPolicy({ kind: "LIVE", streamEpoch: 1 })).toBe("ALLOW");
+      expect(
+        selectLiveEdgeReanchorPolicy({ kind: "STANDBY", streamEpoch: 1, reason: "REAR_STANDBY" }),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy({
+          kind: "INTERACTIVE",
+          streamEpoch: 1,
+          lastInteractionAtMs: 0,
+        }),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy({
+          kind: "CATCHUP",
+          streamEpoch: 1,
+          targetBufferMs: 10_000,
+          resumePtsUs: 0,
+        }),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy({ kind: "BUFFER_HOLD", streamEpoch: 1, holdSinceMs: 0 }),
+      ).toBe("SUPPRESS");
+    });
+
+    it("AC-34: CATCHUP 中に映像が音声マスタークロックより閾値超先行しても描画せず破棄もせずドリフトのみ計上する", async () => {
+      const clock = new FakeClock(10_000);
+      const audioHarness = new FakeAudioContextHarness();
+      const videoFactory = new FakeVideoDecoderFactory();
+      videoFactory.autoOutput = false;
+      const controller = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: audioHarness.factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      for (let i = 0; i < 9; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+      // resumeCatchup 付きタイムシフト移行 → CATCHUP 遷移とパイプライン再初期化
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 2,
+        resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 0 },
+      });
+      expect(controller.getStreamingState().kind).toBe("CATCHUP");
+
+      // epoch 2 の音声を再構成してマスタークロックを有効化し、映像を先行させる
+      controller.handleMediaFrame(makeAudioFrame(2, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      for (let i = 0; i < 9; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(2, i * 20_000));
+      }
+      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+
+      // デコード済み出力（映像 pts が音声マスターより数秒先行）がスロットへ入る
+      const catchupFrame = new TrackedVideoFrame(6_000_000);
+      videoFactory.getLatestInstance()?.emitOutput(catchupFrame);
+      await flushMicrotasks();
+      clock.advanceBy(10);
+
+      const snapshot = controller.getStatsSnapshot();
+      expect(snapshot.avDriftMs).toBeGreaterThan(1_500);
+      expect(snapshot.droppedFramesDelta).toBe(0);
+      expect(catchupFrame.closed).toBe(false);
+      controller.dispose();
     });
   });
 });

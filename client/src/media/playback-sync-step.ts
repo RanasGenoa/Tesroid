@@ -5,7 +5,7 @@ import { sendFeedbackIfDue } from "./playback-feedback.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import type { VideoFrameLike } from "./ports.js";
 import { derivePreDecodePolicy } from "./pre-decode-queue.js";
-import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
+import { type LiveEdgeReanchorPolicy, SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
 // 実車の音ズれ・映像停止を切り分けるため、閾値超の事象のみ throttled で送る（仕様 08 §2.2）。
 const OBSERVER_AV_DRIFT_TELEMETRY_MS = 150;
@@ -24,6 +24,23 @@ export function selectSyncPolicy(state: StreamingState): SyncPolicy {
     case "CATCHUP":
     case "BUFFER_HOLD":
       return "MASTER_CLOCK";
+    default:
+      return assertNever(state);
+  }
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.3 (AC-34)
+// ライブエッジ再アンカーは LIVE 用の二次安全網。CATCHUP/BUFFER_HOLD のタイムシフト中は
+// 大ドリフトが期待オフセットであり、発火はサーバー配送と競合する（音声側 AudioBacklogPolicy と対称）。
+export function selectLiveEdgeReanchorPolicy(state: StreamingState): LiveEdgeReanchorPolicy {
+  switch (state.kind) {
+    case "LIVE":
+      return "ALLOW";
+    case "STANDBY":
+    case "INTERACTIVE":
+    case "CATCHUP":
+    case "BUFFER_HOLD":
+      return "SUPPRESS";
     default:
       return assertNever(state);
   }
@@ -68,7 +85,12 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
         stepDirectLowLatency(k, activeQueue, nowMs);
         break;
       case "MASTER_CLOCK":
-        stepMasterClockSync(k, activeQueue, nowMs);
+        stepMasterClockSync(
+          k,
+          activeQueue,
+          nowMs,
+          selectLiveEdgeReanchorPolicy(k.currentStreamingState()),
+        );
         break;
       default:
         assertNever(syncPolicy);
@@ -130,6 +152,7 @@ function stepMasterClockSync(
   k: PlaybackRuntimeKernel,
   activeQueue: LiveVideoQueue | CatchupVideoQueue,
   nowMs: number,
+  reanchorPolicy: LiveEdgeReanchorPolicy,
 ): void {
   while (true) {
     const head = activeQueue.peek();
@@ -142,7 +165,7 @@ function stepMasterClockSync(
       continue;
     }
 
-    const evaluation = k.syncClock().evaluateVideoFrame(head.ptsUs, nowMs);
+    const evaluation = k.syncClock().evaluateVideoFrame(head.ptsUs, nowMs, reanchorPolicy);
     k.setAvDriftMs(evaluation.signedDriftMs);
     if (Math.abs(evaluation.signedDriftMs) >= OBSERVER_AV_DRIFT_TELEMETRY_MS) {
       const diag = k.syncClock().getDiagnostics(nowMs);

@@ -41,7 +41,11 @@ import { MasterSyncClock } from "./sync-clock.js";
 import { Canvas2DRenderer, type VideoDecoderPipeline } from "./video-decoder.js";
 
 export type { PlaybackControllerDeps } from "./playback-kernel.js";
-export { type SyncPolicy, selectSyncPolicy } from "./playback-sync-step.js";
+export {
+  type SyncPolicy,
+  selectLiveEdgeReanchorPolicy,
+  selectSyncPolicy,
+} from "./playback-sync-step.js";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
