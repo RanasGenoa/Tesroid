@@ -1,5 +1,10 @@
-import { assertNever, type StreamingState, selectQueueKind } from "@tesroid/shared";
-import { audioBacklogPolicyFromQueueKind } from "./audio-player-state.js";
+import {
+  assertNever,
+  type ClientBufferingContext,
+  type StreamingState,
+  selectClientBufferingMode,
+} from "@tesroid/shared";
+import { audioBacklogPolicyFromBufferingMode } from "./audio-player-state.js";
 import type { CatchupVideoQueue, LiveVideoQueue, QueuedVideoFrame } from "./frame-queues.js";
 import { sendFeedbackIfDue } from "./playback-feedback.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
@@ -29,21 +34,24 @@ export function selectSyncPolicy(state: StreamingState): SyncPolicy {
   }
 }
 
-// Spec: docs/specs/04-client-playback-avsync.md#2.3 (AC-34)
-// ライブエッジ再アンカーは LIVE 用の二次安全網。CATCHUP/BUFFER_HOLD のタイムシフト中は
-// 大ドリフトが期待オフセットであり、発火はサーバー配送と競合する（音声側 AudioBacklogPolicy と対称）。
-export function selectLiveEdgeReanchorPolicy(state: StreamingState): LiveEdgeReanchorPolicy {
-  switch (state.kind) {
-    case "LIVE":
-      return "ALLOW";
-    case "STANDBY":
-    case "INTERACTIVE":
-    case "CATCHUP":
-    case "BUFFER_HOLD":
-      return "SUPPRESS";
-    default:
-      return assertNever(state);
-  }
+// Spec: docs/specs/04-client-playback-avsync.md#2.3 (AC-34 / AC-39)
+// ライブエッジ再アンカーは LIVE 用の二次安全網。クライアントバッファ方針 LOW_LATENCY の LIVE 以外
+// （CATCHUP / BUFFER_HOLD のタイムシフト中・LOSSLESS の LIVE・INTERACTIVE・STANDBY）では大ドリフトが
+// 期待オフセットまたは無欠落保持の前提であり、発火はサーバー配送と競合する（音声側 AudioBacklogPolicy と対称）。
+export function selectLiveEdgeReanchorPolicy(
+  state: StreamingState,
+  ctx: ClientBufferingContext,
+): LiveEdgeReanchorPolicy {
+  return state.kind === "LIVE" && selectClientBufferingMode(state, ctx) === "LOW_LATENCY"
+    ? "ALLOW"
+    : "SUPPRESS";
+}
+
+function clientBufferingContext(k: PlaybackRuntimeKernel): ClientBufferingContext {
+  return {
+    hasPrimaryAuthority: k.hasPrimaryAuthority(),
+    targetBufferMs: k.targetBufferMs(),
+  };
 }
 
 export function safeCloseVideoFrame(frame: VideoFrameLike): void {
@@ -74,9 +82,11 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
   const jitter = k.syncClock().getJitterState();
   k.audioPlayer().setAdaptiveDelayMs(jitter.adaptiveDelayMs);
   k.audioPlayer().setHoldForVideoBuffering(jitter.isBuffering);
-  // backlog 方針は単一状態からの純粋射影のみを供給する（scheduler 側に条件分岐を作らない）。
+  // backlog 方針はクライアントバッファ方針の純粋射影のみを供給する（scheduler 側に条件分岐を作らない）。
   k.audioPlayer().setBacklogPolicy(
-    audioBacklogPolicyFromQueueKind(selectQueueKind(k.currentStreamingState())),
+    audioBacklogPolicyFromBufferingMode(
+      selectClientBufferingMode(k.currentStreamingState(), clientBufferingContext(k)),
+    ),
   );
 
   if (activeQueue.peek() !== null) {
@@ -89,7 +99,7 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
           k,
           activeQueue,
           nowMs,
-          selectLiveEdgeReanchorPolicy(k.currentStreamingState()),
+          selectLiveEdgeReanchorPolicy(k.currentStreamingState(), clientBufferingContext(k)),
         );
         break;
       default:

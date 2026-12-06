@@ -1,3 +1,4 @@
+import { calculateEffectiveVideoBufferedMs } from "@tesroid/shared";
 import type {
   DropBreakdownSnapshot,
   DropReason,
@@ -121,7 +122,11 @@ export function buildStatsSnapshot(k: PlaybackRuntimeKernel): PlaybackStatsSnaps
   const nowMs = k.clock().nowMs();
   pruneFpsWindow(k.renderedWindow(), nowMs);
   const activeQueue = k.activeQueue();
-  const localVideoBufferedMs = activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0;
+  // Spec 04 AC-40: PLAYBACK_FEEDBACK と同一の単一計算（デコード後スロット + pre-decode 圧縮深度）。
+  const localVideoBufferedMs = calculateEffectiveVideoBufferedMs(
+    activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0,
+    k.preDecodeQueue().ptsDepthMs(),
+  );
   const lastRenderedAtMs = k.lastRenderedAtMsValue();
 
   return {

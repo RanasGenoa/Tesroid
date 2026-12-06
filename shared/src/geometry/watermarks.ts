@@ -53,6 +53,15 @@ export const BUFFER_HOLD_CONSTANTS = {
   minExpireMinutes: 1,
 } as const;
 
+// Spec: docs/specs/03-streaming-transport.md#2.4
+export const LIVE_LAG_MIGRATION_CONSTANTS = {
+  maxThresholdMs: 2_000,
+  minThresholdMs: 800,
+  targetBufferRatio: 0.8,
+  // 単発スパイク除外デバウンス（フィードバック 250 ms の 2 周期相当）。暫定値は仕様 03 §6 参照。
+  sustainMs: 500,
+} as const;
+
 // Spec: docs/specs/04-client-playback-avsync.md#2.1
 export const VIDEO_FEED_DEPTH_CONSTANTS = {
   minFrames: 14,
@@ -222,6 +231,38 @@ export function calculateCatchupMaxBacklogMs(targetBufferMs: number): number {
 export function calculateClientAccumulateMaxDepthMs(targetBufferMs: number): number {
   const baseTarget = Number.isFinite(targetBufferMs) ? Math.max(0, targetBufferMs) : 0;
   return baseTarget + CATCHUP_FLOW_CONSTANTS.clientAccumulateHeadroomMs;
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.4
+// エンドツーエンド実滞留のタイムシフト移行閾値。targetBufferMs <= 0 では無効（低遅延 3 条件）。
+// BUFFER_HOLD 発動時間（リング保持 × 85%）未満を min で構造保証し「滞留蓄積 → 移行 → 排水」の順序を守る。
+export function calculateLiveLagMigrationThresholdMs(
+  targetBufferMs: number,
+  ringBufferMaxSeconds: number = CATCHUP_FLOW_CONSTANTS.ringBufferMaxSeconds,
+): number | null {
+  if (!Number.isFinite(targetBufferMs) || targetBufferMs <= 0) {
+    return null;
+  }
+  const base = clamp(
+    Math.round(targetBufferMs * LIVE_LAG_MIGRATION_CONSTANTS.targetBufferRatio),
+    LIVE_LAG_MIGRATION_CONSTANTS.minThresholdMs,
+    LIVE_LAG_MIGRATION_CONSTANTS.maxThresholdMs,
+  );
+  const holdCeilingMs =
+    nonNegativeFinite(ringBufferMaxSeconds) * 1_000 * BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio;
+  // hold 発動時間と等値の競合を構造的に排除し、厳密に未満とする（仕様 03 §2.4 の順序保証）。
+  return Math.min(base, Math.max(0, holdCeilingMs - 1));
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1
+// 映像ローカルバッファの単一計算（PLAYBACK_FEEDBACK と getStatsSnapshot で共有。AC-40）。
+export function calculateEffectiveVideoBufferedMs(
+  decodedSlotBufferedMs: number,
+  preDecodePtsDepthMs: number,
+): number {
+  const slot = Number.isFinite(decodedSlotBufferedMs) ? Math.max(0, decodedSlotBufferedMs) : 0;
+  const preDecode = Number.isFinite(preDecodePtsDepthMs) ? Math.max(0, preDecodePtsDepthMs) : 0;
+  return slot + preDecode;
 }
 
 export interface CatchupQueueEntryMeta {

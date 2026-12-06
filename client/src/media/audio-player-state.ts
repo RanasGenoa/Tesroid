@@ -10,26 +10,26 @@
 //   現状実装は再生停止中も hold 発動可能で、drainSchedule の hold ゲートが cushion 判定より
 //   先に効くため、STOPPED 側にも保持させなければ振る舞い不変が壊れる（不変条件 8 の単一
 //   payload 保持は維持）。
-import type { QueueKind } from "@tesroid/shared";
+import type { ClientBufferingMode } from "@tesroid/shared";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
 import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
 /**
  * 音声 backlog の扱い方針（映像側 PreDecodePolicy と対称の純粋射影 VO）。
- * LIVE 系はライブエッジ維持のため過去 backlog を剪定対象とし、CATCHUP 系は意図的な
- * タイムシフト蓄積なので剪定しない（仕様 04 §2.2・docs/domain/client-media.md）。
+ * クライアントバッファ方針 LOW_LATENCY はライブエッジ維持のため過去 backlog を剪定対象とし、
+ * LOSSLESS / NONE は意図的なタイムシフト蓄積なので剪定しない（仕様 04 §2.2・docs/domain/client-media.md）。
  */
 export type AudioBacklogPolicy = "LIVE_BOUND" | "ACCUMULATE";
 
-export function audioBacklogPolicyFromQueueKind(kind: QueueKind): AudioBacklogPolicy {
-  switch (kind) {
-    case "LIVE":
+export function audioBacklogPolicyFromBufferingMode(mode: ClientBufferingMode): AudioBacklogPolicy {
+  switch (mode) {
+    case "LOW_LATENCY":
       return "LIVE_BOUND";
-    case "CATCHUP":
+    case "LOSSLESS":
     case "NONE":
       return "ACCUMULATE";
     default:
-      return assertNever(kind);
+      return assertNever(mode);
   }
 }
 

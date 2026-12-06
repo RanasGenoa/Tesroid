@@ -10,6 +10,8 @@ import {
   calculateCatchupFlowProfile,
   calculateCatchupMaxBacklogMs,
   calculateClientAccumulateMaxDepthMs,
+  calculateEffectiveVideoBufferedMs,
+  calculateLiveLagMigrationThresholdMs,
   calculateLiveWatermarks,
   calculateServerRemainingBufferMs,
   computeContainRect,
@@ -372,5 +374,36 @@ describe("shared/geometry (Spec 04 AC-23 クライアント蓄積破棄窓と供
         }
       }
     }
+  });
+});
+
+describe("Spec 03 AC-27 calculateLiveLagMigrationThresholdMs 境界値", () => {
+  it("Spec 03 AC-27: targetBufferMs > 0 では min(上限, max(下限, round(targetBufferMs × 比例))) を返し、targetBufferMs <= 0 では null", () => {
+    expect(calculateLiveLagMigrationThresholdMs(10_000)).toBe(2_000);
+    expect(calculateLiveLagMigrationThresholdMs(2_500)).toBe(2_000);
+    expect(calculateLiveLagMigrationThresholdMs(2_000)).toBe(1_600);
+    expect(calculateLiveLagMigrationThresholdMs(1_000)).toBe(800);
+    expect(calculateLiveLagMigrationThresholdMs(100)).toBe(800);
+    expect(calculateLiveLagMigrationThresholdMs(0)).toBeNull();
+    expect(calculateLiveLagMigrationThresholdMs(-1_000)).toBeNull();
+  });
+
+  it("Spec 03 AC-27: BUFFER_HOLD 発動時間（リング保持 × 85%）未満を構造保証する", () => {
+    // maxSeconds=2 → hold 発動時間 1,700 ms。閾値は hold 発動時間より厳密に未満（1,699 ms）へ縮む。
+    expect(calculateLiveLagMigrationThresholdMs(10_000, 2)).toBe(1_699);
+    // 既定リング保持（60 秒）では hold 発動時間 51,000 ms が制約にならない。
+    expect(
+      calculateLiveLagMigrationThresholdMs(10_000, CATCHUP_FLOW_CONSTANTS.ringBufferMaxSeconds),
+    ).toBe(2_000);
+  });
+});
+
+describe("Spec 04 AC-40 calculateEffectiveVideoBufferedMs 単一正典", () => {
+  it("Spec 04 AC-40: デコード後スロット深度とデコード前圧縮深度を非負クランプで合算する", () => {
+    expect(calculateEffectiveVideoBufferedMs(300, 200)).toBe(500);
+    expect(calculateEffectiveVideoBufferedMs(-50, 100)).toBe(100);
+    expect(calculateEffectiveVideoBufferedMs(100, -20)).toBe(100);
+    expect(calculateEffectiveVideoBufferedMs(0, 0)).toBe(0);
+    expect(calculateEffectiveVideoBufferedMs(Number.NaN, 100)).toBe(100);
   });
 });

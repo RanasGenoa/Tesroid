@@ -6,6 +6,7 @@ import {
   type StreamingEvent,
   type StreamingState,
   type StreamingStateKind,
+  selectClientBufferingMode,
   selectHudModeBadge,
   selectQueueKind,
   shouldPauseGeneration,
@@ -127,7 +128,7 @@ describe("shared/state streaming-fsm", () => {
       expect(selectHudModeBadge(catchupState, bufferedServer)).toBe("BUF");
     });
 
-    it("Spec 03 AC-06: covers full 5x10 state-event transition matrix deterministically", () => {
+    it("Spec 03 AC-06: covers full 5x12 state-event transition matrix deterministically", () => {
       const sampleStates: Record<StreamingStateKind, StreamingState> = {
         STANDBY: { kind: "STANDBY", streamEpoch: 1, reason: "UNAUTHENTICATED" },
         INTERACTIVE: { kind: "INTERACTIVE", streamEpoch: 1, lastInteractionAtMs: 100 },
@@ -147,6 +148,7 @@ describe("shared/state streaming-fsm", () => {
         INTERACTION_TIMEOUT: { type: "INTERACTION_TIMEOUT" },
         CATCHUP_DRAINED: { type: "CATCHUP_DRAINED" },
         SOCKET_CONGESTED: { type: "SOCKET_CONGESTED", targetBufferMs: 0, resumePtsUs: null },
+        STREAM_LAG_DETECTED: { type: "STREAM_LAG_DETECTED", targetBufferMs: 0, resumePtsUs: null },
         HOLD_THRESHOLD_REACHED: { type: "HOLD_THRESHOLD_REACHED", atMs: 400 },
         HOLD_DRAINED: { type: "HOLD_DRAINED", newStreamEpoch: 2 },
         STREAM_RESET: { type: "STREAM_RESET", newStreamEpoch: 2 },
@@ -165,6 +167,7 @@ describe("shared/state streaming-fsm", () => {
           INTERACTION_TIMEOUT: "STANDBY",
           CATCHUP_DRAINED: "STANDBY",
           SOCKET_CONGESTED: "STANDBY",
+          STREAM_LAG_DETECTED: "STANDBY",
           HOLD_THRESHOLD_REACHED: "STANDBY",
           HOLD_DRAINED: "STANDBY",
           STREAM_RESET: "STANDBY",
@@ -178,6 +181,7 @@ describe("shared/state streaming-fsm", () => {
           INTERACTION_TIMEOUT: "LIVE",
           CATCHUP_DRAINED: "INTERACTIVE",
           SOCKET_CONGESTED: "INTERACTIVE",
+          STREAM_LAG_DETECTED: "INTERACTIVE",
           HOLD_THRESHOLD_REACHED: "INTERACTIVE",
           HOLD_DRAINED: "INTERACTIVE",
           STREAM_RESET: "LIVE",
@@ -191,6 +195,7 @@ describe("shared/state streaming-fsm", () => {
           INTERACTION_TIMEOUT: "LIVE",
           CATCHUP_DRAINED: "LIVE",
           SOCKET_CONGESTED: "LIVE",
+          STREAM_LAG_DETECTED: "LIVE",
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "LIVE",
           STREAM_RESET: "LIVE",
@@ -204,6 +209,7 @@ describe("shared/state streaming-fsm", () => {
           INTERACTION_TIMEOUT: "CATCHUP",
           CATCHUP_DRAINED: "LIVE",
           SOCKET_CONGESTED: "CATCHUP",
+          STREAM_LAG_DETECTED: "CATCHUP",
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "CATCHUP",
           STREAM_RESET: "LIVE",
@@ -217,6 +223,7 @@ describe("shared/state streaming-fsm", () => {
           INTERACTION_TIMEOUT: "BUFFER_HOLD",
           CATCHUP_DRAINED: "BUFFER_HOLD",
           SOCKET_CONGESTED: "BUFFER_HOLD",
+          STREAM_LAG_DETECTED: "BUFFER_HOLD",
           HOLD_THRESHOLD_REACHED: "BUFFER_HOLD",
           HOLD_DRAINED: "LIVE",
           STREAM_RESET: "LIVE",
@@ -225,11 +232,16 @@ describe("shared/state streaming-fsm", () => {
         },
       };
 
-      // 移行バリアント: targetBufferMs > 0 かつ再開アンカー既知では LIVE が CATCHUP へ移行する（Spec 03 AC-25）。
+      // 移行バリアント: targetBufferMs > 0 かつ再開アンカー既知では LIVE が CATCHUP へ移行する（Spec 03 AC-25 / AC-27）。
       const migrationEvents: Record<StreamingEvent["type"], StreamingEvent> = {
         ...sampleEvents,
         SOCKET_CONGESTED: {
           type: "SOCKET_CONGESTED",
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        },
+        STREAM_LAG_DETECTED: {
+          type: "STREAM_LAG_DETECTED",
           targetBufferMs: 10_000,
           resumePtsUs: 450_000,
         },
@@ -239,7 +251,11 @@ describe("shared/state streaming-fsm", () => {
         Record<StreamingEvent["type"], StreamingStateKind>
       > = {
         ...expectedMatrix,
-        LIVE: { ...expectedMatrix.LIVE, SOCKET_CONGESTED: "CATCHUP" },
+        LIVE: {
+          ...expectedMatrix.LIVE,
+          SOCKET_CONGESTED: "CATCHUP",
+          STREAM_LAG_DETECTED: "CATCHUP",
+        },
       };
 
       const runMatrix = (
@@ -557,6 +573,117 @@ describe("shared/state streaming-fsm", () => {
         expect(result.nextState).toEqual(state);
         expect(result.effects).toEqual([]);
       }
+    });
+  });
+  describe("Spec 03 AC-27 (shared FSM 遷移) エンドツーエンド実滞留超過による CATCHUP タイムシフト移行", () => {
+    it("Spec 03 AC-27: LIVE + STREAM_LAG_DETECTED は targetBufferMs > 0 かつ resumePtsUs 既知で streamEpoch を進めずに CATCHUP へ遷移する", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      expect(
+        transitionStreamingState(live, {
+          type: "STREAM_LAG_DETECTED",
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        }),
+      ).toEqual({
+        nextState: {
+          kind: "CATCHUP",
+          streamEpoch: 7,
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        },
+        effects: [{ type: "BROADCAST_STATE" }, { type: "START_CATCHUP_PACER" }],
+      });
+    });
+    it("Spec 03 AC-27: LIVE + STREAM_LAG_DETECTED は resumePtsUs 未知で no-op 自己遷移（ENTER_LIVE_HYSTERESIS は発火しない）", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      const result = transitionStreamingState(live, {
+        type: "STREAM_LAG_DETECTED",
+        targetBufferMs: 10_000,
+        resumePtsUs: null,
+      });
+      expect(result.nextState).toEqual(live);
+      expect(result.effects).toEqual([]);
+    });
+  });
+  describe("Spec 03 AC-28 (shared FSM 遷移) 低遅延 3 条件におけるエンドツーエンド実滞留非遷移", () => {
+    it("Spec 03 AC-28: STREAM_LAG_DETECTED は低遅延 3 条件を含む全非移行状態で no-op 自己遷移し effects を発火しない", () => {
+      const states: readonly StreamingState[] = [
+        { kind: "STANDBY", streamEpoch: 7, reason: "REAR_STANDBY" },
+        { kind: "INTERACTIVE", streamEpoch: 7, lastInteractionAtMs: 500 },
+        { kind: "CATCHUP", streamEpoch: 7, targetBufferMs: 10_000, resumePtsUs: 100 },
+        { kind: "BUFFER_HOLD", streamEpoch: 7, holdSinceMs: 1_000 },
+      ];
+      for (const state of states) {
+        const result = transitionStreamingState(state, {
+          type: "STREAM_LAG_DETECTED",
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        });
+        expect(result.nextState).toEqual(state);
+        expect(result.effects).toEqual([]);
+      }
+    });
+    it("Spec 03 AC-28: targetBufferMs === 0 でも STREAM_LAG_DETECTED は no-op（低遅延 3 条件のゲートはサーバー側 dispatch が唯一所有する）", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      const result = transitionStreamingState(live, {
+        type: "STREAM_LAG_DETECTED",
+        targetBufferMs: 0,
+        resumePtsUs: 450_000,
+      });
+      expect(result.nextState).toEqual(live);
+      expect(result.effects).toEqual([]);
+    });
+  });
+  describe("Spec 04 AC-38 selectClientBufferingMode 純粋セレクタ（3 射影の単一正典）", () => {
+    const primaryCtx = { hasPrimaryAuthority: true, targetBufferMs: 10_000 } as const;
+    it("Spec 04 AC-38: LIVE プライマリ authority かつ targetBufferMs > 0 は LOSSLESS、低遅延 3 条件は LOW_LATENCY", () => {
+      expect(selectClientBufferingMode({ kind: "LIVE", streamEpoch: 1 }, primaryCtx)).toBe(
+        "LOSSLESS",
+      );
+      expect(
+        selectClientBufferingMode(
+          { kind: "LIVE", streamEpoch: 1 },
+          {
+            hasPrimaryAuthority: true,
+            targetBufferMs: 0,
+          },
+        ),
+      ).toBe("LOW_LATENCY");
+      expect(
+        selectClientBufferingMode(
+          { kind: "LIVE", streamEpoch: 1 },
+          {
+            hasPrimaryAuthority: false,
+            targetBufferMs: 10_000,
+          },
+        ),
+      ).toBe("LOW_LATENCY");
+      expect(
+        selectClientBufferingMode(
+          { kind: "INTERACTIVE", streamEpoch: 1, lastInteractionAtMs: 0 },
+          primaryCtx,
+        ),
+      ).toBe("LOW_LATENCY");
+    });
+    it("Spec 04 AC-38: CATCHUP / BUFFER_HOLD は LOSSLESS、STANDBY は NONE", () => {
+      expect(
+        selectClientBufferingMode(
+          { kind: "CATCHUP", streamEpoch: 1, targetBufferMs: 10_000, resumePtsUs: 0 },
+          primaryCtx,
+        ),
+      ).toBe("LOSSLESS");
+      expect(
+        selectClientBufferingMode(
+          { kind: "BUFFER_HOLD", streamEpoch: 1, holdSinceMs: 0 },
+          primaryCtx,
+        ),
+      ).toBe("LOSSLESS");
+      expect(
+        selectClientBufferingMode(
+          { kind: "STANDBY", streamEpoch: 1, reason: "REAR_STANDBY" },
+          primaryCtx,
+        ),
+      ).toBe("NONE");
     });
   });
 });
