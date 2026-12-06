@@ -29,7 +29,7 @@
   - 既定は **無効（OFF）** とし、有効/無効フラグはサーバー設定に一元保存する（`localStorage` 不使用）。無効時はイベント記録・コンソールフック・フラッシュを行わずゼロオーバーヘッドとする。
   - 有効化時は `1,000 ms` 周期（キュー上限 `500` 件）で WS `0x15` チャンネルへ送信し、`console.warn` / `console.error` も再帰ガードおよび循環参照安全なシリアライズ付きで記録する。無効化時は停止前に最終イベント（`telemetry_disabled`）をフラッシュする。
   - 高頻度の同期微調整イベントは `500 ms` スロットル＋抑止件数カウンタで記録量を抑制する。
-  - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、破棄内訳 `drops`、および評価時点のジッタ・停滞状態（`adaptiveDelayMs` / `stallCushionMs` / `videoBuffering`）を読み取り専用の付帯診断として含む。付帯診断は制御経路へ一切影響しない。
+  - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、破棄内訳 `drops`、および評価時点のジッタ・停滞状態（`adaptiveDelayMs` / `stallCushionMs` / `videoBuffering`）、マスタークロック種別・音声コンテキスト状態（`masterSource` / `audioContextState`）を読み取り専用の付帯診断として含む。また `AudioContext` の状態変化時は `audio/context_state`（`from` / `to`）を記録する。付帯診断は制御経路へ一切影響しない。
   - クライアントの破棄計上は、既存の総計契約（`droppedFrames`）を不変に保ったまま、排他的な理由別内訳（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）を保持する。理由別カウンタの合計は常に総計と一致しなければならない。
 - **サーバー永続化 & ローテーション**:
   - セッション開始時はメモリ上で一意なセッション ID（`session-YYYYMMDD-HHMMSS-<ランダム>`）を発行するのみとし、**最初のイベントが実際に到着するまでディスク I/O を行わない（遅延ファイル作成）**。
@@ -49,7 +49,7 @@
 - サーバーは状態遷移と認証成否を **1 イベント 1 行の JSON**（`event` と `at` を含む固定キー＋事象別フィールド）として標準出力へ出力する。人間向け自由文字列ログは追加しない。
 - 許可イベントとフィールド（値は列挙子・数値・真偽値・`null` のみ）:
   - `power_transition`: 電源 FSM の確定遷移のみ（`from`, `to`）。
-  - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
+  - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別。例: `SESSION_ACTIVATED` / `SOCKET_CONGESTED` / `STREAM_LAG_DETECTED` / `USER_INTERACTION`。`trigger` により遷移源を判別する — ソケット送信残量の水位超過（`SOCKET_CONGESTED`）とエンドツーエンド実滞留の閾値持続超過（`STREAM_LAG_DETECTED`、[仕様書 03 §2.4](03-streaming-transport.md)）を区別できる）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
   - `catchup_lifecycle`: CATCHUP 排水の開始と完了（`phase`（`start`/`drained`）、開始時のみ `backlogEntries`, `targetBufferMs`）。
   - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
   - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。
@@ -114,9 +114,13 @@
   - **Given** テレメトリを有効化したクライアント
   - **When** A/V ドリフトが検出閾値（150 ms）を超えて `av_drift` を発火させる
   - **Then** イベント data に評価時点のジッタ・停滞状態 `adaptiveDelayMs`・`stallCushionMs`・`videoBuffering` が含まれ、制御経路へ影響しない。
+- **AC-10 (av_drift のクロック種別・音声状態付帯診断と context_state 遷移記録)**:
+  - **Given** テレメトリを有効化したクライアント
+  - **When** `av_drift` イベントを発火させる／`AudioContext` の状態が変化する
+  - **Then** `av_drift` の data に `masterSource` と `audioContextState` が含まれ、状態変化時には `audio/context_state`（`{ from, to }`）が 1 回記録される（制御経路へ影響しない）。
 
 ---
 
 ## 6. 要確認事項
 
-未解決の確認事項はありません（すべて方針確定済み）。クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）、および `av_drift` 付帯診断（AC-08）・破棄理由別内訳（AC-07）は、実機計測での切り分け有効性が確認されたため正式仕様として確定する。
+未解決の確認事項はありません（すべて方針確定済み）。クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`audio/context_state`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）、および `av_drift` 付帯診断（AC-08）・破棄理由別内訳（AC-07）は、実機計測での切り分け有効性が確認されたため正式仕様として確定する。

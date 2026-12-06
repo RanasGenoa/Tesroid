@@ -9,6 +9,7 @@ import {
   type MediaFrame,
   PROTOCOL_TIMING,
   STREAM_BOUNDS,
+  selectClientBufferingMode,
   type TelemetryCategory,
   VIDEO_FEED_DEPTH_CONSTANTS,
   VIDEO_FLAG,
@@ -28,6 +29,7 @@ import {
   type AudioDecoderFactory,
   type AudioGainNodeLike,
   AudioPlayerPipeline,
+  audioBacklogPolicyFromBufferingMode,
   type Canvas2DContextLike,
   Canvas2DRenderer,
   type CanvasElementLike,
@@ -38,6 +40,7 @@ import {
   playbackPtsUsFromState,
   StreamEpochGate,
   SYNC_CLOCK_CONSTANTS,
+  selectLiveEdgeReanchorPolicy,
   selectSyncPolicy,
   type VideoDecoderAdapter,
   type VideoDecoderConfigProbe,
@@ -398,6 +401,8 @@ class FakeAudioContextHarness {
       destination,
       resume: async () => {
         harness.state = "running";
+        // 実ブラウザと同様に状態変化通知を発火する（仕様 08 AC-10）。
+        ctx.onstatechange?.();
       },
       close: async () => {
         harness.state = "closed";
@@ -628,6 +633,8 @@ describe("client/media (Spec 04)", () => {
       });
       const canvas = new FakeCanvasElement();
       controller.attachCanvas(canvas);
+      // 飽和破棄のサブケースは live_bound 受理ゲート（AC-21/AC-32）を検証する → 低遅延モード範囲。
+      controller.setTargetBufferMs(0);
       controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
       await controller.unlockAudioOnGesture();
 
@@ -1302,6 +1309,482 @@ describe("client/media (Spec 04)", () => {
       secController.dispose();
     });
   });
+
+  describe("Spec 04 AC-34 CATCHUP/BUFFER_HOLD 中のライブエッジ再アンカー抑止", () => {
+    it("AC-34: SUPPRESS 方針では +1,500ms 超ドリフトでも REANCHOR_LIVE・即描画フォールバックを発火せず WAIT を返す", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(5_000_000, 1_000);
+
+      // 映像が音声マスタークロックより +3,000ms 先行: SUPPRESS では strict 1x 評価で待機する
+      const suppressed = syncClock.evaluateVideoFrame(8_000_000, 1_000, "SUPPRESS");
+      expect(suppressed.action).toBe("WAIT");
+      expect(suppressed.signedDriftMs).toBe(3_000);
+      expect(suppressed.waitMs).toBeGreaterThan(0);
+
+      // ALLOW（LIVE）では既存の二次安全網がそのまま発火する（第 3 引数省略は後方互換）
+      const allowed = syncClock.evaluateVideoFrame(8_000_000, 1_000);
+      expect(allowed.action).toBe("REANCHOR_LIVE");
+      expect(allowed.signedDriftMs).toBe(3_000);
+    });
+
+    it("AC-34: SUPPRESS でも後方 DROP_LATE と音声クロック無効時の AC-19 外挿再アンカーは維持される", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(5_000_000, 1_000);
+      const behind = syncClock.evaluateVideoFrame(2_000_000, 1_000, "SUPPRESS");
+      expect(behind.action).toBe("DROP_LATE");
+      expect(behind.signedDriftMs).toBe(-3_000);
+
+      // 音声マスタークロック無効時の AC-19 外挿再アンカーは抑止対象外（無限 WAIT 防止）
+      const fallbackClock = new MasterSyncClock();
+      fallbackClock.recordFrameRendered(0, 1_000);
+      const extrapolated = fallbackClock.evaluateVideoFrame(5_000_000, 1_200, "SUPPRESS");
+      expect(extrapolated.action).toBe("RENDER_NOW");
+    });
+
+    it("AC-34: strict 境界 +1,500ms は不変 — ちょうど 1,500 では発火せず 1,501 で ALLOW が発火する", () => {
+      const syncClock = new MasterSyncClock();
+      syncClock.updateLocalAudioClock(0, 1_000);
+      expect(syncClock.evaluateVideoFrame(1_500_000, 1_000).action).not.toBe("REANCHOR_LIVE");
+      expect(syncClock.evaluateVideoFrame(1_501_000, 1_000).action).toBe("REANCHOR_LIVE");
+    });
+
+    it("AC-34: selectLiveEdgeReanchorPolicy はクライアントバッファ方針から網羅射影し AudioBacklogPolicy と対称になる", () => {
+      expect(
+        selectLiveEdgeReanchorPolicy(
+          { kind: "LIVE", streamEpoch: 1 },
+          {
+            hasPrimaryAuthority: true,
+            targetBufferMs: 0,
+          },
+        ),
+      ).toBe("ALLOW");
+      expect(
+        selectLiveEdgeReanchorPolicy(
+          { kind: "STANDBY", streamEpoch: 1, reason: "REAR_STANDBY" },
+          {
+            hasPrimaryAuthority: true,
+            targetBufferMs: 10_000,
+          },
+        ),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy(
+          {
+            kind: "INTERACTIVE",
+            streamEpoch: 1,
+            lastInteractionAtMs: 0,
+          },
+          { hasPrimaryAuthority: true, targetBufferMs: 10_000 },
+        ),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy(
+          {
+            kind: "CATCHUP",
+            streamEpoch: 1,
+            targetBufferMs: 10_000,
+            resumePtsUs: 0,
+          },
+          { hasPrimaryAuthority: true, targetBufferMs: 10_000 },
+        ),
+      ).toBe("SUPPRESS");
+      expect(
+        selectLiveEdgeReanchorPolicy(
+          { kind: "BUFFER_HOLD", streamEpoch: 1, holdSinceMs: 0 },
+          { hasPrimaryAuthority: true, targetBufferMs: 10_000 },
+        ),
+      ).toBe("SUPPRESS");
+    });
+
+    it("AC-34: CATCHUP 中に映像が音声マスタークロックより閾値超先行しても描画せず破棄もせずドリフトのみ計上する", async () => {
+      const clock = new FakeClock(10_000);
+      const audioHarness = new FakeAudioContextHarness();
+      const videoFactory = new FakeVideoDecoderFactory();
+      videoFactory.autoOutput = false;
+      const controller = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: audioHarness.factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      for (let i = 0; i < 9; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+
+      // resumeCatchup 付きタイムシフト移行 → CATCHUP 遷移とパイプライン再初期化
+      controller.dispatchStreamingEvent({
+        type: "SESSION_ACTIVATED",
+        streamEpoch: 2,
+        resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 0 },
+      });
+      expect(controller.getStreamingState().kind).toBe("CATCHUP");
+
+      // epoch 2 の音声を再構成してマスタークロックを有効化し、映像を先行させる
+      controller.handleMediaFrame(makeAudioFrame(2, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      for (let i = 0; i < 9; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(2, i * 20_000));
+      }
+      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+
+      // デコード済み出力（映像 pts が音声マスターより数秒先行）がスロットへ入る
+      const catchupFrame = new TrackedVideoFrame(6_000_000);
+      videoFactory.getLatestInstance()?.emitOutput(catchupFrame);
+      await flushMicrotasks();
+      clock.advanceBy(10);
+
+      const snapshot = controller.getStatsSnapshot();
+      expect(snapshot.avDriftMs).toBeGreaterThan(1_500);
+      expect(snapshot.droppedFramesDelta).toBe(0);
+      expect(catchupFrame.closed).toBe(false);
+      controller.dispose();
+    });
+  });
+
+  describe("Spec 04 AC-38 LOSSLESS 圧縮蓄積耐性と低遅延境界の分離", () => {
+    it("Spec 04 AC-38: targetBufferMs > 0 のプライマリ LIVE では 8 秒級バーストでもデコード前破棄 0・圧縮蓄積が localVideoBufferedMs に完全計上される", async () => {
+      const clock = new FakeClock(0);
+      const controller = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      // 既定 targetBufferMs = 10,000 ms・プライマリ権威 → LOSSLESS。
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+
+      // 240 枚（33.3 ms 刻みで約 8 秒分）バースト。live_bound 上限（30fps で 91 枚）を大超過する。
+      for (let i = 0; i < 240; i += 1) {
+        const key = i % 30 === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+
+      const snapshot = controller.getStatsSnapshot();
+      expect(snapshot.droppedFramesDelta).toBe(0);
+      expect(controller.getDropBreakdown().pre_decode).toBe(0);
+      // 圧縮蓄積（pre-decode 深度 + 描画スロット）が localVideoBufferedMs に完全計上される（AC-40 単一正典）。
+      expect(snapshot.localVideoBufferedMs).toBeGreaterThanOrEqual(4_000);
+      controller.dispose();
+    });
+
+    it("Spec 04 AC-38: INTERACTIVE でも従来の低遅延挙動がそのまま維持される（バーストは従来どおり破棄・無欠落保持なし）", async () => {
+      const clock = new FakeClock(0);
+      const controller = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      controller.dispatchStreamingEvent({
+        type: "USER_INTERACTION",
+        atMs: clock.nowMs(),
+        newStreamEpoch: 1,
+      });
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      for (let i = 0; i < 150; i += 1) {
+        const key = i % 30 === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+      // LOW_LATENCY（INTERACTIVE）では従来のライブエッジ直結描画経路が維持され、バーストは
+      // 従来どおり破棄計上される（LOSSLESS のような無欠落保持が発生しない）。
+      expect(controller.getStatsSnapshot().droppedFramesDelta).toBeGreaterThan(0);
+      controller.dispose();
+    });
+
+    it("Spec 04 AC-38: セカンダリ権威では従来の live_bound 上限と GOP 安全バックプレッシャがそのまま維持される", async () => {
+      const clock = new FakeClock(0);
+      const controller = new PlaybackController({
+        transport: new FakeWsTransport(),
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      controller.setPrimaryAuthority(false);
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      for (let i = 0; i < 150; i += 1) {
+        const key = i % 30 === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+      // セカンダリ（hasPrimaryAuthority=false）は LOW_LATENCY: live_bound 上限が従来どおり維持される。
+      expect(controller.getDropBreakdown().pre_decode).toBeGreaterThan(0);
+      controller.dispose();
+    });
+  });
+
+  describe("Spec 04 AC-39 LOSSLESS のライブエッジ再アンカー・音声剪定抑止", () => {
+    it("Spec 04 AC-39: LOSSLESS の 3 射影は再アンカー SUPPRESS・音声 ACCUMULATE・pre-decode accumulate であり、低遅延 3 条件は従来どおり", () => {
+      const losslessCtx = { hasPrimaryAuthority: true, targetBufferMs: 10_000 } as const;
+      const lowLatencyCtx = { hasPrimaryAuthority: true, targetBufferMs: 0 } as const;
+      expect(selectClientBufferingMode({ kind: "LIVE", streamEpoch: 1 }, losslessCtx)).toBe(
+        "LOSSLESS",
+      );
+      expect(audioBacklogPolicyFromBufferingMode("LOSSLESS")).toBe("ACCUMULATE");
+      expect(audioBacklogPolicyFromBufferingMode("LOW_LATENCY")).toBe("LIVE_BOUND");
+      expect(selectLiveEdgeReanchorPolicy({ kind: "LIVE", streamEpoch: 1 }, losslessCtx)).toBe(
+        "SUPPRESS",
+      );
+      // 低遅延 3 条件（targetBufferMs === 0）は従来どおり ALLOW + LIVE_BOUND。
+      expect(selectClientBufferingMode({ kind: "LIVE", streamEpoch: 1 }, lowLatencyCtx)).toBe(
+        "LOW_LATENCY",
+      );
+      expect(selectLiveEdgeReanchorPolicy({ kind: "LIVE", streamEpoch: 1 }, lowLatencyCtx)).toBe(
+        "ALLOW",
+      );
+    });
+
+    it("Spec 04 AC-39: LOSSLESS の LIVE で音声マスタークロックより閾値超先行するバーストでも live_edge_reanchor 剪定が発生しない", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
+      const telemetry = new ClientTelemetryReporter({ transport, clock });
+      telemetry.setEnabled(true);
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: audioHarness.factory,
+        observer: {
+          onFrameRendered: () => {},
+          onDroppedFrames: () => {},
+          onDecoderError: () => {},
+          emitTelemetry: (
+            category: TelemetryCategory,
+            event: string,
+            data?: Record<string, unknown>,
+          ) => telemetry.record(category, event, data),
+          recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+            telemetry.recordThrottledSync(event, data),
+        },
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      // 既定 targetBufferMs = 10,000 ms → LOSSLESS（再アンカー SUPPRESS・音声 ACCUMULATE）。
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      // 音声 5 秒分を先読み保持させ、映像バーストの先行深度とカバー範囲を揃える。
+      for (let i = 1; i <= 250; i += 1) {
+        controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+      }
+      audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+      // 映像キーフレーム + デルタを音声マスタークロックより約 5 秒先行させる。
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+      const burstFrame = new TrackedVideoFrame(5_000_000);
+      videoFactory.getLatestInstance()?.emitOutput(burstFrame);
+      await flushMicrotasks();
+      clock.advanceBy(20);
+
+      const snapshot = controller.getStatsSnapshot();
+      expect(snapshot.avDriftMs).toBeGreaterThan(1_500);
+      expect(snapshot.droppedFramesDelta).toBe(0);
+
+      clock.advanceBy(1_200);
+      const events = transport.sentFrames
+        .filter((frame) => frame[0] === 0x15)
+        .flatMap((frame) => decodeTelemetryFrame(frame ?? new Uint8Array(0)).events);
+      const reanchorDrops = events.filter(
+        (event) =>
+          event.event === "stale_drop" &&
+          (event.data?.reason === "live_edge_reanchor" ||
+            event.data?.reason === "underrun_recovery_prune"),
+      );
+      expect(reanchorDrops).toHaveLength(0);
+      expect(burstFrame.closed).toBe(false);
+      controller.dispose();
+    });
+
+    it("Spec 04 AC-39: LOSSLESS の LIVE では underrun 復帰時に underrun_recovery_prune が発火しない（ACCUMULATE で無欠落保持）", async () => {
+      const clock = new FakeClock(20_000);
+      const transport = new FakeWsTransport();
+      const videoFactory = new FakeVideoDecoderFactory();
+      const audioFactory = new FakeAudioDecoderFactory();
+      const audioHarness = new FakeAudioContextHarness();
+      const telemetry = new ClientTelemetryReporter({ transport, clock });
+      telemetry.setEnabled(true);
+      let resetRequests = 0;
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {
+          resetRequests += 1;
+        },
+        clock,
+        videoDecoderFactory: videoFactory,
+        audioDecoderFactory: audioFactory,
+        audioContextFactory: audioHarness.factory,
+        observer: {
+          onFrameRendered: () => {},
+          onDroppedFrames: () => {},
+          onDecoderError: () => {},
+          emitTelemetry: (
+            category: TelemetryCategory,
+            event: string,
+            data?: Record<string, unknown>,
+          ) => telemetry.record(category, event, data),
+          recordThrottledSync: (event: string, data?: Record<string, unknown>) =>
+            telemetry.recordThrottledSync(event, data),
+        },
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      // 既定 targetBufferMs = 10,000 ms → LOSSLESS（音声 ACCUMULATE: underrun 復帰剪定なし）。
+      const GOP = 5;
+      let mediaMs = 0;
+      let videoIndex = 0;
+      const feedVideo = () => {
+        const key = videoIndex % GOP === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, mediaMs * 1_000, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+        videoIndex += 1;
+      };
+      const feedAudio = () => {
+        controller.handleMediaFrame(makeAudioFrame(1, mediaMs * 1_000));
+      };
+      const step = (withAudio: boolean) => {
+        mediaMs += 20;
+        if (withAudio) {
+          feedAudio();
+        }
+        feedVideo();
+        clock.advanceBy(20);
+        audioHarness.currentTimeSec = mediaMs / 1_000;
+      };
+
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      await controller.unlockAudioOnGesture();
+      audioFactory.defaultFormat = "f32";
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+      await flushMicrotasks();
+      // 通常供給で LIVE 遷移してから試験する（AC-27 と同一の定常手順）。
+      for (let i = 0; i < 30; i += 1) {
+        step(true);
+      }
+      // 供給輻輳 1.5 s: 音声スケジュール枯渇による underrun を誘発する。
+      const gapStartMediaMs = mediaMs;
+      for (let i = 0; i < 75; i += 1) {
+        step(false);
+      }
+      // 解消後、過去 PTS のバックログが一括到着する（復帰窓）。
+      for (let ptsMs = gapStartMediaMs + 20; ptsMs <= mediaMs; ptsMs += 20) {
+        controller.handleMediaFrame(makeAudioFrame(1, ptsMs * 1_000));
+      }
+      await flushMicrotasks();
+      // 復帰後の定常窓。
+      for (let i = 0; i < 120; i += 1) {
+        step(true);
+      }
+      clock.advanceBy(1_000);
+
+      const events = transport.sentFrames
+        .filter((frame) => frame[0] === 0x15)
+        .flatMap((frame) => decodeTelemetryFrame(frame ?? new Uint8Array(0)).events);
+      const pruneEvents = events.filter(
+        (event) => event.event === "stale_drop" && event.data?.reason === "underrun_recovery_prune",
+      );
+      const reanchorEvents = events.filter(
+        (event) => event.event === "stale_drop" && event.data?.reason === "live_edge_reanchor",
+      );
+      // 空振り防止: underrun → resume が実際に発火した上での剪定 0 件であることを固定する。
+      expect(events.some((event) => event.event === "underrun")).toBe(true);
+      expect(events.some((event) => event.event === "resume")).toBe(true);
+      expect(pruneEvents).toHaveLength(0);
+      expect(reanchorEvents).toHaveLength(0);
+      expect(resetRequests).toBe(0);
+      expect(audioHarness.state).toBe("running");
+      controller.dispose();
+    });
+  });
+
+  describe("Spec 04 AC-40 映像ローカルバッファ統計の単一正典一致", () => {
+    it("Spec 04 AC-40: getStatsSnapshot().localVideoBufferedMs と PLAYBACK_FEEDBACK.videoBufferedMs が単一正典で一致する", async () => {
+      const clock = new FakeClock(0);
+      const transport = new FakeWsTransport();
+      const controller = new PlaybackController({
+        transport,
+        onRequestStreamReset: () => {},
+        clock,
+        videoDecoderFactory: new FakeVideoDecoderFactory(),
+        audioDecoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: new FakeAudioContextHarness().factory,
+      });
+      controller.attachCanvas(new FakeCanvasElement());
+      controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+      controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+      await flushMicrotasks();
+      // 40 枚投入: 描画スロット（16 枚）へ供給され残りは pre-decode 圧縮層に滞留する。
+      for (let i = 0; i < 40; i += 1) {
+        const key = i % 10 === 0;
+        controller.handleMediaFrame(
+          makeVideoFrame(1, i * 33_333, (key ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC),
+        );
+      }
+      await flushMicrotasks();
+
+      // 1ms 刻みで進行させ、投入後に届く最初の PLAYBACK_FEEDBACK の送信直後で snapshot を比較する。
+      // そのステップ以降に残留タイマーが存在しないため、feedback と同一のキュー深度で読める。
+      const framesBeforeLoop = transport.sentFrames.length;
+      let sawFeedback = false;
+      for (let step = 0; step < 400 && !sawFeedback; step += 1) {
+        clock.advanceBy(1);
+        sawFeedback = transport.sentFrames.length > framesBeforeLoop;
+      }
+      expect(sawFeedback).toBe(true);
+      const feedbackMsg = decodeClientControlFrame(
+        transport.sentFrames[transport.sentFrames.length - 1] ?? new Uint8Array(0),
+      );
+      expect(feedbackMsg.type).toBe("PLAYBACK_FEEDBACK");
+      const snapshot = controller.getStatsSnapshot();
+      expect(
+        Math.abs(
+          snapshot.localVideoBufferedMs -
+            (feedbackMsg as { videoBufferedMs: number }).videoBufferedMs,
+        ),
+      ).toBeLessThanOrEqual(1);
+      // 40 枚投入では描画スロット分より圧縮深度が含まれ正値となる（双方 0 になる場合の偽陽性を防止）。
+      expect(snapshot.localVideoBufferedMs).toBeGreaterThan(0);
+      controller.dispose();
+    });
+  });
 });
 
 describe("クライアント観測結線 (Spec 08)", () => {
@@ -1925,6 +2408,8 @@ describe("Spec 04 再アンカーと音声供給（詳細）", () => {
       });
       const canvas = new FakeCanvasElement();
       controller.attachCanvas(canvas);
+      // 再アンカー安全網（ALLOW）は低遅延モード（LOW_LATENCY）専用 → targetBufferMs = 0 に限定する。
+      controller.setTargetBufferMs(0);
       controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
       await controller.unlockAudioOnGesture();
       controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
@@ -2125,6 +2610,9 @@ describe("仕様 04 AC-18 トランスポート再接続時の再生パイプラ
       audioContextFactory: audioHarness.factory,
     });
     controller.attachCanvas(new FakeCanvasElement());
+    // 再接続後の収束は低遅延モードの安全網（再アンカー ALLOW）経由で検証する。
+    // LOSSLESS のジャンプなし収束は実機 E2E（E1/E2 シナリオ）で検証する。
+    controller.setTargetBufferMs(0);
     controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
     void controller.unlockAudioOnGesture();
     controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
@@ -2493,6 +2981,9 @@ describe("仕様 04 AC-27 LIVE 中の複数回 underrun 後の音声クロック
     });
     const canvas = new FakeCanvasElement();
     controller.attachCanvas(canvas);
+    // 低遅延モード（LOW_LATENCY: targetBufferMs === 0）に限定する。targetBufferMs > 0 の
+    // プライマリ LIVE は LOSSLESS（再アンカー・音声剪定抑止）であり AC-39 の範囲になるため。
+    controller.setTargetBufferMs(0);
     const GOP = 5;
     let mediaMs = 0;
     let videoIndex = 0;
@@ -3153,6 +3644,8 @@ describe("仕様 04 AC-32 LIVE 揺らぎ復旧時の受理ゲート閉鎖発振�
     const canvas = new FakeCanvasElement();
     controller.attachCanvas(canvas);
     controller.setTargetFps(targetFps);
+    // AC-32 群は live_bound の coverage 不変条件・受理ゲートを検証する → 低遅延モード範囲。
+    controller.setTargetBufferMs(0);
     controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
     await controller.unlockAudioOnGesture();
     audioFactory.defaultFormat = "f32";
@@ -3282,5 +3775,256 @@ describe("仕様 04 AC-32 LIVE 揺らぎ復旧時の受理ゲート閉鎖発振�
     expect(controller.getStreamingState().kind).toBe("LIVE");
     expect(audioHarness.state).toBe("running");
     controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-35 プライマリ権威の PRIMARY_REF 非参照と昇格時クリア", () => {
+  it("AC-35: プライマリは自己の PONG エコー PRIMARY_REF を取り込まず、ローカル音声クロック idle 時に AC-19 フォールバックで即描画する", async () => {
+    const clock = new FakeClock(10_000);
+    const videoFactory = new FakeVideoDecoderFactory();
+    videoFactory.autoOutput = false;
+    const controller = new PlaybackController({
+      transport: new FakeWsTransport(),
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: new FakeAudioContextHarness().factory,
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    // タイムシフト移行（音声フレームは一切投げない → LOCAL_AUDIO は有効化されない）
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 2,
+      resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 0 },
+    });
+    expect(controller.getStreamingState().kind).toBe("CATCHUP");
+    controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    // 自己エコー: サーバーはプライマリ自身の凍結 lastRenderedPts を PONG で返してくる
+    controller.updatePrimarySyncRef({
+      primaryRenderedPts: 0,
+      primaryFeedbackAgeMs: 0,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "CATCHUP",
+    });
+    controller.handleMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+    await flushMicrotasks();
+    const frame = new TrackedVideoFrame(15_500_000);
+    videoFactory.getLatestInstance()?.emitOutput(frame);
+    await flushMicrotasks();
+    clock.advanceBy(10);
+    // 修正後: PRIMARY_REF 非取り込み → source NONE → AC-19 フォールバック（anchor 未確立 → RENDER_NOW）
+    expect(canvas.drawnTimestamps).toEqual([15_500_000]);
+    expect(frame.closed).toBe(true);
+    expect(controller.getStatsSnapshot().avDriftMs).toBe(0);
+    controller.dispose();
+  });
+
+  it("AC-35: セカンダリからプライマリへの昇格で保持中 PRIMARY_REF を即時破棄し、その後の自己エコーも取り込まない", async () => {
+    const clock = new FakeClock(10_000);
+    const videoFactory = new FakeVideoDecoderFactory();
+    videoFactory.autoOutput = false;
+    const controller = new PlaybackController({
+      transport: new FakeWsTransport(),
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: new FakeAudioContextHarness().factory,
+      initialPrimaryAuthority: false,
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    controller.setAudioEnabled(false);
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    // セカンダリ期間: PRIMARY_REF 追従は有効（frame 0 − 基準 7.25s → DROP_LATE・非回帰）
+    controller.updatePrimarySyncRef({
+      primaryRenderedPts: 7_250_000,
+      primaryFeedbackAgeMs: 0,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "LIVE",
+    });
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+    await flushMicrotasks();
+    videoFactory.getLatestInstance()?.emitOutput(new TrackedVideoFrame(0));
+    await flushMicrotasks();
+    clock.advanceBy(10);
+    expect(controller.getStatsSnapshot().avDriftMs).toBe(-7_250);
+
+    // 昇格: 残留参照が消え、次フレームは AC-19 フォールバック（drift 0・即描画）で評価される
+    controller.setPrimaryAuthority(true);
+    videoFactory.getLatestInstance()?.emitOutput(new TrackedVideoFrame(33_333));
+    await flushMicrotasks();
+    clock.advanceBy(10);
+    expect(controller.getStatsSnapshot().avDriftMs).toBe(0);
+    expect(canvas.drawnTimestamps).toEqual([33_333]);
+
+    // プライマリ期間中の自己エコーも取り込まない（修正前なら ref=0 が再取り込まれ汚染する）
+    controller.updatePrimarySyncRef({
+      primaryRenderedPts: 0,
+      primaryFeedbackAgeMs: 0,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "LIVE",
+    });
+    videoFactory.getLatestInstance()?.emitOutput(new TrackedVideoFrame(66_666));
+    await flushMicrotasks();
+    clock.advanceBy(10);
+    expect(controller.getStatsSnapshot().avDriftMs).toBe(0);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-36 videoLeadHoldMs 保留解除時の音声自己再開", () => {
+  it("AC-36: setVideoProgressPtsUs の前方更新は新規音声パケット到着を待たず退避キューを再スケジュールする", async () => {
+    const clock = new FakeClock(10_000);
+    const harness = new FakeAudioContextHarness();
+    const player = new AudioPlayerPipeline({
+      clock,
+      audioContextFactory: harness.factory,
+      decoderFactory: new FakeAudioDecoderFactory(),
+    });
+    await player.unlock();
+    await player.configure(SAMPLE_OPUS_HEAD, 1);
+    player.setVideoProgressPtsUs(0);
+    const opusChunk = new Uint8Array([0xfc, 0xff, 0xfe]);
+    // 10 秒分（20ms × 500）。videoProgress+8s を超える分は videoLeadHoldMs で保留される
+    for (let i = 0; i < 500; i += 1) {
+      player.decode(opusChunk, i * 20_000, 1);
+    }
+    expect(player.getPlaybackPtsUs()).not.toBeNull();
+    const scheduledBefore = harness.scheduledSources.length;
+    expect(scheduledBefore).toBeGreaterThan(0);
+    // ctx を天井 +1.5s 超へ進め → AC-15 idle（クロック供給停止が前提条件）
+    harness.currentTimeSec += 5;
+    expect(player.getPlaybackPtsUs()).toBeNull();
+    // 映像進行の前方更新 → 即時 drain（修正後）/ 無風（修正前）
+    player.setVideoProgressPtsUs(15_500_000);
+    expect(harness.scheduledSources.length).toBeGreaterThan(scheduledBefore);
+    expect(player.getPlaybackPtsUs()).not.toBeNull();
+    player.dispose();
+  });
+});
+
+describe("仕様 04 AC-37 AudioContext 非稼働時の即時アイドル化", () => {
+  it("AC-37: state !== running で getPlaybackPtsUs は即 null を返し、running 復帰で供給を再開する", async () => {
+    const clock = new FakeClock(10_000);
+    const harness = new FakeAudioContextHarness();
+    const player = new AudioPlayerPipeline({
+      clock,
+      audioContextFactory: harness.factory,
+      decoderFactory: new FakeAudioDecoderFactory(),
+    });
+    await player.unlock();
+    expect(harness.state).toBe("running");
+    await player.configure(SAMPLE_OPUS_HEAD, 1);
+    player.setVideoProgressPtsUs(0);
+    const opusChunk = new Uint8Array([0xfc, 0xff, 0xfe]);
+    for (let i = 0; i < 50; i += 1) {
+      player.decode(opusChunk, i * 20_000, 1);
+    }
+    expect(player.getPlaybackPtsUs()).not.toBeNull();
+    harness.state = "suspended";
+    // 修正後: 凍結 currentTime の PTS を返さず即 idle（修正前: 凍結 PTS 供給が残り永久 WAIT の温床）
+    expect(player.getPlaybackPtsUs()).toBeNull();
+    harness.state = "running";
+    expect(player.getPlaybackPtsUs()).not.toBeNull();
+    player.dispose();
+  });
+});
+
+describe("仕様 08 AC-10 av_drift のクロック種別・音声状態付帯診断と context_state 遷移記録", () => {
+  it("AC-10: av_drift の data に masterSource と audioContextState が含まれる", async () => {
+    const clock = new FakeClock(10_000);
+    const audioHarness = new FakeAudioContextHarness();
+    const syncEvents: Array<{ event: string; data: Record<string, unknown> | undefined }> = [];
+    const controller = new PlaybackController({
+      transport: new FakeWsTransport(),
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: new FakeVideoDecoderFactory(),
+      audioDecoderFactory: new FakeAudioDecoderFactory(),
+      audioContextFactory: audioHarness.factory,
+      observer: {
+        onFrameRendered: () => {},
+        onDroppedFrames: () => {},
+        onDecoderError: () => {},
+        emitTelemetry: () => {},
+        recordThrottledSync: (event, data) => syncEvents.push({ event, data }),
+      },
+    });
+    controller.attachCanvas(new FakeCanvasElement());
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+    for (let i = 0; i < 9; i += 1) {
+      controller.handleMediaFrame(makeAudioFrame(1, i * 20_000));
+    }
+    audioHarness.currentTimeSec = AUDIO_PLAYER_CONSTANTS.scheduleLookaheadMs / 1_000;
+    controller.handleMediaFrame(
+      makeVideoFrame(1, 6_500_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC),
+    );
+    await flushMicrotasks();
+    clock.advanceBy(10);
+    const avDriftEvents = syncEvents.filter((e) => e.event === "av_drift");
+    expect(avDriftEvents.length).toBeGreaterThan(0);
+    const data = avDriftEvents[avDriftEvents.length - 1]?.data ?? {};
+    expect(data.masterSource).toBe("LOCAL_AUDIO");
+    expect(data.audioContextState).toBe("running");
+    controller.dispose();
+  });
+
+  it("AC-10: AudioContext 状態変化で audio/context_state（from/to）を記録し、同値再通知は黙り dispose 後は発火しない", async () => {
+    const clock = new FakeClock(10_000);
+    const harness = new FakeAudioContextHarness();
+    let lastCtx: AudioContextLike | undefined;
+    const factory: AudioContextFactory = (options) => {
+      const ctx = harness.factory(options);
+      lastCtx = ctx;
+      return ctx;
+    };
+    const telemetryEvents: Array<{
+      category: string;
+      event: string;
+      data?: Record<string, unknown>;
+    }> = [];
+    const player = new AudioPlayerPipeline({
+      clock,
+      audioContextFactory: factory,
+      decoderFactory: new FakeAudioDecoderFactory(),
+      observer: {
+        emitTelemetry: (category, event, data) => telemetryEvents.push({ category, event, data }),
+      },
+    });
+    await player.unlock();
+    const contextEvents = () => telemetryEvents.filter((e) => e.event === "context_state");
+    // unlock の resume 遷移（suspended→running）も記録される（ブラウザの onstatechange 意味論）。
+    expect(contextEvents()).toHaveLength(1);
+    expect(contextEvents()[0]?.data).toEqual({ from: "suspended", to: "running" });
+    harness.state = "suspended";
+    lastCtx?.onstatechange?.();
+    expect(contextEvents()).toHaveLength(2);
+    expect(contextEvents()[1]?.data).toEqual({ from: "running", to: "suspended" });
+    // 同値再通知 → 無発火
+    lastCtx?.onstatechange?.();
+    expect(contextEvents()).toHaveLength(2);
+    harness.state = "running";
+    lastCtx?.onstatechange?.();
+    expect(contextEvents()).toHaveLength(3);
+    expect(contextEvents()[2]?.data).toEqual({ from: "suspended", to: "running" });
+    player.dispose();
+    harness.state = "suspended";
+    // dispose 済み → 購読解除により非発火
+    lastCtx?.onstatechange?.();
+    expect(contextEvents()).toHaveLength(3);
   });
 });

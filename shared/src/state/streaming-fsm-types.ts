@@ -64,6 +64,11 @@ export type StreamingEvent =
       readonly resumePtsUs: number | null;
     }
   | {
+      readonly type: "STREAM_LAG_DETECTED";
+      readonly targetBufferMs: number;
+      readonly resumePtsUs: number | null;
+    }
+  | {
       readonly type: "HOLD_THRESHOLD_REACHED";
       readonly atMs: number;
     }
@@ -98,6 +103,14 @@ export interface StreamingTransition {
 }
 
 export type QueueKind = "NONE" | "LIVE" | "CATCHUP";
+
+// クライアントバッファ方針（デコード前投入・ライブエッジ再アンカー・音声バックログの単一正典。仕様 04 §2.1）。
+export type ClientBufferingMode = "NONE" | "LOW_LATENCY" | "LOSSLESS";
+
+export interface ClientBufferingContext {
+  readonly hasPrimaryAuthority: boolean;
+  readonly targetBufferMs: number;
+}
 
 export type HudModeBadge = "STANDBY" | "HOLD" | "DIRECT_LIVE" | "WAIT" | "BUF" | "LIVE";
 

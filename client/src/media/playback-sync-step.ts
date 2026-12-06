@@ -1,11 +1,16 @@
-import { assertNever, type StreamingState, selectQueueKind } from "@tesroid/shared";
-import { audioBacklogPolicyFromQueueKind } from "./audio-player-state.js";
+import {
+  assertNever,
+  type ClientBufferingContext,
+  type StreamingState,
+  selectClientBufferingMode,
+} from "@tesroid/shared";
+import { audioBacklogPolicyFromBufferingMode } from "./audio-player-state.js";
 import type { CatchupVideoQueue, LiveVideoQueue, QueuedVideoFrame } from "./frame-queues.js";
 import { sendFeedbackIfDue } from "./playback-feedback.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import type { VideoFrameLike } from "./ports.js";
 import { derivePreDecodePolicy } from "./pre-decode-queue.js";
-import { SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
+import { type LiveEdgeReanchorPolicy, SYNC_CLOCK_CONSTANTS } from "./sync-clock.js";
 
 // 実車の音ズれ・映像停止を切り分けるため、閾値超の事象のみ throttled で送る（仕様 08 §2.2）。
 const OBSERVER_AV_DRIFT_TELEMETRY_MS = 150;
@@ -27,6 +32,26 @@ export function selectSyncPolicy(state: StreamingState): SyncPolicy {
     default:
       return assertNever(state);
   }
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.3 (AC-34 / AC-39)
+// ライブエッジ再アンカーは LIVE 用の二次安全網。クライアントバッファ方針 LOW_LATENCY の LIVE 以外
+// （CATCHUP / BUFFER_HOLD のタイムシフト中・LOSSLESS の LIVE・INTERACTIVE・STANDBY）では大ドリフトが
+// 期待オフセットまたは無欠落保持の前提であり、発火はサーバー配送と競合する（音声側 AudioBacklogPolicy と対称）。
+export function selectLiveEdgeReanchorPolicy(
+  state: StreamingState,
+  ctx: ClientBufferingContext,
+): LiveEdgeReanchorPolicy {
+  return state.kind === "LIVE" && selectClientBufferingMode(state, ctx) === "LOW_LATENCY"
+    ? "ALLOW"
+    : "SUPPRESS";
+}
+
+function clientBufferingContext(k: PlaybackRuntimeKernel): ClientBufferingContext {
+  return {
+    hasPrimaryAuthority: k.hasPrimaryAuthority(),
+    targetBufferMs: k.targetBufferMs(),
+  };
 }
 
 export function safeCloseVideoFrame(frame: VideoFrameLike): void {
@@ -57,9 +82,11 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
   const jitter = k.syncClock().getJitterState();
   k.audioPlayer().setAdaptiveDelayMs(jitter.adaptiveDelayMs);
   k.audioPlayer().setHoldForVideoBuffering(jitter.isBuffering);
-  // backlog 方針は単一状態からの純粋射影のみを供給する（scheduler 側に条件分岐を作らない）。
+  // backlog 方針はクライアントバッファ方針の純粋射影のみを供給する（scheduler 側に条件分岐を作らない）。
   k.audioPlayer().setBacklogPolicy(
-    audioBacklogPolicyFromQueueKind(selectQueueKind(k.currentStreamingState())),
+    audioBacklogPolicyFromBufferingMode(
+      selectClientBufferingMode(k.currentStreamingState(), clientBufferingContext(k)),
+    ),
   );
 
   if (activeQueue.peek() !== null) {
@@ -68,7 +95,12 @@ export function runSyncStep(k: PlaybackRuntimeKernel): void {
         stepDirectLowLatency(k, activeQueue, nowMs);
         break;
       case "MASTER_CLOCK":
-        stepMasterClockSync(k, activeQueue, nowMs);
+        stepMasterClockSync(
+          k,
+          activeQueue,
+          nowMs,
+          selectLiveEdgeReanchorPolicy(k.currentStreamingState(), clientBufferingContext(k)),
+        );
         break;
       default:
         assertNever(syncPolicy);
@@ -130,6 +162,7 @@ function stepMasterClockSync(
   k: PlaybackRuntimeKernel,
   activeQueue: LiveVideoQueue | CatchupVideoQueue,
   nowMs: number,
+  reanchorPolicy: LiveEdgeReanchorPolicy,
 ): void {
   while (true) {
     const head = activeQueue.peek();
@@ -142,7 +175,7 @@ function stepMasterClockSync(
       continue;
     }
 
-    const evaluation = k.syncClock().evaluateVideoFrame(head.ptsUs, nowMs);
+    const evaluation = k.syncClock().evaluateVideoFrame(head.ptsUs, nowMs, reanchorPolicy);
     k.setAvDriftMs(evaluation.signedDriftMs);
     if (Math.abs(evaluation.signedDriftMs) >= OBSERVER_AV_DRIFT_TELEMETRY_MS) {
       const diag = k.syncClock().getDiagnostics(nowMs);
@@ -161,6 +194,8 @@ function stepMasterClockSync(
         adaptiveDelayMs: jitterState.adaptiveDelayMs,
         stallCushionMs: jitterState.stallCushionMs,
         videoBuffering: jitterState.isBuffering,
+        masterSource: diag.masterSource,
+        audioContextState: k.audioPlayer().getAudioContextState(),
       });
     }
 

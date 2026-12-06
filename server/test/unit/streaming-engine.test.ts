@@ -1258,4 +1258,261 @@ describe("server/domains/streaming (Spec 03)", () => {
       }
     });
   });
+
+  describe("Spec 03 AC-27 (server streaming 振る舞い) エンドツーエンド実滞留超過による CATCHUP タイムシフト移行", () => {
+    it("AC-27: ws.bufferedAmount が 0 のままでも未消費遅延が閾値を持続超過すると epoch を進めずに CATCHUP へ遷移し、移行区間を無欠落で再配送する", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        const { transport: primary } = await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        feedBacklog(harness, 1, 1, 3);
+        // 確認済み PTS = 1 秒。ws.bufferedAmount は通して 0 のまま（トンネル滞留の再現）。
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        primary.sentFrames.length = 0;
+
+        // 最新生成 PTS 4 秒 → 未消費遅延 3 秒 > 閾値 2 秒（初超過: 持続窓内のため非遷移）。
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+
+        // 持続 500 ms 以上 → STREAM_LAG_DETECTED で移行。epoch は進めない。
+        harness.clock.advanceByMs(600);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_100_000n,
+          payload: new Uint8Array([5]),
+        });
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        expect(harness.controller.getState().streamEpoch).toBe(1);
+
+        // ブロードキャスト → CONFIG 再送 → 再シーディング送出の順序と無欠落再配送（確認済み PTS 以降）。
+        harness.clock.advanceByMs(2);
+        const sequence = primary.sentFrames.map((frame) => {
+          if (frame[0] === CHANNEL_ID.CONTROL_RESPONSE) {
+            const msg = decodeServerControlFrame(frame);
+            return msg.type === "STREAM_STATE" && msg.state.kind === "CATCHUP"
+              ? "STREAM_CATCHUP"
+              : "OTHER_CONTROL";
+          }
+          const media = decodeMediaFrame(frame);
+          return (media.flags & VIDEO_FLAG.CONFIG) !== 0 ? "CONFIG" : `MEDIA:${media.ptsUs}`;
+        });
+        const broadcastIdx = sequence.indexOf("STREAM_CATCHUP");
+        expect(broadcastIdx).toBeGreaterThanOrEqual(0);
+        const configIdx = sequence.indexOf("CONFIG", broadcastIdx + 1);
+        expect(configIdx).toBeGreaterThan(broadcastIdx);
+        const migrated = videoPts(primary).filter((pts) => pts >= 1_000_000n);
+        for (const expected of [1_000_000n, 2_000_000n, 3_000_000n, 4_000_000n, 4_100_000n]) {
+          expect(migrated).toContain(expected);
+        }
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-28 (server streaming 振る舞い) 低遅延 3 条件におけるエンドツーエンド実滞留非遷移", () => {
+    it("AC-28: targetBufferMs === 0 では遅延が閾値相当を持続超過しても LIVE 自己遷移を維持する", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 0 });
+      try {
+        await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        harness.clock.advanceByMs(600);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 8_000_000n,
+          payload: new Uint8Array([8]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-28: INTERACTIVE 中でも遅延が持続超過しても状態自己遷移を維持する", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        await harness.connectPrimary();
+        await harness.controller.handleUserInteraction(harness.clock.nowMs());
+        const epoch = harness.getEpoch();
+        expect(harness.controller.getState().kind).toBe("INTERACTIVE");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: epoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", epoch, 1_000_000, 300, 300);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: epoch,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        harness.clock.advanceByMs(600);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: epoch,
+          ptsUs: 8_000_000n,
+          payload: new Uint8Array([8]),
+        });
+        expect(harness.controller.getState().kind).toBe("INTERACTIVE");
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-28: SECONDARY_STREAMING 構成でセカンダリから遅延フィードバックを投入しても非遷移であり、健全なプライマリの配送は無影響である", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        const { transport: primary } = await harness.connectPrimary("p-1");
+        await harness.connectSecondary("s-1");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        // 健全なプライマリ: 確認済み PTS 3.9 秒・リング最新とほぼ同期（未消費遅延は閾値未満）。
+        harness.controller.handlePrimaryFeedback("p-1", 1, 3_900_000, 300, 300);
+        primary.sentFrames.length = 0;
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_100_000n,
+          payload: new Uint8Array([4]),
+        });
+        // セカンダリからの遅延フィードバック投入: handlePrimaryFeedback の role ゲート
+        // （プライマリ ID 不一致）で即時 return するため、プライマリの確認済み PTS を汚染せず
+        // evaluateLiveLagMigration も発火させない。
+        harness.controller.handlePrimaryFeedback("s-1", 1, 1_000_000, 300, 300);
+        harness.clock.advanceByMs(600);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_200_000n,
+          payload: new Uint8Array([8]),
+        });
+        // role ゲートが効いていなければセカンダリ確認済み 1 秒で遅延 3.1 秒が閾値を持続超過し CATCHUP へ遷移する。
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        expect(videoPts(primary)).toContain(4_200_000n);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-29 単発スパイクおよびフィードバック鮮度切れ時の非移行", () => {
+    it("AC-29: 閾値超過が 500 ms 未満で復帰する単発スパイクでは移行せず LIVE を維持する", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        // 4 秒スパイク到着（初超過: 持続カウンタ武装）。
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        // 200 ms 未満で確認済み PTS が追随し遅延が閾値以下へ復帰 → カウンタリセット。
+        harness.clock.advanceByMs(200);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 3_900_000, 300, 300);
+        harness.clock.advanceByMs(600);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_100_000n,
+          payload: new Uint8Array([5]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-29: フィードバック鮮度 5,000 ms 超では遅延が持続超過していても移行しない", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        // 長期間フィードバック不在（鮮度 5,100 ms）→ 安全側ゲートで非発火。
+        harness.clock.advanceByMs(5_100);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_100_000n,
+          payload: new Uint8Array([5]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
 });

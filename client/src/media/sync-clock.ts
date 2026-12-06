@@ -10,6 +10,10 @@ export type { JitterState } from "./jitter-stall-estimator.js";
 
 export type FrameSyncAction = "RENDER_NOW" | "REANCHOR_LIVE" | "WAIT" | "DROP_LATE";
 
+// ライブエッジ再アンカー方針（仕様 04 §2.3 AC-34）: StreamingState からの純粋セレクタ射影を
+// 引数として受け取る。MasterSyncClock は状態を持たない。
+export type LiveEdgeReanchorPolicy = "ALLOW" | "SUPPRESS";
+
 export interface FrameSyncEvaluation {
   readonly action: FrameSyncAction;
   readonly waitMs: number;
@@ -103,6 +107,12 @@ export class MasterSyncClock {
     };
   }
 
+  // プライマリ権威への昇格時に保持中参照を即時破棄する（clearLocalAudioClock と対称。
+  // 自己エコー PRIMARY_REF の凍結化を防ぐ。仕様 04 AC-35）。
+  clearSecondaryPrimaryRef(): void {
+    this.primaryRef = null;
+  }
+
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
   recordVideoArrival(nowMs: number, audioRunning: boolean): void {
     this.jitterEstimator.recordArrival(nowMs, audioRunning);
@@ -132,7 +142,11 @@ export class MasterSyncClock {
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.3
-  evaluateVideoFrame(videoPtsUs: number, nowMs: number): FrameSyncEvaluation {
+  evaluateVideoFrame(
+    videoPtsUs: number,
+    nowMs: number,
+    reanchorPolicy: LiveEdgeReanchorPolicy = "ALLOW",
+  ): FrameSyncEvaluation {
     const master = this.getMasterClockSnapshot(nowMs);
     if (master.valid && master.audioPlaybackPtsUs !== null) {
       const signedDriftMs = this.computeSignedAvDriftMs(videoPtsUs, master.audioPlaybackPtsUs);
@@ -146,7 +160,9 @@ export class MasterSyncClock {
         }
         return { action: "DROP_LATE", waitMs: 0, signedDriftMs };
       }
-      if (signedDriftMs > SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
+      // AC-34: SUPPRESS（タイムシフト状態）では正ドリフト超過は期待オフセット — 再アンカーと
+      // 即描画フォールバックはサーバー配送と競合するため音声マスター基準の WAIT で収束させる。
+      if (reanchorPolicy === "ALLOW" && signedDriftMs > SYNC_CLOCK_CONSTANTS.reAnchorThresholdMs) {
         this.plannedRenderAtMs = null;
         this.plannedPtsUs = null;
         // 音声実再生クロック基準の大ズレは、映像即描画に加えて音声側の同時再アンカーを要する

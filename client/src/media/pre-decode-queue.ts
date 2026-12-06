@@ -4,7 +4,7 @@ import {
   CATCHUP_FLOW_CONSTANTS,
   calculateClientAccumulateMaxDepthMs,
   LIVE_FLOW_CONSTANTS,
-  selectQueueKind,
+  selectClientBufferingMode,
 } from "@tesroid/shared";
 import type { LiveJumpResult } from "./frame-queues.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
@@ -34,10 +34,17 @@ export type PreDecodePolicy =
   | { mode: "live_bound"; limitFrames: number; slotFrames: number }
   | { mode: "accumulate"; maxBytes: number; maxDepthMs: number; slotFrames: number };
 
-// 方針 VO は視聴状態セレクタからのみ導出する（集約は StreamingState を読まない）。intake と同期ステップの
-// 両呼び出し側が同一関数を使うことで、遷移直後の古い方針による誤投入を防ぐ。
+// 方針 VO はクライアントバッファ方針セレクタ（単一正典）からのみ導出する（集約は StreamingState を読まない）。
+// intake と同期ステップの両呼び出し側が同一関数を使うことで、遷移直後の古い方針による誤投入を防ぐ。
+// LOSSLESS（CATCHUP / BUFFER_HOLD、および targetBufferMs > 0 のプライマリ LIVE）は accumulate で
+// 破棄窓まで無欠落保持し、バースト流入時の一時的な深度差で GOP を破棄しない（Spec 04 AC-38）。
 export function derivePreDecodePolicy(k: PlaybackRuntimeKernel): PreDecodePolicy {
-  if (selectQueueKind(k.currentStreamingState()) === "CATCHUP") {
+  if (
+    selectClientBufferingMode(k.currentStreamingState(), {
+      hasPrimaryAuthority: k.hasPrimaryAuthority(),
+      targetBufferMs: k.targetBufferMs(),
+    }) === "LOSSLESS"
+  ) {
     return {
       mode: "accumulate",
       maxBytes: CATCHUP_FLOW_CONSTANTS.ringBufferMaxBytes,

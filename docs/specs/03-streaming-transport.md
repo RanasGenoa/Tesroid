@@ -36,7 +36,7 @@
   - セッションの配信・視聴状態は複数の独立した boolean フラグ（`isLive`, `isCatchup`, `isStandby`, `isInteractive`, `isHolding` 等）で分散保持してはならず、以下の排他的な単一状態（判別ユニオン）としてカプセル化する。
     - **`STANDBY`**: 非配信・待機中（未接続・後席待機 `SECONDARY_STANDBY`・電源スリープ `SLEEP_PAUSED`）。メディア送出・入力注入・バッファ蓄積をすべて抑止する。
     - **`INTERACTIVE`**: ユーザー操作直後の超低遅延モード（操作から `4,000 ms` 未満）。進行中の `CATCHUP` キューは即破棄し、ライブエッジ最小遅延配信を行う。
-    - **`LIVE`**: 通常リアルタイム視聴（`LIVE` 経路およびビットレート連動ヒステリシスを適用する。`targetBufferMs > 0` のプライマリではソケット送信残量が高水位を超過した時点で `CATCHUP` へのタイムシフト移行を行う（§2.3 / §2.4）。`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` では輻輳時に `CATCHUP` へ遷移しない）。
+    - **`LIVE`**: 通常リアルタイム視聴（`LIVE` 経路およびビットレート連動ヒステリシスを適用する。`targetBufferMs > 0` のプライマリではソケット送信残量が高水位を超過した時点、またはエンドツーエンドの実滞留（確認済み PTS 基準の未消費遅延）が移行閾値を持続超過した時点で `CATCHUP` へのタイムシフト移行を行う（§2.3 / §2.4）。`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` では輻輳・実滞留いずれでも `CATCHUP` へ遷移しない）。
     - **`CATCHUP`**: 通信断またはアイドル復帰からの追っかけ視聴（リンク認識フロー制御で排水する。`targetBufferMs > 0` では初期バックログ送出完了後も無欠落タイムシフト再生を維持し、離脱は明示経路のみ。自動 `LIVE` 遷移は `targetBufferMs === 0` の排水経路に限る）。
     - **`BUFFER_HOLD`**: リングバッファ未消費占有率 `>= 85%` 到達によりサーバー生成を `0.0x` に停止した状態（クライアント未接続時や極端な滞留時のリングバッファ溢れ・送出漏れを防止する）。既生成バッファの再接続クライアントへの送出（`CATCHUP` 排水）は抑止せず、未消費占有率 `<= 10%` への排水、または `USER_INTERACTION`・`STREAM_RESET`・別プライマリによるセッション奪取（`4009`）で即座に解除される。
 - **単一遷移関数契約（Stub-First）**:
@@ -52,7 +52,7 @@
   - プライマリ・セカンダリそれぞれのソケット送信キュー残量（`bufferedAmount`）が独立に高水位を超過した場合、当該ソケットのみ GOP ドロップモードへ遷移し映像フレーム送出をスキップする。
   - 送信キュー残量が低水位以下へ減少し、かつ **新しい IDR キーフレームが到達した場合のみ** 当該ソケットを通常配信へ復帰させる。
   - 音声パケットは GOP ドロップの対象外とし、ソケット残量 `2 MiB` 以下で送信する。
-- **不変条件（責務境界）**: `INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリではソケット輻輳で `CATCHUP` へ遷移させず、ヒステリシスによる GOP スキップのみへ一元化して低遅延を維持する。`targetBufferMs > 0` の `LIVE` プライマリでは高水位超過時に `CATCHUP` へのタイムシフト移行（§2.4）を行い、無欠落連続再生を優先する。
+- **不変条件（責務境界）**: `INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリではソケット輻輳で `CATCHUP` へ遷移させず、ヒステリシスによる GOP スキップのみへ一元化して低遅延を維持する。エンドツーエンド実滞留に基づくタイムシフト移行（§2.4 `STREAM_LAG_DETECTED`）でもこの 3 条件は同一に適用する。`targetBufferMs > 0` の `LIVE` プライマリでは高水位超過時に `CATCHUP` へのタイムシフト移行（§2.4）を行い、無欠落連続再生を優先する。
 
 ### 2.4 統合バッファ・追っかけ（CATCHUP）・生成一時停止（Buffer-Hold）制御
 通信断や狭帯域でも途切れず復帰後は滑らかに追いつき、過大な滞留時にはサーバー生成を一時停止して追従させるというユーザー体験を実現するため、リングバッファ・CATCHUP・リンク認識制御・生成一時停止を単一の統合モデルとして扱う（電源・タイマー排他・スリープ遷移は [10-power-lifecycle.md](10-power-lifecycle.md) へ集約）。
@@ -75,6 +75,13 @@
     - head 間引き（`max(2 × 目標バッファ, 30 秒)` 超過時の最古 GOP 間引）はバックログがその上限へ成長した場合のみに発火し、保存則平衡下では発火しない。
   - **自動遷移**: 自動 `LIVE` 遷移は `targetBufferMs === 0` 時の `CATCHUP_DRAINED` 経路（追っかけ送出完了後に live-jump flush でライブエッジへ合流する低遅延設定の意味論。AC-24）のみ。`targetBufferMs > 0` では自動遷移は発生しない。ユーザー操作・配信リセット要求・画面遷移・リサイズ時は即座にキュー破棄し新 `streamEpoch` で `LIVE` へ戻る。
   - **LIVE 輻輳からのタイムシフト移行（`SOCKET_CONGESTED`）**: `targetBufferMs > 0` のプライマリが `LIVE`（非 `INTERACTIVE`）配信中にソケット送信残量が高水位を超過すると、サーバーは `streamEpoch` を進めずに `SOCKET_CONGESTED`（ペイロード: `targetBufferMs` およびプライマリ確認済み PTS `resumePtsUs`）を投入して `CATCHUP` へ遷移する。`targetBufferMs === 0` または `resumePtsUs` 未知の場合は従来どおりヒステリシスの GOP スキップを維持する（AC-26）。遷移は effects を `[BROADCAST_STATE, START_CATCHUP_PACER]` の順序で宣言し先頭から順次実行する: 先に `BROADCAST_STATE` が `STREAM_STATE CATCHUP` をブロードキャストし（クライアントは同一 `streamEpoch` のまま `CATCHUP` へ遷移し `RESET_PLAYBACK_PIPELINE` でデコーダを未構成状態へ初期化する）、続いて `START_CATCHUP_PACER` 実行シェルが ① 当該プライマリへの映像・音声 `CONFIG` パケット再送（`sendCurrentConfigsToPrimary` 相当。これを行わないとクライアントは再配送フレームをデコードできない）→ ② `resumePtsUs` のキーフレームから再シーディングした `CatchupPacer` による送出開始（CONFIG 到達前のメディアフレームはクライアント intake 境界で安全破棄される）→ ③ 当該プライマリソケットの `SocketLiveHysteresis`（`droppingGop`）リセット（後続の `LIVE` 復帰に古いドロップ状態を残留させない）を実行する。リングバッファへの push はヒステリシス判定より無条件で先行するため（既存構造）、移行区間はリングから無欠落で再配送され、再生位置はジャンプしない（アンカー = 移行直前の音声再生位置）。
+- **エンドツーエンド実滞留に基づくタイムシフト移行（`STREAM_LAG_DETECTED`）**: 通信経路が Cloudflare Tunnel・リバースプロキシ・直接 TCP のいずれであっても、実滞留はトンネル／OS カーネルバッファに蓄積するためソケット送信残量（`ws.bufferedAmount`）へ反映されないことがある。そこでプライマリからの `PLAYBACK_FEEDBACK`（`250 ms` ごと）に基づくエンドツーエンド実滞留検知による移行経路をソケット高水位経路と並設する。
+  - **検知信号（単一 SSOT）**: `unconsumedLagMs = max(0, (latestGeneratedPtsUs − primaryConfirmedPtsUs) / 1,000)`。`latestGeneratedPtsUs` はリングバッファ最新メディア PTS、`primaryConfirmedPtsUs` はプライマリ確認済み PTS（§2.4 の未消費占有率と同じ基準点）。クライアント側滞留は `clientBufferedMs <= unconsumedLagMs` が常時成立するため、この単一信号がトンネル滞留とローカル蓄積の双方を包含する。
+  - **移行閾値（SSOT `calculateLiveLagMigrationThresholdMs`）**: `min(2,000 ms, max(800 ms, round(targetBufferMs × 0.8)))`。`targetBufferMs <= 0` では無効（`null`）。`BUFFER_HOLD` 発動時間（リング保持時間 × 85%）未満を構造保証し、「滞留蓄積 → 移行 → 排水」の順序を維持する（hold は最終安全網として温存）。値は暫定（§6 参照）。
+  - **デバウンスと鮮度**: 閾値超が `500 ms` 以上連続した場合のみ移行する（フィードバック 2 周期相当の単発スパイク除外）。確認済み PTS 未受信またはフィードバック鮮度（`primaryFeedbackAgeMs`）が `PROTOCOL_TIMING.primaryFeedbackMaxAgeMs`（`5,000 ms`）超のときは発火しない（安全側リセット。長期無応答は `BUFFER_HOLD` が上位安全網として発動する）。
+  - **二経路評価**: `PLAYBACK_FEEDBACK` 受信時とメディア投入時（占有率評価経路）の双方で評価する。双方向滞留（WS 未切断かつ c2s フィードバックも滞留）でも、滞留が閾値＋持続に達した時点で確実に発火する。
+  - **移行経路（`SOCKET_CONGESTED` と単一化）**: 閾値持続超過で `STREAM_LAG_DETECTED`（ペイロード: `targetBufferMs` およびプライマリ確認済み PTS `resumePtsUs`）を投入し、`streamEpoch` を進めずに `CATCHUP` へ遷移する。effects は `[BROADCAST_STATE, START_CATCHUP_PACER]` の順序で、移行シェル（`CONFIG` 再送 → 確認済み PTS キーフレームからの `CatchupPacer` 再シーディング → ヒステリシス リセット）は AC-25 と同一であり、再生位置はジャンプしない（アンカー = 移行直前の音声再生位置）。`resumePtsUs` 未知の場合は no-op 自己遷移（`ENTER_LIVE_HYSTERESIS` は発火しない — ソケット水位固有の意味論ではないため）。
+  - **低遅延 3 条件**: `INTERACTIVE` プライマリ・`SECONDARY_STREAMING`・`targetBufferMs === 0` では `STREAM_LAG_DETECTED` を投入せず（サーバー側 dispatch ゲート）、遷移関数でも同イベントは全状態で no-op 自己遷移を宣言する（AC-28）。
 - **一時切断再接続の追っかけ（resume catchup）**: [02-session-multidisplay](./02-session-multidisplay.md) §2.2 の一時切断中のセッション継続引き継ぎ（PIN 再認証・TOKEN 自動再接続の双方）でプライマリが再参加し、その `streamEpoch` 上の有効なプライマリ確認済み PTS から最新生成 PTS までの区間がリング保持（60 秒・48 MiB）内に残る場合、上記アイドル条件に関わらず `SESSION_ACTIVATED` に先立ち `resumeCatchup(primaryConfirmedPtsUs)` を発火する。`BUFFER_HOLD` 中（未消費占有率 ≥ 85% で生成凍結中）でも発火し、既生成バッファの CATCHUP 排水は抑止されない（本節の生成停止と送出継続の分離に従う）。確認済み PTS が無効な場合（明示的切断後、スリープ復帰後、別世代、リング保持からの退避済み）は従来通りライブエッジ同期のみとする。
 - **統合された生成一時停止（Buffer-Hold）連携**:
   - 主目的を「クライアント未接続時および極端な滞留時のリングバッファ溢れ・送出漏れ防止」とし、指標はリングバッファ（`60 秒` / `48 MiB`）の **未消費占有率** のみに固定する（可変閾値は持たない）。
@@ -232,9 +239,23 @@
   - **Given** `INTERACTIVE` プライマリ、`SECONDARY_STREAMING` セカンダリ、または `targetBufferMs === 0` プライマリ（いずれも高水位超過の入力に晒す）
   - **When** 各ケースでソケット輻輳が起きる
   - **Then** いずれも `CATCHUP` へ遷移せず、従来どおりのヒステリシス GOP スキップで低遅延を維持する。
+- **AC-27 (エンドツーエンド実滞留超過による `LIVE -> CATCHUP` タイムシフト移行)**:
+  - **Given** `targetBufferMs > 0` で `LIVE` 配信中のプライマリで、ソケット送信残量が 0 かつ有効な確認済み PTS（鮮度 `<= 5,000 ms`）が存在する状態
+  - **When** 未消費遅延（`latestGeneratedPtsUs − primaryConfirmedPtsUs`）が `calculateLiveLagMigrationThresholdMs(targetBufferMs)` を `500 ms` 以上連続超過する（片方向滞留・双方向滞留を問わない）
+  - **Then** サーバーは `STREAM_LAG_DETECTED` により `streamEpoch` を進めずに `CATCHUP` へ遷移し、`STREAM_STATE CATCHUP` ブロードキャスト → 映像・音声 `CONFIG` 再送 → 確認済み PTS キーフレームからの `CatchupPacer` 再シーディングを順に実行して無欠落で継続する。再生位置はジャンプしない（アンカー = 移行直前の音声再生位置）。
+- **AC-28 (低遅延 3 条件におけるエンドツーエンド実滞留非遷移)**:
+  - **Given** `INTERACTIVE` プライマリ、`SECONDARY_STREAMING` セカンダリ、または `targetBufferMs === 0` の `LIVE` プライマリ
+  - **When** 未消費遅延が移行閾値相当を `500 ms` 以上連続超過する
+  - **Then** いずれも `CATCHUP` へ遷移せず、`ENTER_LIVE_HYSTERESIS` も誤発火せず、従来の低遅延動作を維持する。
+- **AC-29 (単発スパイクおよびフィードバック鮮度切れ時の非移行)**:
+  - **Given** `targetBufferMs > 0` で `LIVE` 配信中のプライマリ
+  - **When** 未消費遅延が閾値を `500 ms` 未満の単発で超過して復帰する／確認済み PTS が未受信または鮮度 `> 5,000 ms` の状態で生成が進む
+  - **Then** `STREAM_LAG_DETECTED` は発火せず `LIVE` を維持する（長期未消費時は `BUFFER_HOLD` の 85% が独立に発動する）。
 
 ---
 
 ## 6. 要確認事項
 
 未解決の確認事項はありません（すべて方針確定済み）。CATCHUP 完了意味（§2.4 1.0x 保存則）は無欠落タイムシフト単一モデルとして確定済みである（`B > targetBufferMs` は無欠落タイムシフト継続、`B ≤ targetBufferMs` も `CATCHUP` 維持・非破棄継続で、ライブ端復帰は明示操作のみ。`CATCHUP_DRAINED` は `targetBufferMs === 0` 専用。docs/plans/005-lossless-jitter-recovery.md）。
+
+- **エンドツーエンド実滞留検知の暫定定数（§2.4 `STREAM_LAG_DETECTED`）**: 移行閾値 `calculateLiveLagMigrationThresholdMs` の係数（上限 `2,000 ms`・下限 `800 ms`・`targetBufferMs` 比例 `0.8`）と持続デバウンス `500 ms` は暫定値である。確定は docs/plans/006-tunnel-aware-lossless-buffering.md §4 の境界値計算＋決定論的シミュレーション＋実機検証（同 §8・E1〜E4 / D1〜D4 シナリオ）によるキャリブレーションで行う。キャリブレーション完了までは暫定値として扱い、低遅延 3 条件（AC-28）と `BUFFER_HOLD` の順序保証（§2.4）は暫定値にかかわらず不変条件として維持しなければならない。

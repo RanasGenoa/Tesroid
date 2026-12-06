@@ -53,6 +53,7 @@ function transitionFromStandby(
     case "INTERACTION_TIMEOUT":
     case "CATCHUP_DRAINED":
     case "SOCKET_CONGESTED":
+    case "STREAM_LAG_DETECTED":
     case "HOLD_THRESHOLD_REACHED":
     case "HOLD_DRAINED":
     case "STREAM_RESET":
@@ -115,6 +116,7 @@ function transitionFromInteractive(
     case "CATCHUP_DRAINED":
     case "HOLD_THRESHOLD_REACHED":
     case "HOLD_DRAINED":
+    case "STREAM_LAG_DETECTED":
     case "TRANSPORT_RECONNECTED":
       return { nextState: state, effects: [] };
     default:
@@ -182,6 +184,23 @@ function transitionFromLive(
         nextState: state,
         effects: [{ type: "ENTER_LIVE_HYSTERESIS" }],
       };
+    }
+    case "STREAM_LAG_DETECTED": {
+      // エンドツーエンド実滞留のタイムシフト移行は SOCKET_CONGESTED と単一経路（Spec 03 §2.4 / AC-27）。
+      // フォールバックは no-op — ENTER_LIVE_HYSTERESIS はソケット水位固有の意味論であり、
+      // 低遅延 3 条件のゲートはサーバー側 dispatch が唯一所有する（AC-28 / AC-29）。
+      if (event.targetBufferMs > 0 && event.resumePtsUs !== null) {
+        return {
+          nextState: {
+            kind: "CATCHUP",
+            streamEpoch: state.streamEpoch,
+            targetBufferMs: event.targetBufferMs,
+            resumePtsUs: event.resumePtsUs,
+          },
+          effects: [{ type: "BROADCAST_STATE" }, { type: "START_CATCHUP_PACER" }],
+        };
+      }
+      return { nextState: state, effects: [] };
     }
     case "HOLD_THRESHOLD_REACHED":
       return {
@@ -289,6 +308,7 @@ function transitionFromCatchup(
       return { nextState: state, effects: [{ type: "RESET_PLAYBACK_PIPELINE" }] };
     case "INTERACTION_TIMEOUT":
     case "SOCKET_CONGESTED":
+    case "STREAM_LAG_DETECTED":
     case "HOLD_DRAINED":
       return { nextState: state, effects: [] };
     default:
@@ -368,6 +388,7 @@ function transitionFromBufferHold(
     case "INTERACTION_TIMEOUT":
     case "CATCHUP_DRAINED":
     case "SOCKET_CONGESTED":
+    case "STREAM_LAG_DETECTED":
     case "HOLD_THRESHOLD_REACHED":
       return { nextState: state, effects: [] };
     default:

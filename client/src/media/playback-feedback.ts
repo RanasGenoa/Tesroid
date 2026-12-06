@@ -1,4 +1,9 @@
-import { encodeClientControlFrame, PROTOCOL_TIMING, selectQueueKind } from "@tesroid/shared";
+import {
+  calculateEffectiveVideoBufferedMs,
+  encodeClientControlFrame,
+  PROTOCOL_TIMING,
+  selectQueueKind,
+} from "@tesroid/shared";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 
 export function sendFeedbackIfDue(
@@ -16,10 +21,12 @@ export function sendFeedbackIfDue(
   }
 
   const activeQueue = k.activeQueue();
-  // AC-20: 実効蓄積深度 = 復号後スロット + pre-decode 圧縮滞留（CATCHUP で targetBufferMs 到達を観測可能にする）。
-  const videoBufferedMs =
-    (activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0) +
-    k.preDecodeQueue().ptsDepthMs();
+  // AC-20 / AC-40: 実効蓄積深度 = 復号後スロット + pre-decode 圧縮滞留の単一計算
+  // （getStatsSnapshot().localVideoBufferedMs と同一の単一正典）。
+  const videoBufferedMs = calculateEffectiveVideoBufferedMs(
+    activeQueue !== null ? activeQueue.getMetrics().bufferedMs : 0,
+    k.preDecodeQueue().ptsDepthMs(),
+  );
   const audioBufferedMs = k.audioEnabled() ? k.audioPlayer().getBufferedMs() : 0;
   const maxBufferMs = Math.max(videoBufferedMs, audioBufferedMs);
 
