@@ -148,28 +148,30 @@ describe("仕様 04 AC-31 停滞・適応遅延の回復解除", () => {
     for (let i = 0; i < 10; i += 1) {
       est.recordRtt(30);
     }
-    // 継続スパイク: 直近サブ窓もすべて不健康。
+    // 継続スパイクは窓内で変動する形で投入する: 一定値サブ窓は散布 0・基準差 0 で健康判定される。
+    // つまり実際の継続停滞を再現するには直近サブ窓内に RTT 変動が残り続ける必要がある。
+    const spikeRttMs = (i: number): number => (i % 2 === 0 ? 400 : 520);
     for (let i = 0; i < 12; i += 1) {
-      est.recordRtt(400);
+      est.recordRtt(spikeRttMs(i));
     }
-    est.recordArrival(0, false);
-    est.recordArrival(200, false); // 区間 ≥ 120 かつ音声非稼働 → 停滞発動
+    est.recordArrival(0, true);
+    est.recordArrival(200, true); // 区間 ≥ 120 かつ直近 RTT サブ窓不健康 → 転送遅延増大経路で停滞発動
     expect(est.getState().stallCushionMs).toBe(C.stallCushionMinMs);
-    est.notifyVideoQueueEmpty(210, false);
+    est.notifyVideoQueueEmpty(210, true);
     expect(est.getState().isBuffering).toBe(true);
 
     // 停滞到着が継続するとクッションは段階上昇し、バッファリングは解除されない。
     let t = 210;
     for (let i = 0; i < 6; i += 1) {
       t += 150;
-      est.recordArrival(t, false);
-      est.recordRtt(400);
+      est.recordArrival(t, true);
+      est.recordRtt(spikeRttMs(i + 12));
     }
     expect(est.getState().stallCushionMs).toBeGreaterThan(C.stallCushionMinMs);
     // 古い hold は 450 ms の満了で解除されるが、停滞が継続する限り次のキュー枯渇で
     // 改めてバッファリングが再発動する（実停滞時の保護維持）。
-    est.notifyVideoQueueEmpty(t + 1, false);
-    est.notifyVideoQueueEmpty(t + 2, false);
+    est.notifyVideoQueueEmpty(t + 1, true);
+    est.notifyVideoQueueEmpty(t + 2, true);
     expect(est.getState().isBuffering).toBe(true);
   });
 });
