@@ -60,6 +60,8 @@ export type StreamingEvent =
     }
   | {
       readonly type: "SOCKET_CONGESTED";
+      readonly targetBufferMs: number;
+      readonly resumePtsUs: number | null;
     }
   | {
       readonly type: "HOLD_THRESHOLD_REACHED";
@@ -86,6 +88,7 @@ export type StreamingEffect =
   | { readonly type: "REQUEST_POWER_HOLD" }
   | { readonly type: "REQUEST_POWER_RESUME" }
   | { readonly type: "ENTER_LIVE_HYSTERESIS" }
+  | { readonly type: "START_CATCHUP_PACER" }
   | { readonly type: "BROADCAST_STATE" }
   | { readonly type: "RESET_PLAYBACK_PIPELINE" };
 

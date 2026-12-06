@@ -11,6 +11,7 @@ import {
 } from "@tesroid/shared";
 import type { EncodedMediaPacket } from "../encoder/ports.js";
 import type { SessionServicePort } from "../session/ports.js";
+import type { SettingsRepository } from "../settings/ports.js";
 import type { CatchupPacer } from "./catchup-pacer.js";
 import type { BufferedMediaEntry } from "./ports.js";
 import type { MediaRingBuffer } from "./ring-buffer.js";
@@ -31,6 +32,7 @@ function isKeyframePacket(packet: EncodedMediaPacket): boolean {
 export interface IngestRouterDeps {
   readonly core: ControllerCore;
   readonly session: SessionServicePort;
+  readonly settings: SettingsRepository;
   readonly ringBuffer: MediaRingBuffer;
   readonly catchupPacer: CatchupPacer;
 }
@@ -89,7 +91,13 @@ export class IngestRouter {
             primary.transport.getBufferedAmount(),
           );
           if (decision.congestionTriggered) {
-            this.deps.core.commit({ type: "SOCKET_CONGESTED" });
+            // 高水位超過の即時移行判定は settings とプライマリ確認済み PTS を投入側で解決し、遷移関数は純粋に保つ（Spec 03 §2.4）。
+            const confirmedPtsUs = this.deps.session.getPrimaryConfirmedPtsUs(state.streamEpoch);
+            this.deps.core.commit({
+              type: "SOCKET_CONGESTED",
+              targetBufferMs: this.deps.settings.getCurrent().stream.targetBufferMs,
+              resumePtsUs: confirmedPtsUs === null ? null : Number(confirmedPtsUs),
+            });
           }
           if (decision.send) {
             primary.transport.sendBinary(frameBytes);

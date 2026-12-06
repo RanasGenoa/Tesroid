@@ -146,7 +146,7 @@ describe("shared/state streaming-fsm", () => {
         USER_INTERACTION: { type: "USER_INTERACTION", atMs: 300, newStreamEpoch: 2 },
         INTERACTION_TIMEOUT: { type: "INTERACTION_TIMEOUT" },
         CATCHUP_DRAINED: { type: "CATCHUP_DRAINED" },
-        SOCKET_CONGESTED: { type: "SOCKET_CONGESTED" },
+        SOCKET_CONGESTED: { type: "SOCKET_CONGESTED", targetBufferMs: 0, resumePtsUs: null },
         HOLD_THRESHOLD_REACHED: { type: "HOLD_THRESHOLD_REACHED", atMs: 400 },
         HOLD_DRAINED: { type: "HOLD_DRAINED", newStreamEpoch: 2 },
         STREAM_RESET: { type: "STREAM_RESET", newStreamEpoch: 2 },
@@ -225,20 +225,44 @@ describe("shared/state streaming-fsm", () => {
         },
       };
 
-      for (const [stateKind, state] of Object.entries(sampleStates) as [
+      // 移行バリアント: targetBufferMs > 0 かつ再開アンカー既知では LIVE が CATCHUP へ移行する（Spec 03 AC-25）。
+      const migrationEvents: Record<StreamingEvent["type"], StreamingEvent> = {
+        ...sampleEvents,
+        SOCKET_CONGESTED: {
+          type: "SOCKET_CONGESTED",
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        },
+      };
+      const migrationExpected: Record<
         StreamingStateKind,
-        StreamingState,
-      ][]) {
-        for (const [eventType, event] of Object.entries(sampleEvents) as [
-          StreamingEvent["type"],
-          StreamingEvent,
+        Record<StreamingEvent["type"], StreamingStateKind>
+      > = {
+        ...expectedMatrix,
+        LIVE: { ...expectedMatrix.LIVE, SOCKET_CONGESTED: "CATCHUP" },
+      };
+
+      const runMatrix = (
+        events: Record<StreamingEvent["type"], StreamingEvent>,
+        expected: Record<StreamingStateKind, Record<StreamingEvent["type"], StreamingStateKind>>,
+      ): void => {
+        for (const [stateKind, state] of Object.entries(sampleStates) as [
+          StreamingStateKind,
+          StreamingState,
         ][]) {
-          const result = transitionStreamingState(state, event);
-          expect(result.nextState.kind, `${stateKind} + ${eventType}`).toBe(
-            expectedMatrix[stateKind][eventType],
-          );
+          for (const [eventType, event] of Object.entries(events) as [
+            StreamingEvent["type"],
+            StreamingEvent,
+          ][]) {
+            const result = transitionStreamingState(state, event);
+            expect(result.nextState.kind, `${stateKind} + ${eventType}`).toBe(
+              expected[stateKind][eventType],
+            );
+          }
         }
-      }
+      };
+      runMatrix(sampleEvents, expectedMatrix);
+      runMatrix(migrationEvents, migrationExpected);
     });
   });
   describe("Spec 03 AC-14 STANDBY の全抑止", () => {
@@ -247,7 +271,7 @@ describe("shared/state streaming-fsm", () => {
 
       for (const event of [
         { type: "USER_INTERACTION", atMs: 1_000, newStreamEpoch: 5 },
-        { type: "SOCKET_CONGESTED" },
+        { type: "SOCKET_CONGESTED", targetBufferMs: 0, resumePtsUs: null },
         { type: "HOLD_THRESHOLD_REACHED", atMs: 1_000 },
         { type: "INTERACTION_TIMEOUT" },
         { type: "CATCHUP_DRAINED" },
@@ -260,14 +284,71 @@ describe("shared/state streaming-fsm", () => {
       }
     });
   });
-  describe("Spec 03 AC-11 LIVE 輻輳時の CATCHUP 非遷移", () => {
-    it("Spec 03 AC-11: keeps LIVE invariant on SOCKET_CONGESTED with ENTER_LIVE_HYSTERESIS effect and never transitions to CATCHUP", () => {
-      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
-      const result = transitionStreamingState(live, { type: "SOCKET_CONGESTED" });
-
-      expect(result.nextState).toEqual(live);
-      expect(result.nextState.kind).not.toBe("CATCHUP");
+  describe("Spec 03 AC-11 INTERACTIVE 輻輳時の CATCHUP 非遷移", () => {
+    it("Spec 03 AC-11: keeps INTERACTIVE invariant with ENTER_LIVE_HYSTERESIS on SOCKET_CONGESTED even when the payload is migration-eligible", () => {
+      const interactive: StreamingState = {
+        kind: "INTERACTIVE",
+        streamEpoch: 7,
+        lastInteractionAtMs: 1_000,
+      };
+      const result = transitionStreamingState(interactive, {
+        type: "SOCKET_CONGESTED",
+        targetBufferMs: 10_000,
+        resumePtsUs: 450_000,
+      });
+      expect(result.nextState).toEqual(interactive);
       expect(result.effects).toEqual([{ type: "ENTER_LIVE_HYSTERESIS" }]);
+    });
+  });
+  describe("Spec 03 AC-25 LIVE 輻輳からの CATCHUP タイムシフト移行", () => {
+    it("Spec 03 AC-25: transitions LIVE -> CATCHUP without advancing streamEpoch when targetBufferMs > 0 and resumePtsUs is known", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      expect(
+        transitionStreamingState(live, {
+          type: "SOCKET_CONGESTED",
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        }),
+      ).toEqual({
+        nextState: {
+          kind: "CATCHUP",
+          streamEpoch: 7,
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        },
+        effects: [{ type: "BROADCAST_STATE" }, { type: "START_CATCHUP_PACER" }],
+      });
+    });
+    it("Spec 03 AC-25: LIVE + SESSION_ACTIVATED(resumeCatchup) reinitializes the same-epoch pipeline via RESET_PLAYBACK_PIPELINE", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      expect(
+        transitionStreamingState(live, {
+          type: "SESSION_ACTIVATED",
+          streamEpoch: 7,
+          resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 450_000 },
+        }),
+      ).toEqual({
+        nextState: {
+          kind: "CATCHUP",
+          streamEpoch: 7,
+          targetBufferMs: 10_000,
+          resumePtsUs: 450_000,
+        },
+        effects: [{ type: "RESET_PLAYBACK_PIPELINE" }, { type: "BROADCAST_STATE" }],
+      });
+    });
+  });
+  describe("Spec 03 AC-26 低遅延 3 のヒステリシス維持", () => {
+    it("Spec 03 AC-26: keeps LIVE self-transition with ENTER_LIVE_HYSTERESIS when targetBufferMs === 0 or resumePtsUs is unknown", () => {
+      const live: StreamingState = { kind: "LIVE", streamEpoch: 7 };
+      for (const event of [
+        { type: "SOCKET_CONGESTED", targetBufferMs: 0, resumePtsUs: 450_000 },
+        { type: "SOCKET_CONGESTED", targetBufferMs: 10_000, resumePtsUs: null },
+      ] satisfies readonly StreamingEvent[]) {
+        const result = transitionStreamingState(live, event);
+        expect(result.nextState).toEqual(live);
+        expect(result.effects).toEqual([{ type: "ENTER_LIVE_HYSTERESIS" }]);
+      }
     });
   });
   describe("Spec 03 AC-13 INTERACTIVE のタイムアウト自動復帰", () => {

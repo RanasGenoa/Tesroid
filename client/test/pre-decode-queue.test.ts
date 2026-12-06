@@ -1,5 +1,6 @@
 import {
   calculateClientAccumulateMaxDepthMs,
+  calculateVideoFeedDepthLimit,
   evaluateCatchupFlowGate,
   LIVE_FLOW_CONSTANTS,
 } from "@tesroid/shared";
@@ -475,5 +476,22 @@ describe("仕様 04 AC-26 総投入深度の実測完全性（未排出出力を
     }
     expect(slot.getMetrics().count).toBeLessThanOrEqual(16);
     expect(evictions).toBe(0);
+  });
+});
+
+describe("仕様 04 AC-21 総投入深度上限拡大でもデコーダ同時投入数は浅く維持", () => {
+  it("Spec 04 AC-21: coverage 拡大後の limitFrames（30fps 91 枚）でも inFlight + 描画スロット占有率 ≥ 16 で投入を止め、超過分は事前デコード層に滞留する", () => {
+    const port = new FakeFeedPort();
+    const queue = new PreDecodePacketQueue(port);
+    const policy = livePolicy(calculateVideoFeedDepthLimit(30));
+    expect(calculateVideoFeedDepthLimit(30)).toBe(91);
+    for (let i = 0; i < 40; i += 1) {
+      queue.enqueue(pkt(i * 33), policy);
+    }
+    // 追加要件 3（Spec 04 §2.1）: 拡大は事前デコード圧縮層にのみ影響し、デコーダ同時投入数
+    // （inFlight + renderSlotOccupancy）は renderSlotMaxFrames（16）以下で従来どおり浅い。
+    expect(port.fed).toHaveLength(LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
+    expect(port.queueSize).toBe(LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
+    expect(queue.backlogSize()).toBe(40 - LIVE_FLOW_CONSTANTS.renderSlotMaxFrames);
   });
 });

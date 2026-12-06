@@ -58,6 +58,10 @@ export const VIDEO_FEED_DEPTH_CONSTANTS = {
   minFrames: 14,
   maxFrames: 24,
   fpsDivisor: 3,
+  // サーバー高水位未満でクライアントへ到達しうる最大バースト深度の典型上限 + ジッタマージン（Spec 04 §2.1 / AC-32）。
+  liveRetainCoverageMs: 3_500,
+  // サポート FPS 範囲（STREAM_BOUNDS.fps [24, 60]）外に対する整合クランプ上限。
+  coverageMaxFrames: 240,
   errorRecoveryDelayMs: 150,
 } as const;
 
@@ -66,8 +70,24 @@ export function calculateVideoFeedDepthLimit(targetFps: number): number {
   if (!Number.isFinite(targetFps) || targetFps <= 0) {
     return VIDEO_FEED_DEPTH_CONSTANTS.minFrames;
   }
-  const scaled = Math.round(targetFps / VIDEO_FEED_DEPTH_CONSTANTS.fpsDivisor);
-  return clamp(scaled, VIDEO_FEED_DEPTH_CONSTANTS.minFrames, VIDEO_FEED_DEPTH_CONSTANTS.maxFrames);
+  const legacy = clamp(
+    Math.round(targetFps / VIDEO_FEED_DEPTH_CONSTANTS.fpsDivisor),
+    VIDEO_FEED_DEPTH_CONSTANTS.minFrames,
+    VIDEO_FEED_DEPTH_CONSTANTS.maxFrames,
+  );
+  // 総保持幅（上限 + 描画スロット）× フレーム間隔 ≥ coverage を保証し、再アンカー帯域内の
+  // バーストで受理ゲートを閉じない（pre-decode 層の GOP 途中閉鎖ループ抑止、Spec 04 AC-32）。
+  // 受理検査深度は backlog + decodeQueueSize（inFlight ≥ 1）かつ厳密不等式で判定するため、
+  // +2 のグラニュリティ補正で coverage が実際に成立する（決定論的シミュレーションで確定、Plan 005 §4.5）。
+  const coverage =
+    Math.ceil((VIDEO_FEED_DEPTH_CONSTANTS.liveRetainCoverageMs * targetFps) / 1_000) -
+    LIVE_FLOW_CONSTANTS.renderSlotMaxFrames +
+    2;
+  return clamp(
+    Math.max(legacy, coverage),
+    VIDEO_FEED_DEPTH_CONSTANTS.minFrames,
+    VIDEO_FEED_DEPTH_CONSTANTS.coverageMaxFrames,
+  );
 }
 
 export interface LiveWatermarks {

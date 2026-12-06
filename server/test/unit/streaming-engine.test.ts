@@ -26,6 +26,7 @@ import {
   SocketLiveHysteresis,
   StreamingController,
 } from "../../src/domains/streaming/index.js";
+import type { BufferedMediaEntry } from "../../src/domains/streaming/ports.js";
 import { NoopStructuredLogger } from "../../src/infra/logger.js";
 import {
   FakeAtomicJsonStore,
@@ -479,7 +480,9 @@ describe("server/domains/streaming (Spec 03)", () => {
 
       harness.controller.handlePrimaryFeedback("p-2", 1, 25_000_000, 500, 500);
       harness.clock.advanceByMs(200);
-      expect(harness.controller.getState().kind).toBe("LIVE");
+      // targetBufferMs > 0 では初期バックログ送出完了後も CATCHUP を維持する（armed-idle、Spec 03 AC-23）。
+      // ライブエッジへの合流は明示経路のみで、無欠落復旧の配送範囲は従来どおり 1s..29s である。
+      expect(harness.controller.getState().kind).toBe("CATCHUP");
       const recoveredPts = decodeMediaFrames(primary2).map((f) => f.ptsUs);
       expect(recoveredPts).toContain(2_000_000n);
       expect(recoveredPts).toContain(29_000_000n);
@@ -923,6 +926,332 @@ describe("server/domains/streaming (Spec 03)", () => {
         const state = harness.controller.getState();
         expect(state.kind).toBe("CATCHUP");
         expect(state.streamEpoch).toBe(1);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  const mediaEntry = (ptsUs: bigint, isKeyframe = false): BufferedMediaEntry => ({
+    mediaType: "video",
+    flags: isKeyframe ? VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC : VIDEO_FLAG.AVCC,
+    streamEpoch: 1,
+    ptsUs,
+    isKeyframe,
+    frameBytes: new Uint8Array([0x65]),
+  });
+
+  describe("Spec 03 AC-23 初期バックログ ≤ targetBufferMs の無欠落継続", () => {
+    it("AC-23: targetBufferMs > 0 では pacer が初期送出完了後も armed-idle を保ち、CATCHUP_DRAINED は不発で後続 enqueue がポンプを再開する", () => {
+      const clock = new FakeClock(1_000_000);
+      const emittedPts: bigint[] = [];
+      let drainedCalls = 0;
+      const pacer = new CatchupPacer({ clock });
+      pacer.start(
+        [mediaEntry(1_000_000n, true), mediaEntry(2_000_000n)],
+        10_000,
+        (entry) => {
+          emittedPts.push(entry.ptsUs);
+          return true;
+        },
+        () => {
+          drainedCalls += 1;
+        },
+      );
+      expect(emittedPts).toEqual([1_000_000n, 2_000_000n]);
+      expect(pacer.isDrained()).toBe(true);
+      expect(drainedCalls).toBe(0);
+      pacer.enqueue(mediaEntry(3_000_000n));
+      clock.advanceByMs(2);
+      expect(emittedPts).toContain(3_000_000n);
+      expect(drainedCalls).toBe(0);
+    });
+
+    it("AC-23: 8 秒バックログの再参加後、初期送出完了後も CATCHUP を維持して 1.0x を 60 秒継続供給し head 間引き 0 件", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        feedBacklog(harness, 1, 1, 2);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        // B = 8 秒 ≤ targetBufferMs: 時間シフト領域の非間引きバックログ。
+        feedBacklog(harness, 1, 3, 8);
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        for (let i = 0; i < 10; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        const initial = videoPts(primary2);
+        for (let sec = 1; sec <= 8; sec += 1) {
+          expect(initial).toContain(BigInt(sec) * 1_000_000n);
+        }
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        expect(
+          decodeControls(primary2).some(
+            (c) => c.type === "STREAM_STATE" && c.state.kind === "LIVE",
+          ),
+        ).toBe(false);
+
+        // 1.0x の生成・再生で 60 秒継続: CATCHUP_DRAINED 不発・head 間引き 0 件・永久供給。
+        let prevSent = initial.length;
+        for (let sec = 9; sec <= 68; sec += 1) {
+          feedBacklog(harness, 1, sec, sec);
+          harness.controller.handlePrimaryFeedback("p-2", 1, (sec - 7) * 1_000_000, 8_000, 300);
+          harness.clock.advanceByMs(1_000);
+          const sent = videoPts(primary2);
+          expect(sent.length).toBeGreaterThan(prevSent);
+          prevSent = sent.length;
+        }
+        const sentSet = new Set(videoPts(primary2));
+        for (let sec = 1; sec <= 68; sec += 1) {
+          expect(sentSet.has(BigInt(sec) * 1_000_000n)).toBe(true);
+        }
+        const state = harness.controller.getState();
+        expect(state.kind).toBe("CATCHUP");
+        expect(state.streamEpoch).toBe(1);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-24 CATCHUP_DRAINED は targetBufferMs === 0 でのみ発火する", () => {
+    it("AC-24: targetBufferMs === 0 では pacer が送出完了時に onDrained を発火して非武装化する", () => {
+      const clock = new FakeClock(1_000_000);
+      const emittedPts: bigint[] = [];
+      let drainedCalls = 0;
+      const pacer = new CatchupPacer({ clock });
+      pacer.start(
+        [mediaEntry(1_000_000n, true)],
+        0,
+        (entry) => {
+          emittedPts.push(entry.ptsUs);
+          return true;
+        },
+        () => {
+          drainedCalls += 1;
+        },
+      );
+      expect(emittedPts).toEqual([1_000_000n]);
+      expect(drainedCalls).toBe(1);
+      pacer.enqueue(mediaEntry(2_000_000n));
+      expect(pacer.getQueueSize()).toBe(0);
+      expect(emittedPts).toHaveLength(1);
+    });
+
+    it("AC-24: targetBufferMs = 0 では送出完了後に CATCHUP_DRAINED → LIVE となり STREAM_STATE LIVE がブロードキャストされる", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 0 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        feedBacklog(harness, 1, 1, 3);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+
+        // target=0 の実効ウィンドウ下限 400 ms: 確認済み PTS を 400 ms 刻で前進させ 1s..3s を排水する。
+        for (const confirmedUs of [1_600_000, 2_000_000, 2_600_000]) {
+          harness.controller.handlePrimaryFeedback("p-2", 1, confirmedUs, 0, 0);
+          harness.clock.advanceByMs(2);
+        }
+        expect(videoPts(primary2)).toContain(2_000_000n);
+        expect(videoPts(primary2)).toContain(3_000_000n);
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        expect(
+          decodeControls(primary2).some(
+            (c) => c.type === "STREAM_STATE" && c.state.kind === "LIVE",
+          ),
+        ).toBe(true);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-25 LIVE 輻輳からの CATCHUP タイムシフト移行", () => {
+    it("AC-25: 高水位超過で epoch を進めずに CATCHUP へ遷移し、ブロードキャスト後の CONFIG 再送と再シーディング送出で移行区間無欠落を再配送する", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        const { transport: primary } = await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        feedBacklog(harness, 1, 1, 3);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        primary.sentFrames.length = 0;
+
+        // 高水位（1 Mbps で 512 KiB）超過: 映像デルタが輻輳を引き起こして移行する。
+        primary.setBufferedAmount(600_000);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 4_000_000n,
+          payload: new Uint8Array([4]),
+        });
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        expect(harness.controller.getState().streamEpoch).toBe(1);
+
+        // ソケットガード（128 KiB）以下の回復: 再シーディングされた移行区間が無欠落で再配送される。
+        primary.setBufferedAmount(0);
+        harness.clock.advanceByMs(2);
+
+        const sequence = primary.sentFrames.map((frame) => {
+          if (frame[0] === CHANNEL_ID.CONTROL_RESPONSE) {
+            const msg = decodeServerControlFrame(frame);
+            return msg.type === "STREAM_STATE" && msg.state.kind === "CATCHUP"
+              ? "STREAM_CATCHUP"
+              : "OTHER_CONTROL";
+          }
+          const media = decodeMediaFrame(frame);
+          return (media.flags & VIDEO_FLAG.CONFIG) !== 0 ? "CONFIG" : `MEDIA:${media.ptsUs}`;
+        });
+        const broadcastIdx = sequence.indexOf("STREAM_CATCHUP");
+        expect(broadcastIdx).toBeGreaterThanOrEqual(0);
+        const configIdx = sequence.indexOf("CONFIG", broadcastIdx + 1);
+        expect(configIdx).toBeGreaterThan(broadcastIdx);
+        const mediaIdx = sequence.findIndex(
+          (entry, i) => i > configIdx && entry.startsWith("MEDIA:"),
+        );
+        expect(mediaIdx).toBeGreaterThan(configIdx);
+
+        const migrated = videoPts(primary).filter((pts) => pts >= 1_000_000n);
+        for (const expected of [1_000_000n, 2_000_000n, 3_000_000n, 4_000_000n]) {
+          expect(migrated).toContain(expected);
+        }
+
+        // 移行後の新規生成フレームは pacer 経由で継続供給され、CATCHUP を維持する。
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 5_000_000n,
+          payload: new Uint8Array([5]),
+        });
+        harness.clock.advanceByMs(2);
+        expect(videoPts(primary)).toContain(5_000_000n);
+        expect(harness.controller.getState().kind).toBe("CATCHUP");
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+  });
+
+  describe("Spec 03 AC-26 低遅延 3 のヒステリシス GOP スキップ維持", () => {
+    it("AC-26: targetBufferMs === 0 では高水位超過でも LIVE 自己遷移を維持し映像 GOP スキップが継続する", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 0 });
+      try {
+        const { transport: primary } = await harness.connectPrimary();
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        primary.sentFrames.length = 0;
+
+        primary.setBufferedAmount(600_000);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 2_000_000n,
+          payload: new Uint8Array([2]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        expect(decodeMediaFrames(primary)).toHaveLength(0);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-26: INTERACTIVE 中でも再開アンカー既知の高水位超過で状態自己遷移を維持する", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        const { transport: primary } = await harness.connectPrimary();
+        await harness.controller.handleUserInteraction(harness.clock.nowMs());
+        const epoch = harness.getEpoch();
+        expect(harness.controller.getState().kind).toBe("INTERACTIVE");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: epoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        harness.controller.handlePrimaryFeedback("p-1", epoch, 1_000_000, 300, 300);
+        primary.sentFrames.length = 0;
+
+        primary.setBufferedAmount(600_000);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: epoch,
+          ptsUs: 2_000_000n,
+          payload: new Uint8Array([2]),
+        });
+        expect(harness.controller.getState().kind).toBe("INTERACTIVE");
+        expect(decodeMediaFrames(primary)).toHaveLength(0);
+        harness.controller.dispose();
+      } finally {
+        harness.controller.dispose();
+      }
+    });
+
+    it("AC-26: セカンダリ輻輳は遷移を commit せず、プライマリの配送と状態は無影響である", async () => {
+      const harness = await createStreamingHarness();
+      try {
+        const { transport: primary } = await harness.connectPrimary();
+        const { transport: secondary } = await harness.connectSecondary();
+        primary.setBufferedAmount(0);
+        secondary.setBufferedAmount(600_000);
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 2_000_000n,
+          payload: new Uint8Array([2]),
+        });
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        expect(videoPts(primary)).toContain(2_000_000n);
+        expect(decodeMediaFrames(secondary)).toHaveLength(0);
         harness.controller.dispose();
       } finally {
         harness.controller.dispose();

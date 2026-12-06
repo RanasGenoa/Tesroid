@@ -121,6 +121,27 @@ export class JoinCatchup {
     this.deps.core.commit({ type: "SESSION_ACTIVATED", streamEpoch });
   }
 
+  // Spec: docs/specs/03-streaming-transport.md#2.4（AC-25 LIVE 輻輳タイムシフト移行）
+  startMigrationCatchup(streamEpoch: number, targetBufferMs: number, resumePtsUs: number): void {
+    if (this.deps.core.isDisposed()) {
+      return;
+    }
+    const primary = this.deps.session.getPrimaryAuthority();
+    if (primary === null) {
+      return;
+    }
+    // クライアントは RESET_PLAYBACK_PIPELINE でデコーダを未構成へ戻すため、再配送前に CONFIG 再送が必須。
+    // 古い滞留スナップショットは join 経路と同様に破棄して 0 から評価する。
+    this.deps.core.clearClientBufferSnapshot();
+    this.sendCurrentConfigsToPrimary(primary.transport, streamEpoch);
+    const entries = this.deps.ringBuffer
+      .sliceFromKeyframe(BigInt(resumePtsUs), CATCHUP_FLOW_CONSTANTS.keyframeLookbackMaxMs)
+      .filter((entry) => entry.streamEpoch === streamEpoch);
+    this.startCatchupDrain(entries, targetBufferMs);
+    // 後続 LIVE 復帰へ古い droppingGop が残留しないよう当該ソケットのドロップ状態をリセットする。
+    this.deps.core.hysteresisFor(primary.id).reset();
+  }
+
   private startCatchupDrain(entries: readonly BufferedMediaEntry[], targetBufferMs: number): void {
     if (this.deps.core.isDisposed()) {
       return;

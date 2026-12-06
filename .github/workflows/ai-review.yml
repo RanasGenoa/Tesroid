@@ -118,7 +118,7 @@ jobs:
              - **フル DDD トラックの `docs/domain/` ゲート**: `docs/plans/` の新設・拡張や複数ドメイン跨ぎの大型変更で、対象コンテキストの `docs/domain/<context>.md` が未整備のまま実装へ進んでいないか。
           3. **車載・配信ドメインの意味論的不変条件 (§3.1・§4)**:
              - ストリーミング状態（`STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD`）を独立 boolean フラグ群へ分解・散在させていないか（`transitionStreamingState` ＋純粋セレクタ維持）。
-             - 電源・配信の実行時不変条件（`autoSleepTimer` XOR `holdExpireTimer`、`ACTIVE` 復帰時の映像・音声双方のエンコーダ保証、LIVE 配信時ソケット輻輳での `CATCHUP` 非遷移、セカンダリ輻輳・音声分離、WS ヒステリシス High 768KB / Low 128KB、AVCC 事前パッキング）。
+             - 電源・配信の実行時不変条件（`autoSleepTimer` XOR `holdExpireTimer`、`ACTIVE` 復帰時の映像・音声双方のエンコーダ保証、`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリではソケット輻輳でも `CATCHUP` へ遷移させずヒステリシスの GOP スキップで低遅延を維持する、`LIVE` かつ `targetBufferMs > 0` のプライマリでは高水位超過時に `streamEpoch` を進めずに `CATCHUP` へのタイムシフト移行を行い無欠落連続再生を優先する（仕様 03 §2.3/§2.4、AC-11・AC-25・AC-26）、セカンダリ輻輳・音声分離、WS ヒステリシス High 768KB / Low 128KB、AVCC 事前パッキング）。
              - 完全タッチオンリーの意味論（ホバー依存・右クリック・ドラッグ前提・ネイティブ `<select>` 等フォームポップアップの混入、および**レビュアー自身も物理キーボード/マウス前提 UI を提案してはならない**）。
           4. **DDD 境界・SSOT・集約保護・責務肥大 (§3.1・§6)**: `shared/` に置くべきプロトコル・設定・計算式の二重定義、集約ルート・単一遷移関数を迂回した状態変更、コアドメイン用語の禁止別名（`generationId` / `epochId`、`isLive` 等の bool 群、`buffering` を `CATCHUP` 別名に使用、セッションロールの `main` / `sub` / `master`、配信リセットの `restart` 呼称〔ブラウザ再起動は `browser restart`〕、`BUFFER_HOLD` の `pause` / `stall` 呼称）。また、500 行を超える既存ファイルへ異種責務をさらに継ぎ足す God File 化や、非 FSM モジュールでの独立 boolean フラグ乱立による状態破綻がないか。
           5. **旧資産の同時削除とテスト健全性 (§1・§3.3)**: 仕様変更で不要になった旧コード・旧テスト・修正経緯コメントの残置、同一プロセス内ドメインモジュールの `vi.mock` 乱用や手順結合テスト（`toHaveBeenCalledTimes(n)` 等）、および複数 AC を 1 つの `describe` へ束ねた見出し（例: `AC-07A〜C/08/09`）による AC ↔ テスト追跡性の破壊。

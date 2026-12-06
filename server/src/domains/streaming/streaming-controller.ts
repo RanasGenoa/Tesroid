@@ -85,6 +85,7 @@ export class StreamingController implements StreamingControlPort {
     this.ingest = new IngestRouter({
       core: this.core,
       session: deps.session,
+      settings: deps.settings,
       ringBuffer: deps.ringBuffer,
       catchupPacer: deps.catchupPacer,
     });
@@ -312,6 +313,17 @@ export class StreamingController implements StreamingControlPort {
           break;
         case "BROADCAST_STATE":
           this.control.broadcastStreamingState(prevKind, nextState);
+          break;
+        case "START_CATCHUP_PACER":
+          // 移行シェル: BROADCAST_STATE の先行ブロードキャスト後に CONFIG 再送 → pacer 再シーディング →
+          // ヒステリシス リセットの順序で実行する（Spec 03 §2.4 / AC-25、docs/domain/streaming.md 不変条件 13）。
+          if (nextState.kind === "CATCHUP") {
+            this.join.startMigrationCatchup(
+              nextState.streamEpoch,
+              nextState.targetBufferMs,
+              nextState.resumePtsUs,
+            );
+          }
           break;
         default:
           assertNever(effect);

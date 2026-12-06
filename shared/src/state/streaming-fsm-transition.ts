@@ -130,10 +130,17 @@ function transitionFromLive(
     case "SESSION_ACTIVATED": {
       const nextState = activateSessionState(event.streamEpoch, event.resumeCatchup);
       const changed = nextState.kind !== state.kind || nextState.streamEpoch !== state.streamEpoch;
-      return {
-        nextState,
-        effects: changed ? [{ type: "BROADCAST_STATE" }] : [],
-      };
+      if (!changed) {
+        return { nextState, effects: [] };
+      }
+      // CATCHUP への移行では同一 epoch の全層消去でサーバー RING 再供給からの重複配送を遮断する（Spec 03 AC-25）。
+      if (nextState.kind === "CATCHUP") {
+        return {
+          nextState,
+          effects: [{ type: "RESET_PLAYBACK_PIPELINE" }, { type: "BROADCAST_STATE" }],
+        };
+      }
+      return { nextState, effects: [{ type: "BROADCAST_STATE" }] };
     }
     case "ENTER_STANDBY":
       return {
@@ -157,11 +164,25 @@ function transitionFromLive(
           { type: "BROADCAST_STATE" },
         ],
       };
-    case "SOCKET_CONGESTED":
+    case "SOCKET_CONGESTED": {
+      // targetBufferMs > 0 かつ再開アンカー既知では epoch を進めずに無欠落タイムシフトへ移行する（Spec 03 §2.4 / AC-25）。
+      // 効果は BROADCAST_STATE を先行させ、シェル側で CONFIG 再送と CatchupPacer 再シーディングを開始する（順序契約）。
+      if (event.targetBufferMs > 0 && event.resumePtsUs !== null) {
+        return {
+          nextState: {
+            kind: "CATCHUP",
+            streamEpoch: state.streamEpoch,
+            targetBufferMs: event.targetBufferMs,
+            resumePtsUs: event.resumePtsUs,
+          },
+          effects: [{ type: "BROADCAST_STATE" }, { type: "START_CATCHUP_PACER" }],
+        };
+      }
       return {
         nextState: state,
         effects: [{ type: "ENTER_LIVE_HYSTERESIS" }],
       };
+    }
     case "HOLD_THRESHOLD_REACHED":
       return {
         nextState: {

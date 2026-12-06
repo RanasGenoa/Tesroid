@@ -1,12 +1,14 @@
 import {
   AUDIO_FLAG,
   CHANNEL_ID,
+  calculateVideoFeedDepthLimit,
   decodeClientControlFrame,
   decodeMetricsFrame,
   decodeTelemetryFrame,
   INTERACTION_TIMEOUT_MS,
   type MediaFrame,
   PROTOCOL_TIMING,
+  STREAM_BOUNDS,
   type TelemetryCategory,
   VIDEO_FEED_DEPTH_CONSTANTS,
   VIDEO_FLAG,
@@ -657,7 +659,8 @@ describe("client/media (Spec 04)", () => {
       expect(canvas.drawnTimestamps).toEqual([66_666]);
       expect(controller.getStatsSnapshot().waitingForKeyframe).toBe(false);
 
-      videoFactory.simulatedQueueSize = 14;
+      // 飽和境界は coverage 式 limitFrames に追随する（Spec 04 AC-21/AC-32、既定 30 fps で 91 枚）。
+      videoFactory.simulatedQueueSize = calculateVideoFeedDepthLimit(STREAM_BOUNDS.fps.default);
       controller.handleMediaFrame(makeVideoFrame(1, 100_000, VIDEO_FLAG.AVCC));
       videoFactory.simulatedQueueSize = 0;
       const overflowSnap = controller.getStatsSnapshot();
@@ -807,7 +810,7 @@ describe("client/media (Spec 04)", () => {
       catchupQueue.clearAndCloseAll();
       expect(smallFrames.every((f) => f.closed)).toBe(true);
 
-      // LIVE stays LIVE on SOCKET_CONGESTED; CATCHUP flushes on USER_INTERACTION.
+      // LIVE stays LIVE on non-migrating SOCKET_CONGESTED (targetBufferMs === 0); CATCHUP flushes on USER_INTERACTION.
       const clock = new FakeClock(30_000);
       const transport = new FakeWsTransport();
       const videoFactory = new FakeVideoDecoderFactory();
@@ -829,7 +832,11 @@ describe("client/media (Spec 04)", () => {
 
       controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
       expect(selectSyncPolicy(controller.getStreamingState())).toBe("MASTER_CLOCK");
-      controller.dispatchStreamingEvent({ type: "SOCKET_CONGESTED" });
+      controller.dispatchStreamingEvent({
+        type: "SOCKET_CONGESTED",
+        targetBufferMs: 0,
+        resumePtsUs: null,
+      });
       expect(controller.getStreamingState().kind).toBe("LIVE");
 
       controller.dispatchStreamingEvent({
@@ -2293,6 +2300,10 @@ describe("仕様 08 AC-07 破棄理由別内訳の計上一致", () => {
       streamEpoch: 1,
       resumeCatchup: { targetBufferMs: 3_000, resumePtsUs: 0 },
     });
+    // 移行パイプライン再初期化（RESET_PLAYBACK_PIPELINE）でデコーダは未構成になるため、
+    // CONFIG 再送が必要（追加要件 1: サーバーは pacer 再シーディング前に CONFIG を再送する）。
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
     for (let i = 6; i < 66; i += 1) {
       const key = i % 10 === 0;
       controller.handleMediaFrame(
@@ -2610,7 +2621,7 @@ describe("仕様 04 AC-28 ライブエッジ再アンカーの音声同時再ア
   });
 });
 
-describe("仕様 04 AC-13 CATCHUP_DRAINED 経路の live-jump flush", () => {
+describe("仕様 04 AC-13 CATCHUP_DRAINED 経路の live-jump flush（targetBufferMs === 0 専用経路）", () => {
   it("仕様 04 AC-13: CATCHUP_DRAINED による LIVE 復帰でも FLUSH_CATCHUP_QUEUE が単一経路で発火し、最新キーフレーム前の滞留破棄が droppedFrames に計上される", async () => {
     const clock = new FakeClock(0);
     const transport = new FakeWsTransport();
@@ -2660,7 +2671,7 @@ describe("仕様 04 AC-13 CATCHUP_DRAINED 経路の live-jump flush", () => {
   });
 });
 
-describe("仕様 04 AC-22 CATCHUP_DRAINED 経路の音声同時追従", () => {
+describe("仕様 04 AC-22 CATCHUP_DRAINED 経路の音声同時追従（targetBufferMs === 0 専用経路）", () => {
   it("仕様 04 AC-22: CATCHUP_DRAINED による LIVE 復帰でスケジュール済み source が全停止され、ジャンプ目標より古い PCM が全破棄されて旧音声バックログは LIVE へ継承されない", async () => {
     const clock = new FakeClock(0);
     const transport = new FakeWsTransport();
@@ -2722,7 +2733,7 @@ describe("仕様 04 AC-22 CATCHUP_DRAINED 経路の音声同時追従", () => {
   });
 });
 
-describe("仕様 04 AC-22 圧縮蓄積にキーフレームが無い境界の音声同時追従（スロット層フォールバック）", () => {
+describe("仕様 04 AC-22 キーフレーム境界を欠く圧縮蓄積での音声同時追従（スロット段フォールバック・targetBufferMs === 0 専用経路）", () => {
   it("仕様 04 AC-22: 圧縮層が空で描画スロットにキーフレームがある LIVE 復帰でも、ジャンプ目標がスロット層から伝達され旧音声バックログが破棄される（実機の常時 2 秒音ズレの再現境界）", async () => {
     const clock = new FakeClock(0);
     const transport = new FakeWsTransport();
@@ -3048,6 +3059,228 @@ describe("仕様 08 AC-09 av_drift イベントのジッタ・停滞付帯診断
     expect(typeof data.adaptiveDelayMs).toBe("number");
     expect(typeof data.stallCushionMs).toBe("number");
     expect(typeof data.videoBuffering).toBe("boolean");
+    controller.dispose();
+  });
+});
+
+describe("仕様 03 AC-25 クライアント側タイムシフト移行のパイプライン再初期化", () => {
+  it("Spec 03 AC-25: LIVE 中に同一 epoch の移行写像（SESSION_ACTIVATED resumeCatchup）を受信すると RESET_PLAYBACK_PIPELINE でパイプラインを再初期化し、アンカー PTS から連続描画する", async () => {
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    videoFactory.autoOutput = false;
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    const oldDecoder = videoFactory.getLatestInstance();
+    expect(oldDecoder).not.toBeNull();
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+
+    // 移行中 STREAM_STATE CATCHUP 受信時のワイヤ写像（slice-ws-frames → SESSION_ACTIVATED resumeCatchup）。
+    controller.dispatchStreamingEvent({
+      type: "SESSION_ACTIVATED",
+      streamEpoch: 1,
+      resumeCatchup: { targetBufferMs: 10_000, resumePtsUs: 33_000 },
+    });
+    const state = controller.getStreamingState();
+    expect(state.kind).toBe("CATCHUP");
+    expect(state.streamEpoch).toBe(1);
+
+    // パイプライン再初期化後、CONFIG 再送でデコーダが再構成されアンカー PTS からジャンプなしに連続描画する。
+    videoFactory.autoOutput = true;
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    await flushMicrotasks();
+    expect(videoFactory.getLatestInstance()).not.toBe(oldDecoder);
+    controller.handleMediaFrame(makeVideoFrame(1, 33_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC));
+    controller.handleMediaFrame(makeVideoFrame(1, 66_000, VIDEO_FLAG.AVCC));
+    clock.advanceBy(40);
+    expect(canvas.drawnTimestamps).toEqual([33_000, 66_000]);
+    controller.dispose();
+  });
+});
+
+describe("仕様 04 AC-32 LIVE 揺らぎ復旧時の受理ゲート閉鎖発振抑制", () => {
+  // バースト深度揺らぎの決定論的シミュレーション（Plan 005 §4.5）: 音声ウォームアップでマスター
+  // クロックを映像コンテンツ比 800 ms 後方に置き、映像バーストを固定の小さい実時間ステップで注入する。
+  // 注入実時間は (a) 先頭フレームのドリフト（≈800 ms + フレーム間隔 → 注入中の描画なし・
+  // 圧縮層への純蓄積）、(b) マスタークロック外挿窓（1,500 ms）の双方に収まり、先頭は注入中ずっと
+  // WAIT デッドゾーン帯に保持される。音声は注入中に供給しない（デッドゾーンのエピソードヘルパーと同一構造）で、
+  // 描画フェーズで 620 ms から 1x 再開する（先頭フレームをオーバーシュートしない）。映像 PTS は
+  // µs スケール（エピソードヘルパーと同一規約）。
+  const runJitterBurstEpisode = async (options: {
+    targetFps: number;
+    burstFrames: number;
+    injectStepMs: number;
+    renderIterations: number;
+  }): Promise<{
+    controller: PlaybackController;
+    canvas: FakeCanvasElement;
+    burstPtsUs: number[];
+    resetRequests: number;
+    audioHarness: FakeAudioContextHarness;
+  }> => {
+    const { targetFps, burstFrames, injectStepMs, renderIterations } = options;
+    const frameStepMs = Math.round(1_000 / targetFps);
+    const gopFrames = targetFps * 2;
+    const clock = new FakeClock(20_000);
+    const transport = new FakeWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    let resetRequests = 0;
+    const controller = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {
+        resetRequests += 1;
+      },
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    const canvas = new FakeCanvasElement();
+    controller.attachCanvas(canvas);
+    controller.setTargetFps(targetFps);
+    controller.dispatchStreamingEvent({ type: "SESSION_ACTIVATED", streamEpoch: 1 });
+    await controller.unlockAudioOnGesture();
+    audioFactory.defaultFormat = "f32";
+    controller.handleMediaFrame(makeVideoFrame(1, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS));
+    controller.handleMediaFrame(makeAudioFrame(1, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD));
+    await flushMicrotasks();
+
+    // 音声のみウォームアップ: マスタークロックを映像コンテンツ比 800 ms 後方に置く（前方ドリフト基準）。
+    let mediaMs = 800;
+    for (let i = 0; i < 30; i += 1) {
+      mediaMs += 20;
+      controller.handleMediaFrame(makeAudioFrame(1, (mediaMs - 800) * 1_000));
+      clock.advanceBy(20);
+      audioHarness.currentTimeSec = mediaMs / 1_000;
+    }
+
+    // 復旧バースト: 先頭キーフレーム・GOP 2 秒の連続フレーム burstFrames 枚を注入する。
+    const burstPtsUs: number[] = [];
+    for (let i = 0; i < burstFrames; i += 1) {
+      mediaMs += frameStepMs;
+      burstPtsUs.push(mediaMs * 1_000);
+      const keyframeFlag = i % gopFrames === 0;
+      const flags = (keyframeFlag ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC;
+      controller.handleMediaFrame(makeVideoFrame(1, mediaMs * 1_000, flags));
+      clock.advanceBy(injectStepMs);
+      audioHarness.currentTimeSec = mediaMs / 1_000;
+    }
+
+    // 描画フェーズ: 映像は 1x で圧縮層から排出され、音声は 620 ms から 1x で再開する。
+    let renderMs = mediaMs;
+    for (let i = 0; i < renderIterations; i += 1) {
+      renderMs += injectStepMs;
+      controller.handleMediaFrame(makeAudioFrame(1, 620_000 + i * injectStepMs * 1_000));
+      clock.advanceBy(injectStepMs);
+      audioHarness.currentTimeSec = renderMs / 1_000;
+    }
+
+    return { controller, canvas, burstPtsUs, resetRequests, audioHarness };
+  };
+
+  it("Spec 04 AC-32: 30fps の 2.5 秒バースト（75 枚）は coverage 拡大後 limitFrames で pre_decode / slot_evict 破棄ゼロ・全フレーム描画", async () => {
+    // 注入実時間 750 ms は先頭フレームのドリフト ≈833 ms（注入中の描画なし → 純蓄積）および
+    // 外挿窓 1,500 ms の両方に収まる。バックログ最大 59 枚 + inFlight 1 < limitFrames(91) → ゲート閉鎖なし。
+    const { controller, canvas, burstPtsUs, resetRequests, audioHarness } =
+      await runJitterBurstEpisode({
+        targetFps: 30,
+        burstFrames: 75,
+        injectStepMs: 10,
+        renderIterations: 800,
+      });
+    const breakdown = controller.getDropBreakdown();
+    expect(breakdown.pre_decode).toBe(0);
+    expect(breakdown.slot_evict).toBe(0);
+    expect(breakdown.live_jump).toBe(0);
+    expect(canvas.drawnTimestamps).toEqual(burstPtsUs);
+    expect(resetRequests).toBe(0);
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.state).toBe("running");
+    controller.dispose();
+  });
+
+  it("Spec 04 AC-32: 60fps の 2.55 秒バースト（150 枚）は coverage 拡大後 limitFrames で pre_decode 破棄ゼロ・全フレーム描画", async () => {
+    // 注入実時間 750 ms は先頭フレームのドリフト ≈817 ms および外挿窓 1,500 ms の両方に収まる。
+    // バックログ最大 134 枚 + inFlight 1 < limitFrames(196) → ゲート閉鎖なし。
+    const { controller, canvas, burstPtsUs, resetRequests, audioHarness } =
+      await runJitterBurstEpisode({
+        targetFps: 60,
+        burstFrames: 150,
+        injectStepMs: 5,
+        renderIterations: 1300,
+      });
+    const breakdown = controller.getDropBreakdown();
+    expect(breakdown.pre_decode).toBe(0);
+    expect(breakdown.slot_evict).toBe(0);
+    expect(breakdown.live_jump).toBe(0);
+    expect(canvas.drawnTimestamps).toEqual(burstPtsUs);
+    expect(resetRequests).toBe(0);
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.state).toBe("running");
+    controller.dispose();
+  });
+
+  it("Spec 04 AC-32: 30fps の 3.5 秒バースト（105 枚）は coverage 不変条件の境界ちょうどで pre_decode 破棄ゼロ", async () => {
+    // 保持幅 105 枚 = 境界ちょうど: 最終フレーム（105 枚目）到着時の受理深度は バックログ 88 +
+    // inFlight 1 = 89 < limitFrames(91) で受理され、ゲート閉鎖・evict とも発生しない。
+    // 注入実時間 735 ms は先頭ドリフト ≈833 ms および外挿窓に収まる。
+    const { controller, canvas, burstPtsUs, resetRequests, audioHarness } =
+      await runJitterBurstEpisode({
+        targetFps: 30,
+        burstFrames: 105,
+        injectStepMs: 7,
+        renderIterations: 1000,
+      });
+    const breakdown = controller.getDropBreakdown();
+    expect(breakdown.pre_decode).toBe(0);
+    expect(breakdown.slot_evict).toBe(0);
+    expect(breakdown.live_jump).toBe(0);
+    expect(canvas.drawnTimestamps).toEqual(burstPtsUs);
+    expect(resetRequests).toBe(0);
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.state).toBe("running");
+    controller.dispose();
+  });
+
+  it("Spec 04 AC-32: 30fps の 4.0 秒バースト（120 枚）は coverage 超過で単発のバウンド付き GOP 破棄のみ・描画フェーズでの新規破棄なし", async () => {
+    // 注入実時間 720 ms は先頭ドリフト ≈833 ms および外挿窓に収まる。受理深度は 107 枚目の到着で
+    // バックログ 90 + inFlight 1 = limitFrames(91) に達し、先頭 GOP 分の evict_then_enqueue が
+    // 1 バッチのみ発火、以後は再飽和しない。
+    const { controller, canvas, burstPtsUs, resetRequests, audioHarness } =
+      await runJitterBurstEpisode({
+        targetFps: 30,
+        burstFrames: 120,
+        injectStepMs: 6,
+        renderIterations: 1600,
+      });
+    const breakdown = controller.getDropBreakdown();
+    // 破棄は受理ゲートの先頭 GOP 分 1 バッチのみ（キーフレーム安全・1 GOP 60 枚未満）。
+    expect(breakdown.pre_decode).toBeGreaterThan(0);
+    expect(breakdown.pre_decode).toBeLessThan(60);
+    expect(breakdown.slot_evict).toBe(0);
+    expect(breakdown.live_jump).toBe(0);
+    expect(resetRequests).toBe(0);
+    // 保持されたフレーム（120 − 破棄数）は PTS 順に全描画され、発振は再発しない。
+    const retained = 120 - breakdown.pre_decode;
+    expect(canvas.drawnTimestamps).toHaveLength(retained);
+    expect(canvas.drawnTimestamps.at(-1)).toBe(burstPtsUs.at(-1));
+    expect(controller.getStreamingState().kind).toBe("LIVE");
+    expect(audioHarness.state).toBe("running");
     controller.dispose();
   });
 });

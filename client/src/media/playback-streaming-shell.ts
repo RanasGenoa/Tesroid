@@ -117,6 +117,10 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
       // 仕様 04 AC-18: epoch は進めず、同一 epoch のままパイプラインのみ再初期化する。
       k.resetPipelinesForEpoch(k.currentStreamingState().streamEpoch);
       break;
+    case "START_CATCHUP_PACER":
+      // サーバー側限定効果: クライアント側のタイムシフト移行は RESET_PLAYBACK_PIPELINE と
+      // キュー種別分岐で完了済みであり、クライアントでは実行処理を持たない（Spec 03 AC-25）。
+      break;
     case "ADVANCE_EPOCH_AND_RESET":
       k.applyEpochReset(effect.streamEpoch);
       break;

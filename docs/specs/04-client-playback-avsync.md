@@ -234,6 +234,9 @@
 - **LIVE デッドゾーン修正の暫定チューニング値**: AC-31 の直近 RTT サブ窓長、および AC-29 の LIVE 描画スロット容量・投入予算整合値は、実機テレメトリ（`av_drift` / `video_long_wait` / `slot_evict`）でキャリブレーションする。キャリブレーション完了までは暫定値として扱い、収束は AC-04（4 秒以内収束）・AC-21・AC-26 を満たさなければならない。
 
 - **LIVE 総保持幅 coverage の暫定値（AC-32）**: `calculateVideoFeedDepthLimit(targetFps)` の総保持幅不変条件（総保持幅 × フレーム間隔 ≥ `reAnchorThresholdMs` + ジッタマージン）におけるジッタマージンは暫定値である。確定は docs/plans/005-lossless-jitter-recovery.md の境界値計算＋決定論的シミュレーション（AC-32 の RED→GREEN テスト）で行い、その後は実機テレメトリ（`av_drift` / `video_long_wait` / 受理ゲート閉鎖件数）でキャリブレーションする。AC-29 / AC-31 の暫定値と同じ運用（完了まで暫定値として扱い、収束は AC-04・AC-21 を満たさなければならない）とする。
+  - シミュレーション確定記録（2026-12-06・実装 PR、裁定 D-6 / Plan 005 §4.5 手順）: 採用定数は `liveRetainCoverageMs = 3,500`（`D_max` 典型上限 3,000 ms + ジッタマージン 500 ms）、式は `max(clamp(round(fps/3), 14, 24), ceil(3,500 × fps / 1,000) − renderSlotMaxFrames + 2)`、整合クランプ `[14, 240]`。+2 は受理検査深度（`backlog + decodeQueueSize`・inFlight ≥ 1）と受理判定の厳密不等式に対するグラニュリティ補正であり、補正なしでは 3.5 秒境界で coverage が 1〜2 枚不足することをシミュレーションで実測確認した（105 枚目の到着時深度 89 ≥ 89 で evict 発火）。
+  - 決定論的シミュレーション実測（`client/test/playback-avsync.test.ts` の AC-32 describe）: RED（旧クランプ 14/20 枚）は 2.5 秒@30fps で `pre_decode` 47、2.55 秒@60fps で 116、3.5 秒境界@30fps で 77、4.0 秒@30fps で 92（1 GOP 以上の周期破棄＝発振再現）。GREEN（coverage 式 + 2）は 75 枚@30fps・150 枚@60fps・105 枚@30fps（3.5 秒境界）とも `pre_decode` / `slot_evict` / `live_jump` ゼロ + 全フレーム描画、120 枚@30fps（4.0 秒）では単発の `evict_then_enqueue` 45 枚（1 GOP 60 枚未満）+ 保持 75 枚の全描画 + 描画フェーズでの新規破棄なし + 再発振なし。破棄ゼロ容量は 30fps 106 枚（3.53 秒）・60fps 211 枚（3.52 秒）で coverage 3.5 秒以上を満たす。
+  - 実機テレメトリでのキャリブレーションは未実施であり、完了まで暫定値として扱う（上記運用と同一）。
 
 2026-11-30 の A/B 実測で定常 drift 中央値に約 `−43〜−59 ms` のサーバー側オフセットが観測され、キャプチャ経路の音声・映像遅延非対称（PulseAudio シンクと X キャプチャ）を主因候補として暫定記録していた。H.264 AUD 強制挿入と PulseAudio 4×25 ms バッファ設定（PR #173）およびその後の #178〜#192 の一連の修正後、現行断面（メディアモジュール責務分割統合後）で再実測した結果、オフセットは解消しており本項目をクローズする。
 
