@@ -421,8 +421,8 @@ describe("server/domains/streaming (Spec 03)", () => {
       expect(rb.sliceFromKeyframe(0n, 500)).toHaveLength(0);
     });
   });
-  describe("Spec 03 AC-03 通信断からの無欠落復旧", () => {
-    it("AC-03: updates CatchupPacer EWMA drain rate and recovers 28-second tunnel disconnect cleanly", async () => {
+  describe("Spec 03 AC-03 通信断からの無欠落復旧と 10 秒上限 BUFFER_HOLD", () => {
+    it("AC-03: updates CatchupPacer EWMA drain rate and recovers 9-second tunnel disconnect cleanly without BUFFER_HOLD", async () => {
       const clock = new FakeClock();
       const pacer = new CatchupPacer({ clock });
 
@@ -460,7 +460,8 @@ describe("server/domains/streaming (Spec 03)", () => {
 
       harness.session.handleDisconnect("p-1", 1006);
       harness.controller.handleSocketRemoved("p-1");
-      for (let sec = 2; sec <= 29; sec += 1) {
+      // サーバー残量 9 秒（上限 10 秒未満）の通信断: BUFFER_HOLD に入らず無欠落で保持する。
+      for (let sec = 2; sec <= 10; sec += 1) {
         harness.clock.advanceByMs(1_000);
         harness.controller.ingestEncodedPacket({
           mediaType: "video",
@@ -478,16 +479,92 @@ describe("server/domains/streaming (Spec 03)", () => {
       harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
       expect(harness.controller.getState().kind).toBe("CATCHUP");
 
-      harness.controller.handlePrimaryFeedback("p-2", 1, 25_000_000, 500, 500);
+      harness.controller.handlePrimaryFeedback("p-2", 1, 8_000_000, 500, 500);
       harness.clock.advanceByMs(200);
       // targetBufferMs > 0 では初期バックログ送出完了後も CATCHUP を維持する（armed-idle、Spec 03 AC-23）。
-      // ライブエッジへの合流は明示経路のみで、無欠落復旧の配送範囲は従来どおり 1s..29s である。
       expect(harness.controller.getState().kind).toBe("CATCHUP");
       const recoveredPts = decodeMediaFrames(primary2).map((f) => f.ptsUs);
       expect(recoveredPts).toContain(2_000_000n);
-      expect(recoveredPts).toContain(29_000_000n);
+      expect(recoveredPts).toContain(10_000_000n);
       expect(primary1.sentFrames.length).toBeGreaterThan(0);
       harness.controller.dispose();
+    });
+
+    it("AC-03/AC-10: ローカル 30 秒保持中はサーバー側最大 10 秒（合計 40 秒）で BUFFER_HOLD し、ローカル残量も含め <=250ms まで再生し切ってから解除する", async () => {
+      const harness = await createStreamingHarness({ targetBufferMs: 30_000 });
+      try {
+        const { outcome: auth1 } = await harness.connectPrimary("p-1");
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: 1,
+          ptsUs: 0n,
+          payload: new Uint8Array([0xaa]),
+        });
+        // ローカル 30 秒保持（確認済み 1s・最新生成 31s）を再現。
+        for (let sec = 1; sec <= 31; sec += 1) {
+          harness.controller.ingestEncodedPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: 1,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 30_000, 30_000);
+        expect(harness.controller.getState().kind).toBe("LIVE");
+
+        // 切断後も直前のローカル保持 30 秒を維持し、9 秒分の新規生成（合計 39 秒）では HOLD しない。
+        harness.session.handleDisconnect("p-1", 1006);
+        harness.controller.handleSocketRemoved("p-1");
+        for (let sec = 32; sec <= 40; sec += 1) {
+          harness.controller.ingestEncodedPacket({
+            mediaType: "video",
+            flags: (sec % 5 === 1 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: 1,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        expect(harness.controller.getState().kind).toBe("LIVE");
+
+        // 10 秒目の新規生成（PTS 41s、合計 40 秒・サーバー残量 10 秒）で BUFFER_HOLD 発動。
+        harness.controller.ingestEncodedPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+          streamEpoch: 1,
+          ptsUs: 41_000_000n,
+          payload: new Uint8Array([41]),
+        });
+        expect(harness.controller.getState().kind).toBe("BUFFER_HOLD");
+
+        // 再参加して既生成 40 秒分を排水。
+        const primary2 = new FakeSessionTransport("p-2");
+        const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
+        expect(reconn.ok).toBe(true);
+        harness.controller.handleSessionActivated("p-2", 1, 1_000_000n);
+        expect(harness.controller.getState().kind).toBe("BUFFER_HOLD");
+
+        // 送出完了後もクライアントにローカル残量 2 秒が残っている間は早期解除しない（映像飛び防止）。
+        harness.controller.handlePrimaryFeedback("p-2", 1, 39_000_000, 2_000, 2_000);
+        for (let i = 0; i < 20; i += 1) {
+          harness.clock.advanceByMs(50);
+        }
+        expect(harness.catchupPacer.isDrained()).toBe(true);
+        expect(harness.controller.getState().kind).toBe("BUFFER_HOLD");
+
+        // 残り 500 ms でもまだ解除しない。
+        harness.controller.handlePrimaryFeedback("p-2", 1, 40_500_000, 500, 500);
+        expect(harness.controller.getState().kind).toBe("BUFFER_HOLD");
+
+        // 全体残量 200 ms・ローカル残量 200 ms（<= 250 ms）まで再生し切った時点で解除→LIVE。
+        harness.controller.handlePrimaryFeedback("p-2", 1, 40_800_000, 200, 200);
+        expect(harness.lifecycleEvents).toContain("EXIT_HOLD:DRAINED");
+        expect(harness.controller.getState().kind).toBe("LIVE");
+        expect(harness.controller.getState().streamEpoch).toBe(2);
+      } finally {
+        harness.controller.dispose();
+      }
     });
   });
   describe("仕様 02 AC-07 セカンダリ参加バックログ", () => {
@@ -776,7 +853,7 @@ describe("server/domains/streaming (Spec 03)", () => {
       .map((f) => f.ptsUs);
 
   describe("Spec 03 AC-19 30 秒超バックログの head 間引きと再開アンカー基準の CATCHUP 排水", () => {
-    it("AC-19: 44 秒断の再参加で間引き後先頭キーフレーム(16s)から窓(26s)まで即送出し、古い確認済み PTS でも永久停止しない", async () => {
+    it("AC-19: ローカル 30 秒保持後に 9 秒断（計 39 秒）で再参加すると間引き後先頭キーフレーム(11s)から窓(21s)まで即送出し、古い確認済み PTS でも永久停止しない", async () => {
       const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
       try {
         const { outcome: auth1 } = await harness.connectPrimary("p-1");
@@ -787,12 +864,13 @@ describe("server/domains/streaming (Spec 03)", () => {
           ptsUs: 0n,
           payload: new Uint8Array([0xaa]),
         });
-        feedBacklog(harness, 1, 1, 2);
-        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        // ローカル 30 秒保持（確認済み 1s・最新 31s）の状態で切断し、サーバー残量 9 秒（計 39 秒）を蓄積。
+        feedBacklog(harness, 1, 1, 31);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 30_000, 30_000);
 
         harness.session.handleDisconnect("p-1", 1006);
         harness.controller.handleSocketRemoved("p-1");
-        feedBacklog(harness, 1, 3, 45);
+        feedBacklog(harness, 1, 32, 40);
 
         const primary2 = new FakeSessionTransport("p-2");
         const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
@@ -804,34 +882,35 @@ describe("server/domains/streaming (Spec 03)", () => {
           harness.clock.advanceByMs(50);
         }
         const sent = videoPts(primary2);
-        expect(sent).toContain(16_000_000n);
-        expect(sent.filter((p) => p >= 2_000_000n && p < 16_000_000n)).toHaveLength(0);
-        expect(sent.filter((p) => p > 26_000_000n)).toHaveLength(0);
+        // 39 秒 backlog（1s..40s）→ max(2×10s, 30s)=30s 超過で 11s キーフレームへ head 間引き。
+        expect(sent).toContain(11_000_000n);
+        expect(sent.filter((p) => p >= 2_000_000n && p < 11_000_000n)).toHaveLength(0);
+        expect(sent.filter((p) => p > 21_000_000n)).toHaveLength(0);
 
         // 再生進捗で基準点は確認済み PTS へ合流し、残余が継続供給される。
-        harness.controller.handlePrimaryFeedback("p-2", 1, 20_000_000, 500, 500);
+        harness.controller.handlePrimaryFeedback("p-2", 1, 15_000_000, 500, 500);
         for (let i = 0; i < 10; i += 1) {
           harness.clock.advanceByMs(50);
         }
         const afterProgress = videoPts(primary2);
-        expect(afterProgress).toContain(30_000_000n);
-        expect(afterProgress.filter((p) => p > 30_000_000n)).toHaveLength(0);
+        expect(afterProgress).toContain(25_000_000n);
+        expect(afterProgress.filter((p) => p > 25_000_000n)).toHaveLength(0);
         harness.controller.dispose();
       } finally {
         harness.controller.dispose();
       }
     });
 
-    it("AC-19: 切断前に clientBufferedMs=12,000 を報告済みでも滞留スナップショットが破棄され排水が始まる", async () => {
+    it("AC-19: 切断前に clientBufferedMs=12,000 を報告済みでも再参加時に滞留スナップショットが破棄され排水が始まる", async () => {
       const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
       try {
         const { outcome: auth1 } = await harness.connectPrimary("p-1");
-        feedBacklog(harness, 1, 1, 2);
+        feedBacklog(harness, 1, 1, 13);
         harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 12_000, 12_000);
 
         harness.session.handleDisconnect("p-1", 1006);
         harness.controller.handleSocketRemoved("p-1");
-        feedBacklog(harness, 1, 3, 45);
+        feedBacklog(harness, 1, 14, 21);
 
         const primary2 = new FakeSessionTransport("p-2");
         const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
@@ -840,7 +919,8 @@ describe("server/domains/streaming (Spec 03)", () => {
         for (let i = 0; i < 10; i += 1) {
           harness.clock.advanceByMs(50);
         }
-        expect(videoPts(primary2)).toContain(16_000_000n);
+        expect(videoPts(primary2)).toContain(1_000_000n);
+        expect(videoPts(primary2)).toContain(11_000_000n);
         harness.controller.dispose();
       } finally {
         harness.controller.dispose();
@@ -883,17 +963,17 @@ describe("server/domains/streaming (Spec 03)", () => {
   });
 
   describe("Spec 03 AC-22 1.0x 平衡下での CATCHUP 時間シフト継続と無損失供給", () => {
-    it("AC-22: 27 秒 backlog で生成・再生とも 1.0x を 60 秒継続すると、head 間引きも LIVE 自動遷移も起きず、供給は永久停止せず送出は PTS 順に連続する", async () => {
+    it("AC-22: 17 秒 backlog（ローカル 9 秒＋サーバー残量 8 秒）で生成・再生とも 1.0x を 60 秒継続すると、head 間引きも LIVE 自動遷移も起きず、供給は永久停止せず送出は PTS 順に連続する", async () => {
       const harness = await createStreamingHarness({ targetBufferMs: 10_000 });
       try {
         const { outcome: auth1 } = await harness.connectPrimary("p-1");
-        feedBacklog(harness, 1, 1, 2);
-        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 300, 300);
+        feedBacklog(harness, 1, 1, 10);
+        harness.controller.handlePrimaryFeedback("p-1", 1, 1_000_000, 9_000, 9_000);
 
         harness.session.handleDisconnect("p-1", 1006);
         harness.controller.handleSocketRemoved("p-1");
-        // target < B ≤ max(2×target, 30s): backlog は head 間引きが発生しない時間シフト領域。
-        feedBacklog(harness, 1, 3, 28);
+        // ローカル 9 秒＋サーバー新規 8 秒 = 17 秒（targetBufferMs < B かつ S=8s < 10s）。
+        feedBacklog(harness, 1, 11, 18);
 
         const primary2 = new FakeSessionTransport("p-2");
         const reconn = await harness.session.authenticateToken(primary2, auth1.session.token, true);
@@ -906,10 +986,12 @@ describe("server/domains/streaming (Spec 03)", () => {
 
         let prevSent = videoPts(primary2).length;
         expect(prevSent).toBeGreaterThan(0);
-        for (let sec = 29; sec <= 88; sec += 1) {
+        // 初回バースト受信後のクライアント保持量（9s）をフィードバックし、1.0x 平衡に入る。
+        harness.controller.handlePrimaryFeedback("p-2", 1, 1_000_000, 9_000, 9_000);
+        for (let sec = 19; sec <= 78; sec += 1) {
           feedBacklog(harness, 1, sec, sec); // 生成 1.0x
-          const confirmedUs = (sec - 27) * 1_000_000; // 再生 1.0x（確認 PTS は 1 秒から 1.0x で進行）
-          harness.controller.handlePrimaryFeedback("p-2", 1, confirmedUs, 9_000, 300);
+          const confirmedUs = (sec - 17) * 1_000_000; // 再生 1.0x（確認 PTS は 1 秒から 1.0x で進行）
+          harness.controller.handlePrimaryFeedback("p-2", 1, confirmedUs, 9_000, 9_000);
           harness.clock.advanceByMs(1_000);
           const sent = videoPts(primary2);
           expect(sent.length).toBeGreaterThan(prevSent); // 供給が継続する（永久停止しない）
@@ -918,7 +1000,7 @@ describe("server/domains/streaming (Spec 03)", () => {
 
         // head 間引きなし: 再開アンカー以降のフレームが間隙なく送出されている。
         const sent = new Set(videoPts(primary2));
-        for (let sec = 1; sec <= 58; sec += 1) {
+        for (let sec = 1; sec <= 68; sec += 1) {
           expect(sent.has(BigInt(sec) * 1_000_000n)).toBe(true);
         }
 
