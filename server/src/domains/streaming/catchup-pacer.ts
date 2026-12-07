@@ -3,11 +3,13 @@ import {
   type CatchupFlowProfile,
   calculateCatchupBacklogTrimCount,
   calculateCatchupFlowProfile,
+  calculateCatchupMaxBacklogMs,
 } from "@tesroid/shared";
 import type { Clock, TimerHandle } from "../../infra/index.js";
 import type { BufferedMediaEntry } from "./ports.js";
 
 const MAX_BURST_FRAMES_PER_TICK = 16;
+const COMPACT_MIN_HEAD_INDEX = 256;
 
 export interface CatchupDrainSample {
   readonly renderedPtsUs: number;
@@ -18,9 +20,12 @@ export interface CatchupPacerDeps {
   readonly clock: Clock;
 }
 
+// Spec: docs/specs/03-streaming-transport.md#2.4 / #3 (AC-30)
+// headIndex による O(1) デキューと上限超過時のみの trim 評価で配列シフト負荷を排除する。
 export class CatchupPacer {
   private readonly clock: Clock;
-  private readonly queue: BufferedMediaEntry[] = [];
+  private queue: BufferedMediaEntry[] = [];
+  private headIndex = 0;
   private active = false;
   private targetBufferMs = 0;
   private drainRate = 1;
@@ -54,12 +59,12 @@ export class CatchupPacer {
     }
     this.trimExcessBacklog();
 
-    if (this.queue.length === 0) {
+    if (this.getQueueSize() === 0) {
       this.settleQueueEmpty();
       return;
     }
     // 間引き後の先頭 PTS を再開アンカーの初期値とする（keyframeLookback 前方選択でもデッドロックしない）。
-    this.flowAnchorPtsUs = this.queue[0]?.ptsUs ?? null;
+    this.flowAnchorPtsUs = this.peekHead()?.ptsUs ?? null;
     this.pump();
   }
 
@@ -117,7 +122,8 @@ export class CatchupPacer {
   // Spec: docs/specs/03-streaming-transport.md#2.4
   flush(): void {
     this.clearPumpTimer();
-    this.queue.length = 0;
+    this.queue = [];
+    this.headIndex = 0;
     this.active = false;
     this.drainRate = 1;
     this.consecutiveStalls = 0;
@@ -134,12 +140,12 @@ export class CatchupPacer {
 
   // Spec: docs/specs/03-streaming-transport.md#2.4
   isDrained(): boolean {
-    return this.queue.length === 0;
+    return this.getQueueSize() === 0;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.4
   getQueueSize(): number {
-    return this.queue.length;
+    return this.queue.length - this.headIndex;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.4
@@ -147,18 +153,35 @@ export class CatchupPacer {
     return this.drainRate;
   }
 
+  private peekHead(): BufferedMediaEntry | undefined {
+    return this.headIndex < this.queue.length ? this.queue[this.headIndex] : undefined;
+  }
+
+  private advanceHead(count: number): void {
+    this.headIndex = Math.min(this.queue.length, this.headIndex + count);
+    if (this.headIndex >= this.queue.length) {
+      this.queue = [];
+      this.headIndex = 0;
+      return;
+    }
+    if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.queue.length) {
+      this.queue = this.queue.slice(this.headIndex);
+      this.headIndex = 0;
+    }
+  }
+
   private pump(): void {
     this.clearPumpTimer();
     if (!this.active || this.onEmit === null) {
       return;
     }
-    if (this.queue.length === 0) {
+    if (this.getQueueSize() === 0) {
       this.settleQueueEmpty();
       return;
     }
 
-    for (let sent = 0; sent < MAX_BURST_FRAMES_PER_TICK && this.queue.length > 0; sent += 1) {
-      const head = this.queue[0];
+    for (let sent = 0; sent < MAX_BURST_FRAMES_PER_TICK && this.getQueueSize() > 0; sent += 1) {
+      const head = this.peekHead();
       if (head === undefined) {
         break;
       }
@@ -166,14 +189,14 @@ export class CatchupPacer {
       if (!emitted) {
         break;
       }
-      this.queue.shift();
+      this.advanceHead(1);
       this.consecutiveStalls = 0;
     }
 
     if (!this.active) {
       return;
     }
-    if (this.queue.length === 0) {
+    if (this.getQueueSize() === 0) {
       this.settleQueueEmpty();
       return;
     }
@@ -219,14 +242,29 @@ export class CatchupPacer {
   }
 
   private trimExcessBacklog(): void {
-    const dropCount = calculateCatchupBacklogTrimCount(this.queue, this.targetBufferMs);
+    const activeLen = this.getQueueSize();
+    if (activeLen === 0) {
+      return;
+    }
+    const oldest = this.queue[this.headIndex];
+    const latest = this.queue[this.queue.length - 1];
+    const maxDurationUs = BigInt(calculateCatchupMaxBacklogMs(this.targetBufferMs)) * 1_000n;
+    const overFrameCap = activeLen > CATCHUP_FLOW_CONSTANTS.maxQueueFrames;
+    const overDuration =
+      oldest !== undefined && latest !== undefined && latest.ptsUs - oldest.ptsUs > maxDurationUs;
+    if (!overFrameCap && !overDuration) {
+      return;
+    }
+
+    const activeView = this.headIndex === 0 ? this.queue : this.queue.slice(this.headIndex);
+    const dropCount = calculateCatchupBacklogTrimCount(activeView, this.targetBufferMs);
     if (dropCount === 0) {
       return;
     }
-    this.queue.splice(0, dropCount);
+    this.advanceHead(dropCount);
     // 追加間引きでは再開アンカーを新先頭へ前進させ、PTS ジャンプ直後の進捗レート誤跳ねを防ぐ。
     if (this.flowAnchorPtsUs !== null) {
-      this.flowAnchorPtsUs = this.queue[0]?.ptsUs ?? null;
+      this.flowAnchorPtsUs = this.peekHead()?.ptsUs ?? null;
     }
     this.lastSample = null;
   }

@@ -124,6 +124,7 @@
 - **単一接続原則**: 動画・音声・操作・テレメトリを単一の WSS 接続上で多重化すること。
 - **無欠落耐性**: 60fps 映像 + 50pps 音声環境での一時通信断（サーバー側保持最大 10 秒・ローカル保持最大 30 秒と合わせ合計最大 40 秒、最大 6,600 フレーム / 48 MiB）からの復帰時に GOP 途中破棄を起こさず、10 秒超の未送出滞留時は `BUFFER_HOLD` で生成停止して待機すること。
 - **ビット完全対称性**: メディアパケットヘッダ（Channel・Flags・`streamEpoch`・PTS）のバイナリレイアウトをクライアント・サーバー間で完全一致させること。
+- **ホットパス低負荷・ゼロコピー規律**: `decodeMediaFrame` は受信バッファから `subarray` によるゼロコピービューを返し、毎フレームの不要なペイロード複製を行わないこと。またサーバー側の `MediaRingBuffer`（最新/最古 PTS 取得・未消費バイト集計・先頭退避）および `CatchupPacer`（先頭送出デキュー）は、毎パケット O(N) の全件走査や `shift()` / `splice(0, n)` による O(N) 配列シフトを避け、先頭インデックス管理と増分・二分探索で低負荷かつ簡潔に実装すること。
 
 ---
 
@@ -256,6 +257,10 @@
   - **Given** `targetBufferMs > 0` で `LIVE` 配信中のプライマリ
   - **When** 未消費遅延が閾値を `500 ms` 未満の単発で超過して復帰する／確認済み PTS が未受信または鮮度 `> 5,000 ms` の状態で生成が進む
   - **Then** `STREAM_LAG_DETECTED` は発火せず `LIVE` を維持する（長期未消費時は `BUFFER_HOLD` のサーバー残量 10 秒上限が独立に発動する）。
+- **AC-30 (メディアフレームのゼロコピーデコードとリング／ペーサの等価性)**:
+  - **Given** WS メディアフレーム（`decodeMediaFrame`）、`MediaRingBuffer`、および `CatchupPacer`
+  - **When** メディアフレームをデコードする／大量フレーム投入・GOP 単位退避・未消費バイト集計・追っかけ送出デキューを連続実行する
+  - **Then** `decodeMediaFrame` の `payload` は入力バッファと同一の `ArrayBuffer` を共有するゼロコピービュー（`subarray`）であり、`MediaRingBuffer` の `getStats()`・`getUnconsumedBytesAfter()`・`sliceFromKeyframe()` および `CatchupPacer` の送出順序・間引き挙動が既存仕様（AC-16〜AC-29）と完全に一致する。
 
 ---
 

@@ -25,27 +25,29 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
+// Spec 05 §3: Uint8Array.prototype.indexOf(0, i) のネイティブ SIMD 検索で非ゼロ領域を高速スキップする。
 function findStartCodes(buf: Uint8Array): StartCodeSpan[] {
   const spans: StartCodeSpan[] = [];
+  const len = buf.byteLength;
   let i = 0;
-  while (i + 2 < buf.byteLength) {
-    if (
-      i + 3 < buf.byteLength &&
-      buf[i] === 0 &&
-      buf[i + 1] === 0 &&
-      buf[i + 2] === 0 &&
-      buf[i + 3] === 1
-    ) {
-      spans.push({ start: i, end: i + 4 });
-      i += 4;
-      continue;
+  while (i + 2 < len) {
+    const zeroPos = buf.indexOf(0, i);
+    if (zeroPos < 0 || zeroPos + 2 >= len) {
+      break;
     }
-    if (buf[i] === 0 && buf[i + 1] === 0 && buf[i + 2] === 1) {
-      spans.push({ start: i, end: i + 3 });
-      i += 3;
-      continue;
+    if (buf[zeroPos + 1] === 0) {
+      if (buf[zeroPos + 2] === 1) {
+        spans.push({ start: zeroPos, end: zeroPos + 3 });
+        i = zeroPos + 3;
+        continue;
+      }
+      if (zeroPos + 3 < len && buf[zeroPos + 2] === 0 && buf[zeroPos + 3] === 1) {
+        spans.push({ start: zeroPos, end: zeroPos + 4 });
+        i = zeroPos + 4;
+        continue;
+      }
     }
-    i += 1;
+    i = zeroPos + 1;
   }
   return spans;
 }

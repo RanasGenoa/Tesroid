@@ -343,4 +343,20 @@ describe("shared/protocol (Spec 02, 03, 08)", () => {
     rawOversized[0] = CHANNEL_ID.TELEMETRY;
     expectProtocolError(() => decodeTelemetryFrame(rawOversized), "PAYLOAD_TOO_LARGE");
   });
+
+  it("Spec 03 AC-30: decodeMediaFrame returns a zero-copy subarray view sharing the input ArrayBuffer", () => {
+    const payload = new Uint8Array([0x00, 0x00, 0x00, 0x03, 0x65, 0x88, 0x99]);
+    const encoded = encodeMediaFrame({
+      channel: CHANNEL_ID.VIDEO,
+      flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+      streamEpoch: 7,
+      ptsUs: 1_000_000n,
+      payload,
+    });
+    const decoded = decodeMediaFrame(encoded);
+    expect(decoded.payload.buffer).toBe(encoded.buffer);
+    expect(decoded.payload.byteOffset).toBe(encoded.byteOffset + FRAME_SIZE.MEDIA_HEADER_BYTES);
+    expect(decoded.payload.byteLength).toBe(payload.byteLength);
+    expect(decoded.payload).toEqual(payload);
+  });
 });

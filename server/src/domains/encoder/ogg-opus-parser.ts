@@ -40,16 +40,22 @@ function joinChunks(chunks: readonly Uint8Array[]): Uint8Array {
   return out;
 }
 
-function findOggCapture(buf: Uint8Array): number {
-  for (let i = 0; i + 3 < buf.byteLength; i += 1) {
-    if (
-      buf[i] === OGG_CAPTURE[0] &&
-      buf[i + 1] === OGG_CAPTURE[1] &&
-      buf[i + 2] === OGG_CAPTURE[2] &&
-      buf[i + 3] === OGG_CAPTURE[3]
-    ) {
-      return i;
+function findOggCapture(buf: Uint8Array, fromOffset: number): number {
+  const len = buf.byteLength;
+  let i = fromOffset;
+  while (i + 3 < len) {
+    const pos = buf.indexOf(OGG_CAPTURE[0], i);
+    if (pos < 0 || pos + 3 >= len) {
+      return -1;
     }
+    if (
+      buf[pos + 1] === OGG_CAPTURE[1] &&
+      buf[pos + 2] === OGG_CAPTURE[2] &&
+      buf[pos + 3] === OGG_CAPTURE[3]
+    ) {
+      return pos;
+    }
+    i = pos + 1;
   }
   return -1;
 }
@@ -70,45 +76,43 @@ export class OggOpusParser {
   private buffer: Uint8Array = new Uint8Array(0);
   private pendingPacketChunks: Uint8Array[] = [];
 
-  // Spec: docs/specs/05-encoder-gpu.md#2.1
+  // Spec: docs/specs/05-encoder-gpu.md#2.1 / #3（オフセット前進方式で毎ページの残余複製を排除）
   push(chunk: Uint8Array): readonly ParsedOpusPacket[] {
     if (chunk.byteLength === 0) {
       return [];
     }
 
-    this.buffer = concatBytes(this.buffer, chunk);
+    const buf = concatBytes(this.buffer, chunk);
+    const len = buf.byteLength;
     const packets: ParsedOpusPacket[] = [];
+    let offset = 0;
 
-    while (true) {
-      const captureOffset = findOggCapture(this.buffer);
+    while (offset < len) {
+      const captureOffset = findOggCapture(buf, offset);
       if (captureOffset < 0) {
-        this.buffer =
-          this.buffer.byteLength > 3 ? this.buffer.slice(this.buffer.byteLength - 3) : this.buffer;
+        offset = len > 3 ? len - 3 : offset;
         break;
       }
 
-      if (captureOffset > 0) {
-        this.buffer = this.buffer.slice(captureOffset);
-      }
-
-      if (this.buffer.byteLength < OGG_MIN_HEADER_BYTES) {
+      offset = captureOffset;
+      if (len - offset < OGG_MIN_HEADER_BYTES) {
         break;
       }
 
-      const headerType = this.buffer[5] ?? 0;
-      const pageSegments = this.buffer[26] ?? 0;
+      const headerType = buf[offset + 5] ?? 0;
+      const pageSegments = buf[offset + 26] ?? 0;
       const headerTotalBytes = OGG_MIN_HEADER_BYTES + pageSegments;
-      if (this.buffer.byteLength < headerTotalBytes) {
+      if (len - offset < headerTotalBytes) {
         break;
       }
 
       let bodyBytes = 0;
       for (let i = 0; i < pageSegments; i += 1) {
-        bodyBytes += this.buffer[OGG_MIN_HEADER_BYTES + i] ?? 0;
+        bodyBytes += buf[offset + OGG_MIN_HEADER_BYTES + i] ?? 0;
       }
 
       const pageTotalBytes = headerTotalBytes + bodyBytes;
-      if (this.buffer.byteLength < pageTotalBytes) {
+      if (len - offset < pageTotalBytes) {
         break;
       }
 
@@ -116,11 +120,11 @@ export class OggOpusParser {
         this.pendingPacketChunks = [];
       }
 
-      let dataOffset = headerTotalBytes;
+      let dataOffset = offset + headerTotalBytes;
       for (let i = 0; i < pageSegments; i += 1) {
-        const segLen = this.buffer[OGG_MIN_HEADER_BYTES + i] ?? 0;
+        const segLen = buf[offset + OGG_MIN_HEADER_BYTES + i] ?? 0;
         if (segLen > 0) {
-          this.pendingPacketChunks.push(this.buffer.subarray(dataOffset, dataOffset + segLen));
+          this.pendingPacketChunks.push(buf.subarray(dataOffset, dataOffset + segLen));
           dataOffset += segLen;
         }
         if (segLen < 255) {
@@ -130,7 +134,15 @@ export class OggOpusParser {
         }
       }
 
-      this.buffer = this.buffer.slice(pageTotalBytes);
+      offset += pageTotalBytes;
+    }
+
+    if (offset >= len) {
+      this.buffer = new Uint8Array(0);
+    } else if (offset === 0 && buf === this.buffer) {
+      // 未処理のまま変化なし
+    } else {
+      this.buffer = buf.slice(offset);
     }
 
     return packets;
