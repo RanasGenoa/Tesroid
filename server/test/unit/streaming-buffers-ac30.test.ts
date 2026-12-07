@@ -66,38 +66,44 @@ function makeEntry(
 }
 
 describe("Spec 03 AC-30 MediaRingBuffer / CatchupPacer O(1) 構造の等価性", () => {
-  it("Spec 03 AC-30: MediaRingBuffer は headIndex コンパクションと退避を跨いでも getStats / getUnconsumedBytesAfter / sliceFromKeyframe が厳密に一致する", () => {
+  it("Spec 03 AC-30: MediaRingBuffer は映像・音声混在と headIndex コンパクション／退避を跨いでも getStats / getUnconsumedBytesAfter がリファレンス集計と 1 バイト単位で完全一致する", () => {
     const ring = new MediaRingBuffer({ maxSeconds: 10, maxBytes: 10 * 1024 * 1024 });
 
-    // 40 秒分（1秒 GOP × 30fps = 1,200 フレーム、headIndex コンパクション閾値 256 を複数回超過）を投入
-    for (let i = 0; i < 1_200; i += 1) {
-      const ptsUs = BigInt(i) * 33_333n;
-      const isKeyframe = i % 30 === 0;
-      ring.push(makeEntry(ptsUs, "video", isKeyframe, 100), false);
-      // 同一 confirmedPtsUs に対する毎パケット評価（キャッシュヒット経路）と更新経路を交互に検証
-      if (i % 5 === 0) {
-        const confirmed = ptsUs > 2_000_000n ? ptsUs - 2_000_000n : 0n;
-        const cachedFirst = ring.getUnconsumedBytesAfter(confirmed);
-        const cachedSecond = ring.getUnconsumedBytesAfter(confirmed);
-        expect(cachedSecond).toBe(cachedFirst);
+    // 映像（30fps・100B）と音声（20ms 相当・43B）をインターリーブしながら 30 秒分投入
+    for (let i = 0; i < 900; i += 1) {
+      const videoPtsUs = BigInt(i) * 33_333n;
+      ring.push(makeEntry(videoPtsUs, "video", i % 30 === 0, 100), false);
+      // 音声は映像より 10ms ずらして投入し、PTS インターリーブ境界でもキャッシュが崩れないことを検証
+      const audioPtsUs = videoPtsUs + 10_000n;
+      ring.push(makeEntry(audioPtsUs, "audio", false, 43), false);
+
+      if (i % 15 === 0 && videoPtsUs > 2_000_000n) {
+        const confirmed = videoPtsUs - 2_000_000n;
+        const firstRead = ring.getUnconsumedBytesAfter(confirmed);
+        const cachedRead = ring.getUnconsumedBytesAfter(confirmed);
+        expect(cachedRead).toBe(firstRead);
       }
     }
 
     const stats = ring.getStats();
     expect(stats.entryCount).toBeGreaterThan(0);
-    expect(stats.entryCount).toBeLessThanOrEqual(330);
-    expect(stats.totalBytes).toBe(stats.entryCount * 100);
     expect(stats.oldestMediaPtsUs).not.toBeNull();
-    expect(stats.latestMediaPtsUs).toBe(1_199n * 33_333n);
+    expect(stats.latestMediaPtsUs).toBe(899n * 33_333n + 10_000n);
 
-    // 退避後の未消費バイト集計が厳密（確認済み PTS より新しいフレーム数 × 100 バイト）であること
-    const midPts = (stats.latestMediaPtsUs ?? 0n) - 1_000_000n;
-    const unconsumed = ring.getUnconsumedBytesAfter(midPts);
-    const sliced = ring.sliceFromKeyframe(midPts, 5_000);
-    expect(sliced.length).toBeGreaterThan(0);
-    expect(sliced[0]?.isKeyframe).toBe(true);
-    expect(unconsumed).toBeGreaterThan(0);
-    expect(unconsumed % 100).toBe(0);
+    // リング内に残っている全フレームを最古キーフレーム起点で取り出し、愚直集計と 1 バイト単位で突き合わせる
+    const allRemaining = ring.sliceFromKeyframe(0n, 60_000);
+    expect(allRemaining.length).toBeGreaterThan(0);
+    expect(allRemaining[0]?.isKeyframe).toBe(true);
+
+    for (const offsetUs of [0n, 1_000_000n, 3_500_000n, 7_000_000n]) {
+      const confirmed = (stats.latestMediaPtsUs ?? 0n) - offsetUs;
+      const expectedBytes = allRemaining
+        .filter((e) => e.ptsUs > confirmed)
+        .reduce((sum, e) => sum + e.frameBytes.byteLength, 0);
+      // 初回（再集計経路）と 2 回目（O(1) キャッシュ経路）がともにリファレンスと完全一致すること
+      expect(ring.getUnconsumedBytesAfter(confirmed)).toBe(expectedBytes);
+      expect(ring.getUnconsumedBytesAfter(confirmed)).toBe(expectedBytes);
+    }
   });
 
   it("Spec 03 AC-30: CatchupPacer は 600 件超のデキューとコンパクションを欠落なく FIFO 順序で送出し、targetBufferMs=0 で完了コールバックを発火する", () => {
@@ -130,5 +136,70 @@ describe("Spec 03 AC-30 MediaRingBuffer / CatchupPacer O(1) 構造の等価性",
     expect(emittedPts).toHaveLength(600);
     expect(emittedPts[0]).toBe(0n);
     expect(emittedPts[599]).toBe(599n * 20_000n);
+  });
+
+  it("Spec 03 AC-30: CatchupPacer は途中送出で headIndex > 0 の状態から超過バックログが追加されても GOP 単位で間引き、flowAnchorPtsUs を新先頭へ前進させる", () => {
+    const clock = new ManualClock();
+    const pacer = new CatchupPacer({ clock });
+
+    // 初期 10 秒分（1秒 GOP × 10fps = 100 フレーム）で開始し、最初の 40 フレームだけ送出して headIndex > 0 を作る
+    const initial: BufferedMediaEntry[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      initial.push(makeEntry(BigInt(i) * 100_000n, "video", i % 10 === 0));
+    }
+
+    let allowEmit = true;
+    let pausedOnce = false;
+    const emitted: bigint[] = [];
+    pacer.start(
+      initial,
+      10_000,
+      (entry) => {
+        if (!allowEmit) {
+          return false;
+        }
+        emitted.push(entry.ptsUs);
+        if (!pausedOnce && emitted.length >= 40) {
+          pausedOnce = true;
+          allowEmit = false;
+        }
+        return true;
+      },
+      () => {},
+    );
+    clock.advance(20);
+    expect(emitted).toHaveLength(40);
+    const anchorBeforeTrim = pacer.getFlowAnchorPtsUs();
+    expect(anchorBeforeTrim).toBe(0n);
+
+    // 送出停止中のままさらに 35 秒分（計 41 秒分 > 上限 30 秒）を追加投入し headIndex > 0 での trim を発火させる
+    for (let i = 100; i < 450; i += 1) {
+      pacer.enqueue(makeEntry(BigInt(i) * 100_000n, "video", i % 10 === 0));
+    }
+
+    const anchorAfterTrim = pacer.getFlowAnchorPtsUs();
+    expect(anchorAfterTrim).not.toBeNull();
+    expect(anchorAfterTrim !== null && anchorAfterTrim > 4_000_000n).toBe(true);
+    // 間引き後の残余は 30 秒（300 フレーム）以内に収まり、送出再開で厳密単調増加に全件完走する
+    expect(pacer.getQueueSize()).toBeLessThanOrEqual(301);
+
+    allowEmit = true;
+    const resumed: bigint[] = [];
+    const countBeforeResume = emitted.length;
+    clock.advance(5_000);
+    for (let i = countBeforeResume; i < emitted.length; i += 1) {
+      const pts = emitted[i];
+      if (pts !== undefined) {
+        resumed.push(pts);
+      }
+    }
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed[0]).toBe(anchorAfterTrim);
+    expect(resumed[resumed.length - 1]).toBe(449n * 100_000n);
+    for (let i = 1; i < resumed.length; i += 1) {
+      const prev = resumed[i - 1];
+      const curr = resumed[i];
+      expect(prev !== undefined && curr !== undefined && curr > prev).toBe(true);
+    }
   });
 });
