@@ -11,17 +11,25 @@ export interface QueuedPcmChunk {
   readonly right: Float32Array<ArrayBuffer>;
 }
 
+const COMPACT_MIN_HEAD_INDEX = 256;
+
 export class AudioPcmQueue {
-  private readonly chunks: QueuedPcmChunk[] = [];
+  private chunks: (QueuedPcmChunk | undefined)[] = [];
+  private headIndex = 0;
   private durationUs = 0;
+  private minEndPtsUs = Number.POSITIVE_INFINITY;
 
   push(chunk: QueuedPcmChunk): void {
     this.chunks.push(chunk);
     this.durationUs += chunk.durationUs;
+    const endPtsUs = chunk.ptsUs + chunk.durationUs;
+    if (endPtsUs < this.minEndPtsUs) {
+      this.minEndPtsUs = endPtsUs;
+    }
   }
 
   size(): number {
-    return this.chunks.length;
+    return this.chunks.length - this.headIndex;
   }
 
   totalDurationUs(): number {
@@ -29,26 +37,61 @@ export class AudioPcmQueue {
   }
 
   peekHead(): QueuedPcmChunk | undefined {
-    return this.chunks[0];
+    return this.headIndex < this.chunks.length ? this.chunks[this.headIndex] : undefined;
   }
 
   clear(): void {
-    this.chunks.length = 0;
+    this.chunks = [];
+    this.headIndex = 0;
     this.durationUs = 0;
+    this.minEndPtsUs = Number.POSITIVE_INFINITY;
   }
 
   private shiftHead(): QueuedPcmChunk | undefined {
-    const head = this.chunks.shift();
+    if (this.headIndex >= this.chunks.length) {
+      return undefined;
+    }
+    const head = this.chunks[this.headIndex];
+    this.chunks[this.headIndex] = undefined;
+    this.headIndex += 1;
     if (head !== undefined) {
       this.durationUs = Math.max(0, this.durationUs - head.durationUs);
     }
+    if (this.headIndex >= this.chunks.length) {
+      this.chunks = [];
+      this.headIndex = 0;
+      this.durationUs = 0;
+      this.minEndPtsUs = Number.POSITIVE_INFINITY;
+      return head;
+    }
+    if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.headIndex);
+      this.headIndex = 0;
+    }
+    if (head !== undefined && head.ptsUs + head.durationUs <= this.minEndPtsUs) {
+      this.recomputeMinEndPtsUs();
+    }
     return head;
+  }
+
+  private recomputeMinEndPtsUs(): void {
+    let minEnd = Number.POSITIVE_INFINITY;
+    for (let i = this.headIndex; i < this.chunks.length; i += 1) {
+      const chunk = this.chunks[i];
+      if (chunk !== undefined) {
+        const endPtsUs = chunk.ptsUs + chunk.durationUs;
+        if (endPtsUs < minEnd) {
+          minEnd = endPtsUs;
+        }
+      }
+    }
+    this.minEndPtsUs = minEnd;
   }
 
   /** バッファ上限超過分を先頭から切り詰める。破棄数を返す。 */
   trimOverCap(maxBufferedUs: number): number {
     let dropped = 0;
-    while (this.durationUs > maxBufferedUs && this.chunks.length > 0) {
+    while (this.durationUs > maxBufferedUs && this.size() > 0) {
       if (this.shiftHead() === undefined) {
         break;
       }
@@ -60,8 +103,8 @@ export class AudioPcmQueue {
   /** 終端が targetPtsUs より完全に古いチャンクのみを先頭から破棄する。目標を跨ぐ断片は保持し、破棄数を返す。 */
   dropChunksEndingBefore(targetPtsUs: number): number {
     let dropped = 0;
-    while (this.chunks.length > 0) {
-      const head = this.chunks[0];
+    while (this.size() > 0) {
+      const head = this.peekHead();
       if (head === undefined || head.ptsUs + head.durationUs >= targetPtsUs) {
         break;
       }
@@ -73,11 +116,16 @@ export class AudioPcmQueue {
 
   /** 最新断片の開始 PTS（音声バックログのライブ端）。復帰剪定のライブ端復帰基準点（仕様 04 §2.2 / AC-30）。 */
   tailPtsUs(): number | null {
-    return this.chunks[this.chunks.length - 1]?.ptsUs ?? null;
+    return this.headIndex < this.chunks.length
+      ? (this.chunks[this.chunks.length - 1]?.ptsUs ?? null)
+      : null;
   }
 
   /** 目標まで届く最新断片が存在するか（バックログ実在ガード、仕様 04 AC-04 保護）。 */
   hasCoverageReaching(targetPtsUs: number): boolean {
+    if (this.headIndex >= this.chunks.length) {
+      return false;
+    }
     const tail = this.chunks[this.chunks.length - 1];
     return tail !== undefined && tail.ptsUs + tail.durationUs >= targetPtsUs;
   }
@@ -88,20 +136,34 @@ export class AudioPcmQueue {
    */
   dropStaleUpTo(playbackPtsUs: number): number {
     const staleBoundaryUs = playbackPtsUs - AUDIO_PLAYER_CONSTANTS.staleDropBehindMs * 1_000;
-    if (!this.chunks.some((chunk) => chunk.ptsUs + chunk.durationUs < staleBoundaryUs)) {
+    if (this.size() === 0 || this.minEndPtsUs >= staleBoundaryUs) {
       return 0;
     }
     const resyncTargetUs = playbackPtsUs + AUDIO_PLAYER_CONSTANTS.staleResyncLeadMs * 1_000;
+    const kept: QueuedPcmChunk[] = [];
     let dropped = 0;
-    for (let i = this.chunks.length - 1; i >= 0; i -= 1) {
+    let remainingDurationUs = 0;
+    let nextMinEnd = Number.POSITIVE_INFINITY;
+    for (let i = this.headIndex; i < this.chunks.length; i += 1) {
       const chunk = this.chunks[i];
-      if (chunk === undefined || chunk.ptsUs + chunk.durationUs >= resyncTargetUs) {
+      if (chunk === undefined) {
         continue;
       }
-      this.chunks.splice(i, 1);
-      this.durationUs = Math.max(0, this.durationUs - chunk.durationUs);
-      dropped += 1;
+      const endPtsUs = chunk.ptsUs + chunk.durationUs;
+      if (endPtsUs < resyncTargetUs) {
+        dropped += 1;
+        continue;
+      }
+      kept.push(chunk);
+      remainingDurationUs += chunk.durationUs;
+      if (endPtsUs < nextMinEnd) {
+        nextMinEnd = endPtsUs;
+      }
     }
+    this.chunks = kept;
+    this.headIndex = 0;
+    this.durationUs = remainingDurationUs;
+    this.minEndPtsUs = nextMinEnd;
     return dropped;
   }
 
@@ -115,12 +177,12 @@ export class AudioPcmQueue {
   pruneBacklogKeepingCushion(retainMs: number, recoveryReferencePtsUs: number | null): number {
     const requiredCushionUs = retainMs * 1_000;
     let dropped = 0;
-    while (this.chunks.length > 1) {
+    while (this.size() > 1) {
       const last = this.chunks[this.chunks.length - 1];
       if (last === undefined || this.durationUs - last.durationUs < requiredCushionUs) {
         break;
       }
-      const head = this.chunks[0];
+      const head = this.peekHead();
       if (
         head === undefined ||
         (recoveryReferencePtsUs !== null && head.ptsUs >= recoveryReferencePtsUs)
@@ -145,11 +207,11 @@ export class AudioPcmQueue {
   ): QueuedPcmChunk[] {
     const candidates: QueuedPcmChunk[] = [];
     let projectedNextSec = scheduleBaseSec;
-    while (this.chunks.length > 0) {
+    while (this.size() > 0) {
       if (projectedNextSec - nowSec >= maxAheadSec) {
         break;
       }
-      const head = this.chunks[0];
+      const head = this.peekHead();
       if (
         head !== undefined &&
         videoProgressPtsUs !== null &&

@@ -119,7 +119,7 @@ function stepDirectLowLatency(
   activeQueue: LiveVideoQueue | CatchupVideoQueue,
   nowMs: number,
 ): void {
-  while (activeQueue.getMetrics().count > 1) {
+  while (activeQueue.size() > 1) {
     const older = activeQueue.shift();
     if (older === null) {
       break;
@@ -185,7 +185,7 @@ function stepMasterClockSync(
         signedDriftMs: Math.round(evaluation.signedDriftMs),
         action: evaluation.action,
         streamingKind: k.currentStreamingState().kind,
-        slotCount: activeQueue.getMetrics().count,
+        slotCount: activeQueue.size(),
         preDecodeCount: k.preDecodeQueue().backlogSize(),
         decodeQueueSize: k.videoDecoder().getDecodeQueueSize(),
         sinceLastRenderMs: diag.sinceLastRenderMs,

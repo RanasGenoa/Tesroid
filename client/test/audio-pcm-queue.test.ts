@@ -160,4 +160,28 @@ describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（
     expect(queue.trimOverCap(0)).toBe(1);
     expect(queue.size()).toBe(0);
   });
+
+  it("headIndex コンパクション境界（256超）を跨ぐ連続 push/collect と dropStaleUpTo で会計が一致する", () => {
+    const queue = new AudioPcmQueue();
+    const collectedPts: number[] = [];
+    for (let i = 0; i < 320; i += 1) {
+      queue.push(chunk(i * 20_000, 20_000));
+      if (i >= 20) {
+        const popped = queue.collectScheduleCandidates(0, 0, 0.02, null);
+        for (const item of popped) {
+          collectedPts.push(item.ptsUs);
+        }
+      }
+    }
+    expect(collectedPts).toHaveLength(300);
+    expect(collectedPts[0]).toBe(0);
+    expect(collectedPts[299]).toBe(299 * 20_000);
+    expect(queue.size()).toBe(20);
+    expect(queue.totalDurationUs()).toBe(20 * 20_000);
+    expect(queue.peekHead()?.ptsUs).toBe(300 * 20_000);
+    expect(queue.tailPtsUs()).toBe(319 * 20_000);
+    // 再生地点が十分近い間は O(1) 早期リターンで破棄 0
+    expect(queue.dropStaleUpTo(300 * 20_000)).toBe(0);
+    expect(queue.size()).toBe(20);
+  });
 });

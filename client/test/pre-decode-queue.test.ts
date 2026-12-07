@@ -556,3 +556,35 @@ describe("仕様 04 AC-33 デコーダ未構成時の到着パケットは保持
     expect(fedPts).toEqual([1_000_000, 1_033_000]);
   });
 });
+
+describe("PreDecodePacketQueue headIndex コンパクション境界の整合性", () => {
+  it("COMPACT_MIN_HEAD_INDEX(256) を跨ぐ連続投入・デキュー・予算破棄・liveJump で深度・順序・ドロップ数が一致する", () => {
+    const port = new FakeFeedPort();
+    port.slotOccupancy = 16;
+    const queue = new PreDecodePacketQueue(port);
+    const policy = accumulatePolicy(50_000, 16);
+
+    // 320 フレームを蓄積しつつ途中から順次排出して headIndex > 256 のコンパクション境界を跨ぐ
+    for (let i = 0; i < 320; i += 1) {
+      queue.enqueue(pkt(i * 33, i % 30 === 0), policy);
+      if (i >= 40) {
+        port.slotOccupancy = 15;
+        port.queueSize = 0;
+        queue.planFeeds(policy);
+        port.slotOccupancy = 16;
+      }
+    }
+
+    expect(port.fed.length).toBe(280);
+    expect(queue.backlogSize()).toBe(40);
+    expect(port.fed[0]?.ptsUs).toBe(0);
+    expect(port.fed[279]?.ptsUs).toBe(279 * 33 * 1000);
+    expect(queue.ptsDepthMs()).toBe(Math.round((319 - 280) * 33));
+
+    // liveJump は残余の最新キーフレーム（index 300）以降のみを残す
+    const jump = queue.liveJump();
+    expect(jump.jumpTargetPtsUs).toBe(300 * 33 * 1000);
+    expect(jump.dropped).toBe(20);
+    expect(queue.backlogSize()).toBe(20);
+  });
+});

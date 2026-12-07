@@ -10,7 +10,6 @@ import type { LiveJumpResult } from "./frame-queues.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import {
   type CatchupBudget,
-  compressedSpanMs,
   decideLiveIntake,
   type EncodedVideoPacket,
   enforceCatchupBudget,
@@ -60,8 +59,12 @@ export function derivePreDecodePolicy(k: PlaybackRuntimeKernel): PreDecodePolicy
   };
 }
 
+const COMPACT_MIN_HEAD_INDEX = 256;
+
 export class PreDecodePacketQueue {
-  private packets: EncodedVideoPacket[] = [];
+  private packets: (EncodedVideoPacket | undefined)[] = [];
+  private headIndex = 0;
+  private totalBytes = 0;
   private gate: LiveGateState = LIVE_GATE_OPEN;
 
   constructor(private readonly feedPort: PreDecodeFeedPort) {}
@@ -77,7 +80,7 @@ export class PreDecodePacketQueue {
     }
 
     if (policy.mode === "accumulate") {
-      this.packets.push(packet);
+      this.pushPacket(packet);
       const dropped = this.discardOldestGops({
         maxBytes: policy.maxBytes,
         maxDepthMs: policy.maxDepthMs,
@@ -90,6 +93,7 @@ export class PreDecodePacketQueue {
       const decision = decideLiveIntake({
         gate: this.gate,
         backlog: this.packets,
+        backlogStartIndex: this.headIndex,
         decodeQueueSize: this.feedPort.decodeQueueSize(),
         limitFrames: policy.limitFrames,
         incoming: packet,
@@ -97,11 +101,11 @@ export class PreDecodePacketQueue {
       let dropped = 0;
       switch (decision.decision) {
         case "enqueue":
-          this.packets.push(packet);
+          this.pushPacket(packet);
           break;
         case "evict_then_enqueue":
           dropped = this.discardOldestGop();
-          this.packets.push(packet);
+          this.pushPacket(packet);
           break;
         case "drop":
           this.gate = decision.nextGate;
@@ -130,28 +134,33 @@ export class PreDecodePacketQueue {
     if (!this.feedPort.decoderReady()) {
       return;
     }
-    while (this.packets.length > 0) {
+    while (this.headIndex < this.packets.length) {
       const inFlight = this.feedPort.decodeQueueSize();
       const slotFull = inFlight + this.feedPort.renderSlotOccupancy() >= policy.slotFrames;
       const feedBudgetExhausted = policy.mode === "live_bound" && inFlight >= policy.limitFrames;
       if (slotFull || feedBudgetExhausted) {
         return;
       }
-      const head = this.packets[0];
+      const head = this.packets[this.headIndex];
       if (head === undefined) {
         return;
       }
-      // 毎フレーム全配列コピー（slice）を避け in-place 先頭除去とする（深い CATCHUP 蓄積での不要アロケーション排除）。
-      this.packets.shift();
+      // headIndex 前進による O(1) デキューとスロット解放で、深い CATCHUP 蓄積での配列シフト・参照残留を排除する。
+      this.advanceHead(1);
       this.feedPort.feed(head);
     }
   }
 
   // CATCHUP/BUFFER_HOLD の予算超過破棄。キーフレーム境界の GOP 単位のみで、未着の間は 0（AC-13）。
   discardOldestGops(budget: CatchupBudget): number {
-    const { dropCount } = enforceCatchupBudget(this.packets, budget);
+    const { dropCount } = enforceCatchupBudget(
+      this.packets,
+      budget,
+      this.headIndex,
+      this.totalBytes,
+    );
     if (dropCount > 0) {
-      this.packets = this.packets.slice(dropCount);
+      this.advanceHead(dropCount);
     }
     return dropCount;
   }
@@ -159,37 +168,83 @@ export class PreDecodePacketQueue {
   // live-jump は最新キーフレーム以降のみ保持。キーが無ければ全破棄（AC-13）。
   // ジャンプ目標（保持最新キーフレーム PTS）を戻り値へ含め、音声層の同時追従（AC-22）が同一目標へ追従する。
   liveJump(): LiveJumpResult {
-    const keepFrom = liveJumpKeepIndex(this.packets);
+    const keepFrom = liveJumpKeepIndex(this.packets, this.headIndex);
     if (keepFrom < 0) {
-      const dropped = this.packets.length;
+      const dropped = this.backlogSize();
       this.packets = [];
+      this.headIndex = 0;
+      this.totalBytes = 0;
       return { dropped, jumpTargetPtsUs: null };
     }
+    const dropped = keepFrom - this.headIndex;
     const jumpTargetPtsUs = this.packets[keepFrom]?.ptsUs ?? null;
-    this.packets = this.packets.slice(keepFrom);
-    return { dropped: keepFrom, jumpTargetPtsUs };
+    if (dropped > 0) {
+      this.advanceHead(dropped);
+    }
+    return { dropped, jumpTargetPtsUs };
   }
 
   // epoch 変更時は全層を閉じる（不変条件 3、AC-02 回帰）。
   reset(): void {
     this.packets = [];
+    this.headIndex = 0;
+    this.totalBytes = 0;
     this.gate = LIVE_GATE_OPEN;
   }
 
   ptsDepthMs(): number {
-    return compressedSpanMs(this.packets);
+    const activeCount = this.packets.length - this.headIndex;
+    if (activeCount < 2) {
+      return 0;
+    }
+    const first = this.packets[this.headIndex];
+    const last = this.packets[this.packets.length - 1];
+    if (first === undefined || last === undefined) {
+      return 0;
+    }
+    return Math.max(0, (last.ptsUs - first.ptsUs) / 1000);
   }
 
   backlogSize(): number {
-    return this.packets.length;
+    return this.packets.length - this.headIndex;
+  }
+
+  private pushPacket(packet: EncodedVideoPacket): void {
+    this.packets.push(packet);
+    this.totalBytes += packet.byteLength;
+  }
+
+  private advanceHead(count: number): void {
+    const end = Math.min(this.packets.length, this.headIndex + count);
+    for (let i = this.headIndex; i < end; i += 1) {
+      const packet = this.packets[i];
+      this.packets[i] = undefined;
+      if (packet !== undefined) {
+        this.totalBytes -= packet.byteLength;
+      }
+    }
+    this.headIndex = end;
+    if (this.totalBytes < 0) {
+      this.totalBytes = 0;
+    }
+    if (this.headIndex >= this.packets.length) {
+      this.packets = [];
+      this.headIndex = 0;
+      this.totalBytes = 0;
+      return;
+    }
+    if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.packets.length) {
+      this.packets = this.packets.slice(this.headIndex);
+      this.headIndex = 0;
+    }
   }
 
   private discardOldestGop(): number {
-    const boundary = firstKeyBoundaryIndex(this.packets);
+    const boundary = firstKeyBoundaryIndex(this.packets, this.headIndex);
     if (boundary <= 0) {
       return 0;
     }
-    this.packets = this.packets.slice(boundary);
+    this.advanceHead(boundary);
     return boundary;
   }
 }

@@ -891,4 +891,47 @@ describe("server/domains/encoder (Spec 05)", () => {
     expect(second).toHaveLength(1);
     expect(second[0]?.data).toEqual(page2Payload);
   });
+
+  it("H264AvccParser: チャンク跨ぎの未フラッシュスライスは独立コピーへ切り離され、元バッファ書き換えの影響を受けない", () => {
+    const parser = new H264AvccParser();
+    const sps = makeAnnexBNal([0, 0, 0, 1], [0x67, 0x42, 0xc0, 0x1e]);
+    const pps = makeAnnexBNal([0, 0, 0, 1], [0x68, 0xce, 0x38, 0x80]);
+    const idrSlice1 = [0x65, 0x88, 0x84, 0x21];
+    const idrSlice2 = [0x65, 0x11, 0x22, 0x33];
+
+    // chunk1: SPS + PPS + IDR slice1 + 次の開始コードのみ（slice1 はまだフラッシュされず currentSlices に残る）
+    const chunk1 = concatArrays(
+      sps,
+      pps,
+      makeAnnexBNal([0, 0, 0, 1], idrSlice1),
+      new Uint8Array([0, 0, 0, 1]),
+    );
+    const first = parser.push(chunk1);
+    expect(first.map((u) => u.kind)).toEqual(["CONFIG"]);
+
+    // 呼び出し側が chunk1 を上書きしても、切り離し済みスライスは破損しない
+    chunk1.fill(0xff);
+
+    const chunk2 = concatArrays(
+      new Uint8Array(idrSlice2),
+      makeAnnexBNal([0, 0, 0, 1], [0x09, 0x10]),
+      makeAnnexBNal([0, 0, 0, 1], [0x41, 0x9a, 0x00]),
+    );
+    const second = parser.push(chunk2);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.kind).toBe("ACCESS_UNIT");
+    expect(second[0]?.isKeyframe).toBe(true);
+    expect(Array.from(second[0]?.data ?? [])).toEqual([
+      0,
+      0,
+      0,
+      idrSlice1.length,
+      ...idrSlice1,
+      0,
+      0,
+      0,
+      idrSlice2.length,
+      ...idrSlice2,
+    ]);
+  });
 });
