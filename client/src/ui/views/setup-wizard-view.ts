@@ -8,6 +8,7 @@ import {
 import type { AppRoute, AppState, AppStore } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { buildOnboardingGuideElement } from "../guide-content.js";
+import { ICONS, svgSpan } from "../icons.js";
 import { pickerControl, TouchPickerHost } from "../touch-picker.js";
 
 const QUALITY_LABELS: Readonly<Record<SetupQualityChoice, string>> = {
@@ -77,15 +78,17 @@ export class SetupWizardView {
     const doc = getDoc(this.container);
     this.container.className = "screen-shell";
 
-    const card = el(doc, "section", {
-      className: "screen-card",
-      attrs: { "data-testid": "setup-wizard" },
-    });
-
     if (this.step === 1) {
+      const card = el(doc, "section", {
+        className: "screen-card onboarding-card",
+        attrs: { "data-testid": "setup-wizard" },
+      });
       card.appendChild(
         el(doc, "div", { className: "screen-topbar" }, [
-          el(doc, "strong", { text: "初期セットアップ (1 / 2)" }),
+          el(doc, "span", { className: "screen-topbar__title" }, [
+            svgSpan(doc, ICONS.help),
+            el(doc, "span", { text: "初期セットアップ (1 / 2)" }),
+          ]),
         ]),
       );
       card.appendChild(buildOnboardingGuideElement(doc));
@@ -93,7 +96,7 @@ export class SetupWizardView {
         el(doc, "div", { className: "row-actions" }, [
           touchButton(
             doc,
-            "次へ（初期設定）",
+            "次へ（初期設定） ➔",
             () => {
               this.step = 2;
               this.localError = null;
@@ -107,9 +110,17 @@ export class SetupWizardView {
       return;
     }
 
+    const card = el(doc, "section", {
+      className: "screen-card",
+      attrs: { "data-testid": "setup-wizard" },
+    });
+
     card.appendChild(
       el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "strong", { text: "初期セットアップ (2 / 2)" }),
+        el(doc, "span", { className: "screen-topbar__title" }, [
+          svgSpan(doc, ICONS.lock),
+          el(doc, "span", { text: "初期セットアップ (2 / 2)" }),
+        ]),
         touchButton(
           doc,
           "ガイドへ戻る",
@@ -117,7 +128,7 @@ export class SetupWizardView {
             this.step = 1;
             this.render(this.store.getState());
           },
-          { className: "btn", attrs: { "data-action": "setup-back" } },
+          { className: "btn btn--secondary btn--sm", attrs: { "data-action": "setup-back" } },
         ),
       ]),
     );
@@ -177,10 +188,11 @@ export class SetupWizardView {
     const presetField = el(doc, "div", { className: "form-field" }, [
       el(doc, "label", { text: "品質・負荷プロファイル初期設定（3 択）" }),
       el(doc, "p", {
+        className: "form-hint",
         text: "この選択は設定画面内の各項目の初期値をまとめて設定するショートカットであり、セットアップ後も設定画面からいつでも個別に変更可能です。",
       }),
     ]);
-    const presetRow = el(doc, "div", { className: "row-actions" });
+    const presetRow = el(doc, "div", { className: "setup-quality-grid" });
     for (const choice of SETUP_QUALITY_CHOICES) {
       const btn = touchButton(
         doc,
@@ -190,7 +202,7 @@ export class SetupWizardView {
           this.render(this.store.getState());
         },
         {
-          className: this.qualityDraft === choice ? "btn btn--primary" : "btn",
+          className: this.qualityDraft === choice ? "btn btn--primary" : "btn btn--secondary",
           attrs: { "data-testid": `setup-quality-${choice}` },
         },
       );

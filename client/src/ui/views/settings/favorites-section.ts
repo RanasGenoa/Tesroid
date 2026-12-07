@@ -5,10 +5,28 @@ import {
   setHomeFavorite,
   validateFavorites,
 } from "@tesroid/shared";
-import { el, touchButton } from "../../dom.js";
+import { el, svgIconButton, touchButton } from "../../dom.js";
 import { escapeHtml } from "../../escape.js";
+import { ICONS } from "../../icons.js";
 import type { BrowserTabState } from "./browser-tab.js";
 import type { SettingsTabContext } from "./context.js";
+
+function favIconButton(
+  doc: Document,
+  ariaLabel: string,
+  iconSvg: string,
+  onClick: () => void,
+  options?: {
+    readonly className?: string;
+    readonly disabled?: boolean;
+    readonly attrs?: Readonly<Record<string, string>>;
+  },
+): HTMLButtonElement {
+  return svgIconButton(doc, ariaLabel, iconSvg, onClick, {
+    ...options,
+    className: options?.className ?? "btn fav-icon-btn",
+  });
+}
 
 export async function persistFavorites(
   ctx: SettingsTabContext,
@@ -109,58 +127,60 @@ export function renderFavoriteRow(
   meta.appendChild(titleSpan);
   meta.appendChild(urlSpan);
 
-  const actions = el(doc, "div", { className: "row-actions" }, [
-    touchButton(
+  const actions = el(doc, "div", { className: "fav-icon-actions" }, [
+    favIconButton(
       doc,
       "開く",
+      ICONS.arrowRight,
       () => {
         ctx.store.navigateToUrl(fav.url);
       },
       {
-        className: "btn",
         disabled: isStandby,
         attrs: { "data-action": "fav-open", "data-fav-id": fav.id },
       },
     ),
-    touchButton(
+    favIconButton(
       doc,
-      "ホーム",
+      "ホームに設定",
+      ICONS.home,
       () => {
         void persistFavorites(ctx, tab, setHomeFavorite(favorites, fav.id));
       },
       {
-        className: "btn",
+        className: fav.isHome ? "btn fav-icon-btn fav-icon-btn--home-active" : "btn fav-icon-btn",
         disabled: fav.isHome,
         attrs: { "data-action": "fav-home", "data-fav-id": fav.id },
       },
     ),
-    touchButton(
+    favIconButton(
       doc,
-      "↑",
+      "上へ移動",
+      ICONS.arrowUp,
       () => {
         void moveFavorite(ctx, tab, favorites, index, -1);
       },
       {
-        className: "btn",
         disabled: index === 0,
         attrs: { "data-action": "fav-up", "data-fav-id": fav.id },
       },
     ),
-    touchButton(
+    favIconButton(
       doc,
-      "↓",
+      "下へ移動",
+      ICONS.arrowDown,
       () => {
         void moveFavorite(ctx, tab, favorites, index, 1);
       },
       {
-        className: "btn",
         disabled: index === favorites.length - 1,
         attrs: { "data-action": "fav-down", "data-fav-id": fav.id },
       },
     ),
-    touchButton(
+    favIconButton(
       doc,
       "編集",
+      ICONS.edit,
       () => {
         tab.editingFavId = fav.id;
         tab.editingFavTitle = fav.title;
@@ -169,18 +189,18 @@ export function renderFavoriteRow(
         ctx.rerender();
       },
       {
-        className: "btn",
         attrs: { "data-action": "fav-edit", "data-fav-id": fav.id },
       },
     ),
-    touchButton(
+    favIconButton(
       doc,
       "削除",
+      ICONS.trash,
       () => {
         void persistFavorites(ctx, tab, removeFavorite(favorites, fav.id));
       },
       {
-        className: "btn btn--danger",
+        className: "btn fav-icon-btn fav-icon-btn--danger",
         attrs: { "data-action": "fav-delete", "data-fav-id": fav.id },
       },
     ),
@@ -219,7 +239,7 @@ export function renderFavoriteEditRow(
     tab.editingFavUrl = urlInput.value;
   });
 
-  return el(doc, "div", { className: "favorite-row" }, [
+  return el(doc, "div", { className: "fav-form-card" }, [
     titleInput,
     urlInput,
     el(doc, "div", { className: "row-actions" }, [
@@ -229,7 +249,7 @@ export function renderFavoriteEditRow(
         () => {
           void handleSaveEditedFavorite(ctx, tab, favorites, fav.id);
         },
-        { className: "btn btn--primary", attrs: { "data-action": "fav-edit-save" } },
+        { className: "btn btn--primary btn--sm", attrs: { "data-action": "fav-edit-save" } },
       ),
       touchButton(
         doc,
@@ -239,7 +259,7 @@ export function renderFavoriteEditRow(
           tab.error = null;
           ctx.rerender();
         },
-        { className: "btn", attrs: { "data-action": "fav-edit-cancel" } },
+        { className: "btn btn--secondary btn--sm", attrs: { "data-action": "fav-edit-cancel" } },
       ),
     ]),
   ]);

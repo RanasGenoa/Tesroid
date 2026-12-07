@@ -1,6 +1,7 @@
 import { DEFAULT_FAVORITES, isAllowedHttpUrl } from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
+import { ICONS, svgSpan } from "../../icons.js";
 import { type SettingsTabContext, TWO_TAP_WINDOW_MS } from "./context.js";
 import {
   handleAddFavorite,
@@ -78,6 +79,7 @@ export function renderBrowserTab(
     );
   }
 
+  // Section 1: Direct URL Navigation
   const navInput = el(doc, "input", {
     className: "form-input",
     attrs: {
@@ -92,8 +94,11 @@ export function renderBrowserTab(
   });
 
   root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "任意 URL へ移動 (http/https のみ)" }),
+    el(doc, "div", { className: "settings-section" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.globe),
+        el(doc, "span", { text: "任意 URL へ移動 (http/https のみ)" }),
+      ]),
       el(doc, "div", { className: "row-actions" }, [
         navInput,
         touchButton(
@@ -119,6 +124,7 @@ export function renderBrowserTab(
     ]),
   );
 
+  // Section 2: Favorites Management
   const addTitleInput = el(doc, "input", {
     className: "form-input",
     attrs: {
@@ -145,48 +151,8 @@ export function renderBrowserTab(
     tab.newFavUrlDraft = addUrlInput.value;
   });
 
-  root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "お気に入り追加" }),
-      addTitleInput,
-      addUrlInput,
-      el(doc, "div", { className: "row-actions" }, [
-        touchButton(
-          doc,
-          "＋ 現在のページを追加",
-          () => {
-            void handleAddFavorite(
-              ctx,
-              tab,
-              favorites,
-              state.hud.currentTitle?.trim() || state.hud.currentUrl || "",
-              state.hud.currentUrl ?? "",
-            );
-          },
-          {
-            className: "btn",
-            disabled: state.settings === null,
-            attrs: { "data-action": "settings-fav-add-current" },
-          },
-        ),
-        touchButton(
-          doc,
-          "手動追加",
-          () => {
-            void handleAddFavorite(ctx, tab, favorites, tab.newFavTitleDraft, tab.newFavUrlDraft);
-          },
-          {
-            className: "btn btn--primary",
-            disabled: state.settings === null,
-            attrs: { "data-action": "settings-fav-add-manual" },
-          },
-        ),
-      ]),
-    ]),
-  );
-
   const listWrap = el(doc, "div", {
-    className: "form-field",
+    className: "fav-manage-list",
     attrs: { "data-testid": "settings-favorites-list" },
   });
 
@@ -201,24 +167,68 @@ export function renderBrowserTab(
       listWrap.appendChild(renderFavoriteRow(doc, ctx, tab, favorites, fav, index, isStandby));
     }
   }
-  root.appendChild(listWrap);
 
   const nowMs = ctx.clock.nowMs();
   const isResetArmed =
     tab.resetPresetsArmedUntilMs !== null && nowMs <= tab.resetPresetsArmedUntilMs;
+
   root.appendChild(
-    el(doc, "div", { className: "row-actions" }, [
-      touchButton(
-        doc,
-        isResetArmed ? "もう一度タップしてプリセット初期化を確定" : "プリセット初期化",
-        () => {
-          void handlePresetResetTap(ctx, tab);
-        },
-        {
-          className: isResetArmed ? "btn btn--danger" : "btn btn--warn",
-          attrs: { "data-action": "settings-reset-presets" },
-        },
-      ),
+    el(doc, "div", { className: "settings-section" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.star),
+        el(doc, "span", { text: "お気に入り管理" }),
+      ]),
+      el(doc, "div", { className: "fav-form-card" }, [
+        addTitleInput,
+        addUrlInput,
+        el(doc, "div", { className: "row-actions" }, [
+          touchButton(
+            doc,
+            "＋ 現在のページを追加",
+            () => {
+              const latestHud = ctx.store.getState().hud;
+              void handleAddFavorite(
+                ctx,
+                tab,
+                favorites,
+                latestHud.currentTitle?.trim() || latestHud.currentUrl || "",
+                latestHud.currentUrl ?? "",
+              );
+            },
+            {
+              className: "btn btn--secondary btn--sm",
+              disabled: state.settings === null,
+              attrs: { "data-action": "settings-fav-add-current" },
+            },
+          ),
+          touchButton(
+            doc,
+            "手動追加",
+            () => {
+              void handleAddFavorite(ctx, tab, favorites, tab.newFavTitleDraft, tab.newFavUrlDraft);
+            },
+            {
+              className: "btn btn--primary btn--sm",
+              disabled: state.settings === null,
+              attrs: { "data-action": "settings-fav-add-manual" },
+            },
+          ),
+        ]),
+      ]),
+      listWrap,
+      el(doc, "div", { className: "row-actions" }, [
+        touchButton(
+          doc,
+          isResetArmed ? "もう一度タップしてプリセット初期化を確定" : "プリセット初期化",
+          () => {
+            void handlePresetResetTap(ctx, tab);
+          },
+          {
+            className: isResetArmed ? "btn btn--danger btn--sm" : "btn btn--warn btn--sm",
+            attrs: { "data-action": "settings-reset-presets" },
+          },
+        ),
+      ]),
     ]),
   );
 

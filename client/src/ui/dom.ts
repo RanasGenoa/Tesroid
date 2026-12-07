@@ -1,3 +1,5 @@
+import { ICONS, svgSpan } from "./icons.js";
+
 export function getDoc(container: HTMLElement): Document {
   return container.ownerDocument ?? globalThis.document;
 }
@@ -62,10 +64,10 @@ export function touchButton(
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1 — HUD 操作系は SVG アイコンのみ（テキストラベルなし）。
-export function iconButton(
+export function svgIconButton(
   doc: Document,
   ariaLabel: string,
-  svgInner: string,
+  iconSvg: string,
   onClick: () => void,
   options?: {
     readonly className?: string;
@@ -73,18 +75,24 @@ export function iconButton(
     readonly disabled?: boolean;
   },
 ): HTMLButtonElement {
-  const btn = el(doc, "button", {
-    className: options?.className ?? "btn",
-    attrs: {
-      type: "button",
-      "aria-label": ariaLabel,
-      ...(options?.attrs ?? {}),
+  const btn = el(
+    doc,
+    "button",
+    {
+      className: options?.className ?? "btn",
+      attrs: {
+        type: "button",
+        "aria-label": ariaLabel,
+        ...(options?.attrs ?? {}),
+      },
     },
-  });
-  btn.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svgInner}</svg>`;
-  btn.addEventListener("click", onClick);
+    [svgSpan(doc, iconSvg)],
+  );
   if (options?.disabled) {
     btn.disabled = true;
   }
+  btn.addEventListener("click", onClick);
   return btn;
 }
+
+export { ICONS };

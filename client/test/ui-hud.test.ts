@@ -329,5 +329,50 @@ describe("仕様 04 AC-18 トランスポート再接続検知の結線", () => 
       (e) => e.type === "TRANSPORT_RECONNECTED",
     );
     expect(reconnected).toHaveLength(1);
+    h.dispose();
+  });
+});
+
+describe("仕様 07 AC-02 付則: 1秒周期テレメトリ更新時のフォーカス・DOM保持", () => {
+  it("仕様 07 AC-02 付則: PONG / FPS テレメトリ更新が発生しても仮想キーボードドロワーと YouTube 検索の <input> DOM ノードが再構築されない", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.transport.triggerControl({
+      type: "PAGE_INFO",
+      url: "https://www.youtube.com/watch?v=abc",
+      title: "YT",
+    });
+    h.hudRoot.querySelector('[data-action="toggle-keyboard"]')?.click();
+    const kbInputBefore = h.hudRoot.querySelector('[data-testid="virtual-keyboard-input"]');
+    const ytInputBefore = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]');
+    expect(kbInputBefore).not.toBeNull();
+    expect(ytInputBefore).not.toBeNull();
+
+    h.transport.triggerControl({
+      type: "PONG",
+      clientTimestampMs: h.clock.nowMs() - 32,
+      serverTimestampMs: h.clock.nowMs(),
+      latestMediaPtsUs: 0,
+      mode: "LIVE",
+      serverRemainingBufferMs: 0,
+      primaryRenderedPts: null,
+      primaryFeedbackAgeMs: null,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "LIVE",
+    });
+    h.playback.stats = { ...h.playback.stats, renderedFps: 59 };
+    h.store.syncPlaybackHudMetrics();
+
+    const kbInputAfter = h.hudRoot.querySelector('[data-testid="virtual-keyboard-input"]');
+    const ytInputAfter = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]');
+    expect(kbInputAfter).toBe(kbInputBefore);
+    expect(ytInputAfter).toBe(ytInputBefore);
+    expect(h.hudRoot.querySelector('[data-testid="hud-rtt-text"]')?.textContent).toBe("32ms");
+    expect(h.hudRoot.querySelector('[data-testid="hud-fps-badge"]')?.textContent).toBe("59 FPS");
+
+    h.dispose();
   });
 });

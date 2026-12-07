@@ -337,3 +337,38 @@ describe("仕様 07 AC-12 他バックエンドでの VAAPI 詳細コントロ�
     h.dispose();
   });
 });
+
+describe("仕様 07 AC-01 付則: 設定モーダルの定期テレメトリ更新時の DOM・スクロール保持", () => {
+  it("仕様 07 AC-01 付則: 1秒周期の PONG / HUD 更新および同一内容のヘルス応答で設定モーダルが再構築されない", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+    const modalBefore = h.settingsModalRoot.querySelector('[data-testid="settings-modal"]');
+    expect(modalBefore).not.toBeNull();
+
+    h.transport.triggerControl({
+      type: "PONG",
+      clientTimestampMs: h.clock.nowMs() - 28,
+      serverTimestampMs: h.clock.nowMs(),
+      latestMediaPtsUs: 0,
+      mode: "LIVE",
+      serverRemainingBufferMs: 0,
+      primaryRenderedPts: null,
+      primaryFeedbackAgeMs: null,
+      primaryTargetBufferMs: 10_000,
+      primaryMode: "LIVE",
+    });
+    h.playback.stats = { ...h.playback.stats, renderedFps: 58 };
+    h.store.syncPlaybackHudMetrics();
+    await h.store.fetchHealth();
+
+    const modalAfter = h.settingsModalRoot.querySelector('[data-testid="settings-modal"]');
+    expect(modalAfter).toBe(modalBefore);
+
+    h.dispose();
+  });
+});

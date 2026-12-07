@@ -1,6 +1,7 @@
 import { AUTH_SECURITY_CONSTANTS, isValidPin } from "@tesroid/shared";
 import type { AppRoute, AppState, AppStore } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
 
 export class PinAndStatusViews {
@@ -55,7 +56,8 @@ export class PinAndStatusViews {
     this.lastRoute = state.route;
 
     const doc = getDoc(this.container);
-    this.container.className = "screen-shell";
+    this.container.className =
+      state.route === "PIN" ? "screen-shell screen-shell--pin" : "screen-shell";
 
     switch (state.route) {
       case "CONNECTING":
@@ -63,10 +65,11 @@ export class PinAndStatusViews {
           el(
             doc,
             "section",
-            { className: "screen-card", attrs: { "data-testid": "route-connecting" } },
+            { className: "screen-card status-card", attrs: { "data-testid": "route-connecting" } },
             [
+              el(doc, "div", { className: "spinner" }),
               el(doc, "h2", { text: "接続中..." }),
-              el(doc, "p", { text: "サーバーへ接続しています。" }),
+              el(doc, "p", { text: "Tesroid サーバーへ接続しています。" }),
             ],
           ),
         );
@@ -77,11 +80,15 @@ export class PinAndStatusViews {
           el(
             doc,
             "section",
-            { className: "screen-card", attrs: { "data-testid": "route-connection-error" } },
+            {
+              className: "screen-card status-card",
+              attrs: { "data-testid": "route-connection-error" },
+            },
             [
+              svgSpan(doc, ICONS.alertLarge),
               el(doc, "h2", { text: "接続エラー" }),
               el(doc, "p", {
-                text: "サーバーに接続できません（ロックアウト停止中または起動中の可能性があります）",
+                text: "サーバーに接続できません（ロックアウト停止中または起動中の可能性があります）。",
               }),
               ...(state.errorBanner !== null
                 ? [el(doc, "div", { className: "error-banner", text: state.errorBanner })]
@@ -106,15 +113,30 @@ export class PinAndStatusViews {
           el(
             doc,
             "section",
-            { className: "screen-card", attrs: { "data-testid": "route-locked" } },
+            { className: "screen-card lockout-card", attrs: { "data-testid": "route-locked" } },
             [
-              el(doc, "h2", { text: "セキュリティロックアウト" }),
+              svgSpan(doc, ICONS.alertLarge),
+              el(doc, "h2", { className: "lockout-title", text: "セキュリティロックアウト" }),
               el(doc, "p", {
-                text: "PIN 認証の連続失敗回数が上限（10 回）に達したため、サーバーが保護停止しました。",
+                text: "PIN 認証の連続失敗回数が上限（10 回）に達したため、ブルートフォース攻撃保護のためサーバーが停止しました。",
               }),
-              el(doc, "p", {
-                text: "解除するには管理者がサーバー永続ボリューム内の lockout.json を削除し、コンテナを再起動する必要があります。",
-              }),
+              el(doc, "div", { className: "lockout-steps" }, [
+                el(doc, "div", {
+                  className: "lockout-steps__heading",
+                  text: "解除手順（管理者向け）",
+                }),
+                el(doc, "ol", {}, [
+                  el(doc, "li", {}, [
+                    "サーバー永続ボリューム内の ",
+                    el(doc, "code", { text: "lockout.json" }),
+                    " を削除してください。",
+                  ]),
+                  el(doc, "li", {}, [
+                    el(doc, "code", { text: "docker compose restart" }),
+                    " 等でコンテナを再起動してください。",
+                  ]),
+                ]),
+              ]),
               ...(state.errorBanner !== null
                 ? [el(doc, "div", { className: "error-banner", text: state.errorBanner })]
                 : []),
@@ -128,8 +150,12 @@ export class PinAndStatusViews {
           el(
             doc,
             "section",
-            { className: "screen-card", attrs: { "data-testid": "route-superseded-4000" } },
+            {
+              className: "screen-card status-card",
+              attrs: { "data-testid": "route-superseded-4000" },
+            },
             [
+              svgSpan(doc, ICONS.monitor),
               el(doc, "h2", { text: "接続が引き継がれました" }),
               el(doc, "p", {
                 text: "新しい接続（別タブまたは再接続）に引き継がれました。自動再接続は停止しています。",
@@ -152,7 +178,7 @@ export class PinAndStatusViews {
                   () => {
                     this.store.returnToPin();
                   },
-                  { className: "btn", attrs: { "data-action": "return-to-pin" } },
+                  { className: "btn btn--secondary", attrs: { "data-action": "return-to-pin" } },
                 ),
               ]),
             ],
@@ -165,8 +191,12 @@ export class PinAndStatusViews {
           el(
             doc,
             "section",
-            { className: "screen-card", attrs: { "data-testid": "route-conflict-4009" } },
+            {
+              className: "screen-card status-card",
+              attrs: { "data-testid": "route-conflict-4009" },
+            },
             [
+              svgSpan(doc, ICONS.alertLarge),
               el(doc, "h2", { text: "セッション競合エラー" }),
               el(doc, "p", {
                 text:
@@ -195,86 +225,125 @@ export class PinAndStatusViews {
   }
 
   private renderPinScreen(doc: Document, state: AppState): void {
-    const card = el(doc, "section", {
-      className: "screen-card",
+    const shell = el(doc, "section", {
+      className: "pin-screen",
       attrs: { "data-testid": "route-pin" },
     });
 
-    card.appendChild(
-      el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "strong", { text: "Tesroid PIN 認証" }),
-        touchButton(
-          doc,
-          "メニュー",
-          () => {
-            this.menuOpen = !this.menuOpen;
-            this.render(this.store.getState());
-          },
-          { className: "btn", attrs: { "data-action": "toggle-pin-menu" } },
-        ),
-      ]),
+    // Header: Brand + Right-Top Gear Menu Button (v0.8.0 pin-entry.ts)
+    const menuBtn = el(
+      doc,
+      "button",
+      {
+        className: this.menuOpen ? "pin-menu-btn is-open" : "pin-menu-btn",
+        attrs: {
+          type: "button",
+          "aria-label": "メニュー",
+          "data-action": "toggle-pin-menu",
+        },
+      },
+      [svgSpan(doc, ICONS.settings)],
     );
+    menuBtn.addEventListener("click", () => {
+      this.menuOpen = !this.menuOpen;
+      this.render(this.store.getState());
+    });
+
+    const header = el(doc, "header", { className: "pin-header" }, [
+      el(doc, "div", { className: "pin-brand" }, [
+        el(doc, "span", { className: "pin-brand-dot" }),
+        el(doc, "span", { className: "pin-brand-title", text: "TESROID" }),
+        el(doc, "span", { className: "pin-brand-sub", text: "v2 Browser" }),
+      ]),
+      menuBtn,
+    ]);
 
     if (this.menuOpen) {
-      card.appendChild(
-        el(
-          doc,
-          "div",
-          { className: "menu-popover", attrs: { "data-testid": "pin-menu-popover" } },
-          [
-            touchButton(
-              doc,
-              "ガイドを表示",
-              () => {
-                this.menuOpen = false;
-                this.store.openModal({ kind: "onboarding_guide" });
-              },
-              { className: "btn", attrs: { "data-action": "open-guide-from-pin" } },
-            ),
-            touchButton(
-              doc,
-              "後席待機モードで接続",
-              () => {
-                this.menuOpen = false;
-                this.submitPin("SECONDARY", true);
-              },
-              { className: "btn", attrs: { "data-action": "connect-rear-standby" } },
-            ),
-            // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) — 規定桁数未満の入口は視覚的に無効化しトーストで理由を表示する。
-            touchButton(
-              doc,
-              "設定・管理コンソール",
-              () => {
-                if (!isValidPin(this.pinBuffer)) {
-                  showToast(doc, "設定コンソールは PIN を 4 桁以上入力してから開けます", "info");
-                  return;
-                }
-                this.menuOpen = false;
-                this.store.openSettingsWithAuthCheck(this.pinBuffer);
-              },
-              {
-                className: isValidPin(this.pinBuffer) ? "btn" : "btn btn--disabled-look",
-                attrs: { "data-action": "open-settings-from-pin" },
-              },
-            ),
-          ],
-        ),
+      const backdrop = el(doc, "div", { className: "pin-menu-backdrop" });
+      backdrop.addEventListener("click", () => {
+        this.menuOpen = false;
+        this.render(this.store.getState());
+      });
+      shell.appendChild(backdrop);
+
+      const pinReady = isValidPin(this.pinBuffer);
+      const popover = el(
+        doc,
+        "div",
+        { className: "pin-menu-popover", attrs: { "data-testid": "pin-menu-popover" } },
+        [
+          this.buildMenuItem(
+            doc,
+            "pin-menu-item pin-menu-item--rear",
+            ICONS.monitor,
+            "後席モニター（待ち受け）で接続",
+            "前席の接続開始と同時に自動で視聴開始",
+            "connect-rear-standby",
+            () => {
+              this.menuOpen = false;
+              this.submitPin("SECONDARY", true);
+            },
+          ),
+          // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) — 規定桁数未満の入口は視覚的に無効化しトーストで理由を表示する。
+          this.buildMenuItem(
+            doc,
+            pinReady
+              ? "pin-menu-item pin-menu-item--settings"
+              : "pin-menu-item pin-menu-item--settings btn--disabled-look",
+            ICONS.settings,
+            "設定・管理コンソール",
+            "PIN 入力後に設定・ログ画面を開く",
+            "open-settings-from-pin",
+            () => {
+              if (!isValidPin(this.pinBuffer)) {
+                showToast(doc, "設定コンソールは PIN を 4 桁以上入力してから開けます", "info");
+                return;
+              }
+              this.menuOpen = false;
+              this.store.openSettingsWithAuthCheck(this.pinBuffer);
+            },
+          ),
+          this.buildMenuItem(
+            doc,
+            "pin-menu-item pin-menu-item--guide",
+            ICONS.help,
+            "使い方・オンボーディングガイド",
+            "初期設定や基本操作・HUD の見方を確認",
+            "open-guide-from-pin",
+            () => {
+              this.menuOpen = false;
+              this.store.openModal({ kind: "onboarding_guide" });
+            },
+          ),
+        ],
       );
+      header.appendChild(popover);
     }
 
+    shell.appendChild(header);
+
+    // Center PIN Display + Attempts Counter + Error Banner
     const isWarning =
       state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
-    card.appendChild(
+    const statusArea = el(doc, "div", { className: "pin-status-area" }, [
       el(doc, "div", {
-        className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
-        text: `${state.remainingPinAttempts} / ${AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures}`,
-        attrs: { "data-testid": "pin-attempts" },
+        className: this.pinBuffer.length > 0 ? "pin-display" : "pin-display pin-display--empty",
+        text: this.pinBuffer.length > 0 ? "●".repeat(this.pinBuffer.length) : "PINを入力",
+        attrs: { "data-testid": "pin-display" },
       }),
-    );
+      el(doc, "div", { className: "pin-attempts-row" }, [
+        el(doc, "span", { text: "残り試行可能回数:" }),
+        el(doc, "span", {
+          className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
+          text: `${state.remainingPinAttempts} / ${AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures}`,
+          attrs: { "data-testid": "pin-attempts" },
+        }),
+      ]),
+    ]);
 
     const err = this.localError ?? state.errorBanner;
     if (err !== null) {
-      card.appendChild(
+      statusArea.appendChild(
         el(doc, "div", {
           className: "error-banner",
           text: err,
@@ -282,36 +351,51 @@ export class PinAndStatusViews {
         }),
       );
     }
+    shell.appendChild(statusArea);
 
-    card.appendChild(
-      el(doc, "div", {
-        className: "pin-display",
-        text: this.pinBuffer.length > 0 ? "●".repeat(this.pinBuffer.length) : "PIN を入力",
-        attrs: { "data-testid": "pin-display" },
-      }),
-    );
-
+    // Large 3x4 Touch Keypad (v0.8.0)
     const keypad = el(doc, "div", {
       className: "keypad-grid",
       attrs: { "data-testid": "pin-keypad" },
     });
-    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "クリア", "0", "⌫"];
-    for (const key of keys) {
+    const keys: readonly {
+      readonly value: string;
+      readonly label: string;
+      readonly cls: string;
+    }[] = [
+      { value: "1", label: "1", cls: "keypad-btn" },
+      { value: "2", label: "2", cls: "keypad-btn" },
+      { value: "3", label: "3", cls: "keypad-btn" },
+      { value: "4", label: "4", cls: "keypad-btn" },
+      { value: "5", label: "5", cls: "keypad-btn" },
+      { value: "6", label: "6", cls: "keypad-btn" },
+      { value: "7", label: "7", cls: "keypad-btn" },
+      { value: "8", label: "8", cls: "keypad-btn" },
+      { value: "9", label: "9", cls: "keypad-btn" },
+      { value: "クリア", label: "C", cls: "keypad-btn keypad-btn--clear" },
+      { value: "0", label: "0", cls: "keypad-btn" },
+      { value: "⌫", label: "⌫", cls: "keypad-btn keypad-btn--backspace" },
+    ];
+    for (const item of keys) {
       keypad.appendChild(
         touchButton(
           doc,
-          key,
+          item.label,
           () => {
-            this.handleKeypadPress(key);
+            this.handleKeypadPress(item.value);
           },
-          { className: "btn keypad-btn", attrs: { "data-pin-key": key } },
+          { className: item.cls, attrs: { "data-pin-key": item.value } },
         ),
       );
     }
-    card.appendChild(keypad);
+    shell.appendChild(keypad);
 
-    const actions = el(doc, "div", { className: "row-actions" });
-    if (state.systemStatus?.hasActiveSession === true) {
+    // Bottom Submit Button(s)
+    const hasActiveSession = state.systemStatus?.hasActiveSession === true;
+    const actions = el(doc, "div", {
+      className: hasActiveSession ? "pin-submit-area pin-submit-area--dual" : "pin-submit-area",
+    });
+    if (hasActiveSession) {
       actions.appendChild(
         touchButton(
           doc,
@@ -319,34 +403,62 @@ export class PinAndStatusViews {
           () => {
             this.submitPin("PRIMARY", false);
           },
-          { className: "btn btn--primary", attrs: { "data-action": "login-primary" } },
+          { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
         ),
       );
       actions.appendChild(
         touchButton(
           doc,
-          "2 台目として接続",
+          "セカンドディスプレイとして接続",
           () => {
             this.submitPin("SECONDARY", false);
           },
-          { className: "btn", attrs: { "data-action": "login-secondary" } },
+          { className: "pin-submit-secondary", attrs: { "data-action": "login-secondary" } },
         ),
       );
     } else {
       actions.appendChild(
         touchButton(
           doc,
-          "接続",
+          "ストリーミング接続開始 ➔",
           () => {
             this.submitPin("PRIMARY", false);
           },
-          { className: "btn btn--primary", attrs: { "data-action": "login-primary" } },
+          { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
         ),
       );
     }
-    card.appendChild(actions);
+    shell.appendChild(actions);
 
-    this.container?.replaceChildren(card);
+    this.container?.replaceChildren(shell);
+  }
+
+  private buildMenuItem(
+    doc: Document,
+    className: string,
+    iconSvg: string,
+    title: string,
+    subtitle: string,
+    action: string,
+    onClick: () => void,
+  ): HTMLButtonElement {
+    const btn = el(
+      doc,
+      "button",
+      {
+        className,
+        attrs: { type: "button", "data-action": action },
+      },
+      [
+        svgSpan(doc, iconSvg, "pin-menu-item__icon"),
+        el(doc, "span", { className: "pin-menu-item__body" }, [
+          el(doc, "span", { className: "pin-menu-item__title", text: title }),
+          el(doc, "span", { className: "pin-menu-item__sub", text: subtitle }),
+        ]),
+      ],
+    );
+    btn.addEventListener("click", onClick);
+    return btn;
   }
 
   private handleKeypadPress(key: string): void {
