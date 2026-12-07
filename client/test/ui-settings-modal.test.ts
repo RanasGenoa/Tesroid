@@ -388,3 +388,83 @@ describe("仕様 07 AC-13 設定モーダルの定期テレメトリ更新時 DO
     h.dispose();
   });
 });
+
+describe("仕様 07 AC-16 設定コンソールの固定ヘッダー高密度構成と即時反映・PIN 専用確定", () => {
+  it("仕様 07 AC-16: 固定ヘッダーと本文スクロールが分離され、一括保存ボタンなしで maxSize・カスタムプロファイル変更が即時保存され、不正 PIN は API 送信せず拒否される", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+
+    // 固定ヘッダー（タイトル＋3タブ＋閉じる）とスクロール本文が分離されている
+    const header = h.settingsModalRoot.querySelector(".settings-header");
+    const body = h.settingsModalRoot.querySelector('[data-testid="settings-body"]');
+    expect(header).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(header?.querySelector('[data-testid="settings-tabs"]')).not.toBeNull();
+    expect(h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')).toBeNull();
+
+    // maxSize の change で preset=custom とともに即時保存される
+    const maxSizeInput = h.settingsModalRoot.querySelector('[data-testid="settings-max-size"]');
+    expect(maxSizeInput).not.toBeNull();
+    if (maxSizeInput !== null) {
+      maxSizeInput.value = "1600";
+      maxSizeInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)).toEqual({
+      stream: { preset: "custom", maxSize: 1600 },
+    });
+
+    // クライアント負荷プロファイルを custom へ切替え、scale / allowedFps の change で即時保存される
+    h.settingsModalRoot.querySelector('[data-testid="settings-client-profile"]')?.click();
+    const profileRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-client-profile"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    profileRows.find((r) => r.getAttribute("data-option-value") === "custom")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    const customScaleInput = h.settingsModalRoot.querySelector(
+      '[data-testid="settings-custom-scale"]',
+    );
+    const customFpsInput = h.settingsModalRoot.querySelector('[data-testid="settings-custom-fps"]');
+    expect(customScaleInput).not.toBeNull();
+    expect(customFpsInput).not.toBeNull();
+
+    if (customScaleInput !== null) {
+      customScaleInput.value = "0.75";
+      customScaleInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.clientProfile?.custom?.scale).toBe(0.75);
+
+    if (customFpsInput !== null) {
+      customFpsInput.value = "24,30";
+      customFpsInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.clientProfile?.custom?.allowedFps).toEqual([
+      24, 30,
+    ]);
+
+    // 不正な PIN（3 桁）ではエラーバナーを表示し PUT /api/settings を呼ばない
+    const patchCountBeforeInvalidPin = h.rest.updatePatches.length;
+    const pinInput = h.settingsModalRoot.querySelector('[data-testid="settings-pin-input"]');
+    if (pinInput !== null) {
+      pinInput.value = "123";
+      pinInput.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="settings-pin-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.length).toBe(patchCountBeforeInvalidPin);
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-general-error"]')?.textContent,
+    ).toContain("4〜8 桁");
+
+    h.dispose();
+  });
+});
