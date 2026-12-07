@@ -338,7 +338,7 @@ describe("仕様 07 AC-12 他バックエンドでの VAAPI 詳細コントロ�
   });
 });
 
-describe("仕様 07 AC-01 付則: 設定モーダルの定期テレメトリ更新時の DOM・スクロール保持", () => {
+describe("仕様 07 AC-13 設定モーダルの定期テレメトリ更新時 DOM・スクロール保持", () => {
   it("仕様 07 AC-01 付則: 1秒周期の PONG / HUD 更新および同一内容のヘルス応答で設定モーダルが再構築されない", async () => {
     const h = createHarness();
     await h.store.bootstrap();

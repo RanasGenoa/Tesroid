@@ -101,7 +101,7 @@ export class AppModalsView {
     const sameModal = this.lastModalKind === modalKind;
     this.lastModalKind = modalKind;
 
-    // Skip DOM rebuild on unrelated 1s HUD telemetry ticks to preserve modal scroll & input state
+    // 1 秒周期の HUD テレメトリ更新でモーダルを再構築せず、スクロール位置と入力状態を維持する。
     const renderKey = this.computeRenderKey(state);
     if (sameModal && renderKey === this.lastRenderKey) {
       return;

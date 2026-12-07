@@ -230,7 +230,7 @@ export class PinAndStatusViews {
       attrs: { "data-testid": "route-pin" },
     });
 
-    // Header: Brand + Right-Top Gear Menu Button (v0.8.0 pin-entry.ts)
+    // ヘッダー（ブランド表示・右上メニュー）
     const menuBtn = el(
       doc,
       "button",
@@ -322,7 +322,7 @@ export class PinAndStatusViews {
 
     shell.appendChild(header);
 
-    // Center PIN Display + Attempts Counter + Error Banner
+    // PIN 表示・残回数・エラー領域
     const isWarning =
       state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
     const statusArea = el(doc, "div", { className: "pin-status-area" }, [
@@ -353,7 +353,7 @@ export class PinAndStatusViews {
     }
     shell.appendChild(statusArea);
 
-    // Large 3x4 Touch Keypad (v0.8.0)
+    // 3x4 タッチテンキー
     const keypad = el(doc, "div", {
       className: "keypad-grid",
       attrs: { "data-testid": "pin-keypad" },
@@ -390,7 +390,7 @@ export class PinAndStatusViews {
     }
     shell.appendChild(keypad);
 
-    // Bottom Submit Button(s)
+    // 接続開始ボタン
     const hasActiveSession = state.systemStatus?.hasActiveSession === true;
     const actions = el(doc, "div", {
       className: hasActiveSession ? "pin-submit-area pin-submit-area--dual" : "pin-submit-area",

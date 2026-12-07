@@ -109,7 +109,7 @@ const args = [
 
 - **High水位**: `max(512KB, min(1536KB, bps/8 × 3.0秒))` — 深刻な輻輳時のみ GOP ドロップ（キーフレーム単位スキップ）へ移行。
 - **Low水位**: `max(96KB, High × 0.2)` — 低水位までバッファが抜け、かつ新しい IDR キーフレームが来た場合のみ復帰。
-- **LIVE 中のソケット詰まりは必ずこのヒステリシス GOP スキップへ一元化** します。CATCHUP キューへ退避させてはなりません（LIVE 配信中のソケット輻輳を理由に `CATCHUP` へ遷移させない不変条件・AGENTS.md §4）。
+- **`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリにおけるソケット詰まりはこのヒステリシス GOP スキップへ一元化** します。一方、`LIVE` かつ `targetBufferMs > 0` のプライマリでは高水位超過時に `CATCHUP` へのタイムシフト移行を行い、無欠落連続再生を優先します（仕様 03 §2.3/§2.4・AGENTS.md §4）。
 
 ### 3.2 解像度の境界アライメント
 リサイズ要求は幅を 8 ピクセル境界、高さを 2 ピクセル境界へ揃えます（`shared/src/geometry/` の寸法アライメント式が単一正典）。これにより FFmpeg の `swscaler` 非アライメント警告と余計なメモリコピーを防ぎ、CPU–GPU 転送効率を維持します。
@@ -211,9 +211,9 @@ Tesroid は特定の Linux カーネルバージョンに依存せず、Linux / 
 ### 10.1 ストリーミング状態機械（`StreamingState`）
 `STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD` の 5状態を、不正な組み合わせを表現不能にする **排他的判別ユニオン**（`shared/src/state/`）でカプセル化します。状態遷移は **1 つの純粋遷移関数** `transitionStreamingState(state, event)`（`assertNever` による完全網羅チェック付き）に集約し、WS ハンドラ・タイマー・入力注入・UI・エンコーダ連携側へ遷移条件を散在させません。状態依存の判定（キュー選択・入力許可・HUD 表示）は純粋セレクタへ限定します。
 
-- **LIVE**: 通常配信。ソケット詰まりは高低水位ヒステリシスの GOP スキップで吸収し、`CATCHUP` へは遷移させない。
-- **CATCHUP**: 再接続 / resume 時、クライアントが後方から追いつく経路専用。
-- **BUFFER_HOLD**: 未消費占有率 85% 以上で発動する生成停止状態（降格解除は 10% 排水）。
+- **LIVE**: 通常配信。低遅延条件（`targetBufferMs === 0` 等）では高低水位ヒステリシスの GOP スキップで吸収し、`targetBufferMs > 0` のプライマリでは高水位超過・実滞留検知時に `CATCHUP` へタイムシフト移行する。
+- **CATCHUP**: 再接続 / resume および `targetBufferMs > 0` 輻輳時の無欠落タイムシフト送出経路。
+- **BUFFER_HOLD**: サーバー側残量 `>= 10 秒`（または未消費容量 `>= 48 MiB × 85%`）で発動する生成停止状態（送出完了かつ全体・ローカル残量 `<= 250 ms` で解除）。
 
 ### 10.2 単一音声マスタークロック（`audio-pts-clock`）
 音声 PTS 採番は `server/src/domains/encoder/audio-pts-clock.ts` の単一純粋遷移関数 `transitionAudioClock` に集約し、排他的状態 `AudioClockState`（`UNANCHORED` / `DRAINING` / `TRACKING`）で管理します。
@@ -225,7 +225,7 @@ Tesroid は特定の Linux カーネルバージョンに依存せず、Linux / 
 ### 10.3 Buffer-Hold（生成一時停止）と状態遷移の不変条件
 極端な帯域制限後の再接続などでサーバー生成とクライアント消費が均衡すると、CATCHUP のバックログが解消しません。これを構造的に解決するため、サーバー側で生成を一時停止する **BUFFER_HOLD** を導入しています。
 
-- **発動 / 解除ヒステリシス**: 未消費占有率 85% 以上で発動、10% 排水で解除。
+- **発動 / 解除条件**: サーバー側残量 `>= 10 秒`（ローカル目標バッファ設定に依存しない固定上限）または未消費容量 `>= 48 MiB × 85%` で発動。送出キュー空かつ全体残量・ローカル残量ともに `<= 250 ms`（完全再生待ち）で解除し、ローカル保持破棄による映像飛びを防ぐ。
 - **有効期限タイマーの排他**: `autoSleepTimer` と `holdExpireTimer`（既定 10 分・`BUFFER_HOLD_EXPIRE_MINUTES`）を同時稼働させません。`holdExpireTimer` 満了時は共通スリープフローへ合流します（`autoSleepMinutes = 0` でも `BUFFER_HOLD` 中のプライマリ切断時は `holdExpireTimer` を再武装する）。
 - **両プロセス稼働の保証（片肺無音防止）**: 復帰・再開経路では映像・音声の **両エンコーダ稼働** を必ず保証します（`ACTIVE` 復帰時は映像・音声双方のエンコーダ稼働を保証する不変条件・AGENTS.md §4）。
 - **HUD 表示**: HUD には保持状態をタップで即 LIVE 同期できるよう表示します（完全タッチオンリー）。
@@ -245,8 +245,8 @@ Tesroid は特定の Linux カーネルバージョンに依存せず、Linux / 
    - llvmpipe 上の GPU プロセスは連続クラッシュ cascade を恒久化し、コンポジタがデッドロックします。V2 は `--disable-gpu` でソフトウェア固定が正典です。
 2. ❌ **バックプレッシャー制御で単一閾値（ヒステリシスなし）のフレーム破棄を行うこと**
    - キーフレーム送信時の瞬間的なバッファ上昇で P フレームが全破棄され、2 FPS の無限ドロップループに陥ります。高低水位ヒステリシスを維持してください。
-3. ❌ **LIVE 配信中のソケット輻輳を理由に `CATCHUP` へ遷移させること**
-   - LIVE 中のソケット詰まりはヒステリシス GOP スキップへ一元化し、CATCHUP キューは再接続 / resume 専用とします。
+3. ❌ **`INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリでソケット輻輳により `CATCHUP` へ遷移させること**
+   - これら低遅延条件のソケット詰まりはヒステリシス GOP スキップへ一元化します（`LIVE` かつ `targetBufferMs > 0` のプライマリのみタイムシフト移行を許可・仕様 03 AC-11/25/26）。
 4. ❌ **タッチ操作を `mousedown 1` + `mousemove` のマウスエミュレーションや `xdotool` へ戻すこと**
    - ドラッグ選択が誤爆し、フリック・慣性スクロールが破綻します。必ず CDP `Input.dispatchTouchEvent` を使用し、CDP 未接続時の入力は破棄してください。
 5. ❌ **テスラ車載ブラウザ向けに `<video>` タグを使うこと**

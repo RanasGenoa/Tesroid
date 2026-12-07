@@ -57,7 +57,7 @@ export interface VideoContext {
 }
 
 // Spec: docs/specs/05-encoder-gpu.md#2.1
-// 映像プロセス・ウォッチドッグ・再試行タイマーの唯一所有者（Phase 6B 裁定 4）。停止条件は自分のハンドル一致と facade ゲート参照のみ。
+// 映像プロセス・ウォッチドッグ・再試行タイマーの唯一所有者。停止条件は自分のハンドル一致と facade ゲート参照のみ。
 export class VideoEncoderProcess {
   private readonly deps: VideoProcessDeps;
   private readonly ctx: VideoContext;

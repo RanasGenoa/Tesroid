@@ -28,7 +28,7 @@ function initialBackendForMode(mode: EncoderMode): EncoderBackend {
 }
 
 // Spec: docs/specs/05-encoder-gpu.md#2.2
-// バックエンド検出・フォールバック梯子状態の唯一所有者（Phase 6B 裁定 3）。梯子の進行は fallbackState 単一のみが保持する。
+// バックエンド検出・フォールバック梯子状態の唯一所有者。梯子の進行は fallbackState 単一のみが保持する。
 export class EncoderBackendState {
   private readonly deps: EncoderBackendStateDeps;
   private backendDetected = false;

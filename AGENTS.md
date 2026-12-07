@@ -117,7 +117,7 @@
 | ストリーミング状態 | `StreamingState`（`STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD`） | 排他的判別ユニオン。遷移契約は [`architecture.md` §3.5](docs/architecture.md) | `isLive` 等の bool 群, `buffering`（CATCHUP の別称として） |
 | セッションロール | `PRIMARY` / `ACTING_PRIMARY` / `SECONDARY_STREAMING` / `SECONDARY_STANDBY` | 配信権威の排他と後席待機の役割（[仕様書 02](docs/specs/02-session-multidisplay.md)） | `main`, `sub`, `master` |
 | 配信リセット | stream reset（`POST /api/stream/reset`） | V/A 両エンコーダとクライアント両デコーダをリセットする単一経路 | `restart`（ブラウザ再起動は browser restart と呼ぶ） |
-| 生成一時停止 | `BUFFER_HOLD` | 未消費占有率 85% 以上で発動する生成停止状態（降格解除は 10% 排水） | `pause`, `stall` |
+| 生成一時停止 | `BUFFER_HOLD` | サーバー側残量 `>= 10 秒`（または未消費容量 `>= 48 MiB × 85%`）で発動する生成停止状態（送出完了かつ全体・ローカル残量 `<= 250 ms` または操作・リセット・奪取で解除） | `pause`, `stall` |
 | 音声滞留方針 | `AudioBacklogPolicy`（`LIVE_BOUND` / `ACCUMULATE`） | 音声バックログを underrun 復帰で剪定するか無欠落蓄積するかの排他的方針。ストリーミング状態セレクタからの純粋射影で決定する | `audioBacklogMode`, `isLiveBound` 等の bool 化 |
 
 ### 6.3 境界づけられたコンテキスト一覧と責務

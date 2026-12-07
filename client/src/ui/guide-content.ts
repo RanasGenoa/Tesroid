@@ -17,7 +17,6 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
     ]),
   );
 
-  // SSL / HTTPS callout (amber)
   root.appendChild(
     el(doc, "div", { className: "onboarding-callout onboarding-callout--ssl" }, [
       svgSpan(doc, ICONS.lock),
@@ -30,7 +29,6 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
     ]),
   );
 
-  // 4-card feature grid
   const featureSection = el(doc, "div", {}, [
     el(doc, "div", { className: "onboarding-section-title", text: "主な機能" }),
   ]);
@@ -63,7 +61,6 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
   featureSection.appendChild(featureGrid);
   root.appendChild(featureSection);
 
-  // Touch & virtual keyboard callout (green)
   root.appendChild(
     el(doc, "div", { className: "onboarding-callout onboarding-callout--kbd" }, [
       svgSpan(doc, ICONS.keyboard),
@@ -76,7 +73,6 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
     ]),
   );
 
-  // Upper HUD bar guide
   const hudSection = el(doc, "div", {}, [
     el(doc, "div", { className: "onboarding-section-title", text: "上部 HUD バーの見方と操作" }),
     el(doc, "div", { className: "onboarding-hud-list" }, [
@@ -114,7 +110,6 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
   ]);
   root.appendChild(hudSection);
 
-  // Rear seat standby callout (blue)
   root.appendChild(
     el(doc, "div", { className: "onboarding-callout onboarding-callout--rear" }, [
       svgSpan(doc, ICONS.monitor),

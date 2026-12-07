@@ -79,7 +79,6 @@ export function renderBrowserTab(
     );
   }
 
-  // Section 1: Direct URL Navigation
   const navInput = el(doc, "input", {
     className: "form-input",
     attrs: {
@@ -124,7 +123,6 @@ export function renderBrowserTab(
     ]),
   );
 
-  // Section 2: Favorites Management
   const addTitleInput = el(doc, "input", {
     className: "form-input",
     attrs: {

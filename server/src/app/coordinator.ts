@@ -1,7 +1,7 @@
-// ServerCoordinator — app 配線層の薄い facade（docs/domain/streaming.md §1/§7 裁定 1〜4 準拠）。
+// ServerCoordinator — app 配線層の薄い facade（docs/domain/streaming.md §1 準拠）。
 // WS open / binary / close のハンドオーバ、REST/WS API 表面、跨ドメイン saga の呼出、
 // dispose の固定順序 fan-out のみを持つ。遷移条件・占有率・pacing 判断は該当ドメインが所有し、
-// 本 facade はセレクタ照会と Port 転送のみを行う（計画 002 Phase 5B）。
+// 本 facade はセレクタ照会と Port 転送のみを行う。
 import type {
   HealthResponse,
   PowerActionResult,
@@ -128,7 +128,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.4
-  // 裁定 2: single-flight 層は廃止。重複要求の単一化は `PowerService.enqueue()` の直列化が唯一所有する。
+  // 重複要求の単一化は `PowerService.enqueue()` の直列化が唯一所有する。
   requestBufferHold(): Promise<void> {
     return this.deps.power.enterBufferHold().then(() => undefined);
   }
@@ -203,7 +203,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
 
   // Spec: docs/specs/10-power-lifecycle.md#2.4
   async dispose(): Promise<void> {
-    // fan-out 順序は分割前実装と同一（resize timer → stats timer → auth sweep → power → streaming → transports）。
+    // 停止順序の不変条件: resize timer → stats timer → auth sweep → power → streaming → transports。
     this.resize.cancel();
     this.stats.stop();
     this.deps.auth.stopTokenSweep();
