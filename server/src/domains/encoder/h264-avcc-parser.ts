@@ -103,6 +103,14 @@ export class H264AvccParser {
       this.processNal(buf.subarray(current.end, next.start), units);
     }
 
+    // 同一チャンク内で未フラッシュのまま残ったスライスのみ独立コピーへ切り離し、buf の寿命を引き延ばさない。
+    for (let i = 0; i < this.currentSlices.length; i += 1) {
+      const slice = this.currentSlices[i];
+      if (slice !== undefined && slice.buffer === buf.buffer) {
+        this.currentSlices[i] = new Uint8Array(slice);
+      }
+    }
+
     const lastSpan = spans[spans.length - 1];
     this.pending = lastSpan !== undefined ? buf.slice(lastSpan.start) : new Uint8Array(0);
     return units;
@@ -177,7 +185,8 @@ export class H264AvccParser {
         this.emitConfig(units);
       }
 
-      this.currentSlices.push(new Uint8Array(nal));
+      // 同一 push() 内でフラッシュされるスライスは subarray 参照のまま AVCC 結合し、中間コピーを省く。
+      this.currentSlices.push(nal);
       if (isIdr) {
         this.currentAuIsKeyframe = true;
       }

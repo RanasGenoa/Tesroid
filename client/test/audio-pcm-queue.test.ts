@@ -160,4 +160,76 @@ describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（
     expect(queue.trimOverCap(0)).toBe(1);
     expect(queue.size()).toBe(0);
   });
+
+  it("headIndex コンパクション境界（256超）を跨ぐ連続 push/collect と dropStaleUpTo で会計が一致する", () => {
+    const queue = new AudioPcmQueue();
+    const collectedPts: number[] = [];
+    for (let i = 0; i < 320; i += 1) {
+      queue.push(chunk(i * 20_000, 20_000));
+      if (i >= 20) {
+        const popped = queue.collectScheduleCandidates(0, 0, 0.02, null);
+        for (const item of popped) {
+          collectedPts.push(item.ptsUs);
+        }
+      }
+    }
+    expect(collectedPts).toHaveLength(300);
+    expect(collectedPts[0]).toBe(0);
+    expect(collectedPts[299]).toBe(299 * 20_000);
+    expect(queue.size()).toBe(20);
+    expect(queue.totalDurationUs()).toBe(20 * 20_000);
+    expect(queue.peekHead()?.ptsUs).toBe(300 * 20_000);
+    expect(queue.tailPtsUs()).toBe(319 * 20_000);
+    // 再生地点が十分近い間は O(1) 早期リターンで破棄 0
+    expect(queue.dropStaleUpTo(300 * 20_000)).toBe(0);
+    expect(queue.size()).toBe(20);
+  });
+
+  it("単調増加時は先頭デキュー後も minEndPtsUs が O(1) 追従し、順不同の遅延チャンク到着時は dropStaleUpTo が正確に検知・破棄する", () => {
+    const queue = new AudioPcmQueue();
+    // 1) 単調増加チャンクを積んで先頭を消費しても、次先頭の終端が正確に stale 境界として機能する
+    queue.push(chunk(0, 500_000));
+    queue.push(chunk(500_000, 500_000));
+    queue.push(chunk(3_000_000, 500_000));
+    expect(queue.dropChunksEndingBefore(600_000)).toBe(1); // 0..500ms を消費 → 次先頭は 500..1000ms
+    // playback=2_400_000 → staleBoundary=900_000: 次先頭 end=1_000_000 >= 900_000 なので破棄 0
+    expect(queue.dropStaleUpTo(2_400_000)).toBe(0);
+    // playback=2_600_000 → staleBoundary=1_100_000: 次先頭 end=1_000_000 < 1_100_000 なので破棄 1
+    expect(queue.dropStaleUpTo(2_600_000)).toBe(1);
+    expect(queue.peekHead()?.ptsUs).toBe(3_000_000);
+
+    // 2) 順不同（末尾に古い stale チャンクが後から到着）でも正確に検知・一括破棄される
+    queue.push(chunk(4_000_000, 500_000));
+    queue.push(chunk(100_000, 200_000)); // 順不同の遅延チャンク（end=300_000）
+    // playback=3_200_000 → staleBoundary=1_700_000: 遅延チャンク(300_000)がトリガし resyncTarget=3_260_000 未満を破棄
+    expect(queue.dropStaleUpTo(3_200_000)).toBe(1);
+    expect(queue.size()).toBe(2);
+    expect(queue.peekHead()?.ptsUs).toBe(3_000_000);
+    expect(queue.tailPtsUs()).toBe(4_000_000);
+  });
+
+  it("順不同チャンク混入後にコンパクション境界（256超）を跨いでも unorderedUntilIndex が整合し stale 検知が破綻しない", () => {
+    const queue = new AudioPcmQueue();
+    // 最初に 300 個の単調チャンクを積んだ上で末尾付近（index 290）に順不同チャンクを 1 件混ぜる
+    for (let i = 0; i < 290; i += 1) {
+      queue.push(chunk((i + 100) * 20_000, 20_000));
+    }
+    // 順不同チャンク（pts = 500_000, end = 520_000）を混入（unorderedUntilIndex = 291）
+    queue.push(chunk(500_000, 20_000));
+    for (let i = 290; i < 310; i += 1) {
+      queue.push(chunk((i + 100) * 20_000, 20_000));
+    }
+
+    // 先頭から 260 個を消費してコンパクション（headIndex=256 超）を発火させる
+    // 順不同チャンク（元の index 290）はまだキュー内に残っている
+    for (let i = 0; i < 260; i += 1) {
+      const popped = queue.collectScheduleCandidates(0, 0, 0.02, null);
+      expect(popped).toHaveLength(1);
+    }
+    expect(queue.size()).toBe(51);
+    // コンパクション後も順不同チャンク（end=520_000）が minEndPtsUs として維持されているため、
+    // playback=2_500_000（staleBoundary=1_000_000）で stale 検知が発火する
+    expect(queue.dropStaleUpTo(2_500_000)).toBe(1);
+    expect(queue.size()).toBe(50);
+  });
 });

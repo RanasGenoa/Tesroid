@@ -110,7 +110,7 @@ function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffec
           k.liveQueue().push(carried);
         }
       } else {
-        const droppedSlots = k.catchupQueue().getMetrics().count;
+        const droppedSlots = k.catchupQueue().size();
         k.catchupQueue().clearAndCloseAll();
         if (droppedSlots > 0) {
           k.noteDroppedFrames(droppedSlots, "live_jump");

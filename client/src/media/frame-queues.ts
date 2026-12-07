@@ -52,21 +52,21 @@ function frameDurationMs(frame: VideoFrameLike): number {
     : 0;
 }
 
-function computeQueueBufferedMs(items: readonly QueuedVideoFrame[]): number {
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (first === undefined || last === undefined) {
-    return 0;
-  }
-  if (items.length === 1) {
-    return frameDurationMs(first.frame);
-  }
-  return Math.max(0, (last.ptsUs - first.ptsUs) / 1_000) + frameDurationMs(last.frame);
-}
-
 interface StoredQueueEntry {
   readonly item: QueuedVideoFrame;
   readonly bytes: number;
+}
+
+function computeQueueBufferedMs(entries: readonly StoredQueueEntry[]): number {
+  const first = entries[0]?.item;
+  const last = entries[entries.length - 1]?.item;
+  if (first === undefined || last === undefined) {
+    return 0;
+  }
+  if (entries.length === 1) {
+    return frameDurationMs(first.frame);
+  }
+  return Math.max(0, (last.ptsUs - first.ptsUs) / 1_000) + frameDurationMs(last.frame);
 }
 
 abstract class BaseVideoFrameQueue {
@@ -74,6 +74,10 @@ abstract class BaseVideoFrameQueue {
   protected estimatedBytes = 0;
   protected evictedCount = 0;
   private lastEvictedPtsUs: number | null = null;
+
+  size(): number {
+    return this.entries.length;
+  }
 
   peek(): QueuedVideoFrame | null {
     return this.entries[0]?.item ?? null;
@@ -114,7 +118,7 @@ abstract class BaseVideoFrameQueue {
   getMetrics(): QueueBufferMetrics {
     return {
       count: this.entries.length,
-      bufferedMs: computeQueueBufferedMs(this.entries.map((entry) => entry.item)),
+      bufferedMs: computeQueueBufferedMs(this.entries),
       estimatedBytes: this.estimatedBytes,
     };
   }
