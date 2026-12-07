@@ -49,6 +49,10 @@ export class AudioPcmQueue {
   }
 
   clear(): void {
+    this.resetEmpty();
+  }
+
+  private resetEmpty(): void {
     this.chunks = [];
     this.headIndex = 0;
     this.durationUs = 0;
@@ -68,12 +72,7 @@ export class AudioPcmQueue {
       this.durationUs = Math.max(0, this.durationUs - head.durationUs);
     }
     if (this.headIndex >= this.chunks.length) {
-      this.chunks = [];
-      this.headIndex = 0;
-      this.durationUs = 0;
-      this.minEndPtsUs = Number.POSITIVE_INFINITY;
-      this.lastEndPtsUs = Number.NEGATIVE_INFINITY;
-      this.unorderedUntilIndex = 0;
+      this.resetEmpty();
       return head;
     }
     if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.chunks.length) {

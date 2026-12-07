@@ -587,4 +587,34 @@ describe("PreDecodePacketQueue headIndex コンパクション境界の整合性
     expect(jump.dropped).toBe(20);
     expect(queue.backlogSize()).toBe(20);
   });
+
+  it("headIndex > 0 の状態でも maxBytes 予算超過による GOP 破棄と増分 totalBytes 管理が正確に動作する", () => {
+    const port = new FakeFeedPort();
+    port.slotOccupancy = 16;
+    const queue = new PreDecodePacketQueue(port);
+    // 1 パケット = 1,000B。maxBytes = 10,000B（10 パケット相当）、GOP 長 = 5。
+    const byteBoundedPolicy: PreDecodePolicy = {
+      mode: "accumulate",
+      maxBytes: 10_000,
+      maxDepthMs: 60_000,
+      slotFrames: 16,
+    };
+
+    // 先頭 5 フレームを投入して 3 フレームだけ排出し headIndex = 3 を作る
+    for (let i = 0; i < 5; i += 1) {
+      queue.enqueue(pkt(i * 33, i === 0), byteBoundedPolicy);
+    }
+    port.slotOccupancy = 13;
+    queue.planFeeds(byteBoundedPolicy);
+    port.slotOccupancy = 16;
+    expect(queue.backlogSize()).toBe(2); // 残余 2,000B
+
+    // さらに 2 GOP（10 フレーム = 10,000B）を追加 → 合計 12,000B > 10,000B となり先頭残余 GOP(2 枚)が破棄される
+    let totalDropped = 0;
+    for (let i = 5; i < 15; i += 1) {
+      totalDropped += queue.enqueue(pkt(i * 33, i % 5 === 0), byteBoundedPolicy).dropped;
+    }
+    expect(totalDropped).toBe(2);
+    expect(queue.backlogSize()).toBe(10); // 10,000B ちょうどに収まる
+  });
 });

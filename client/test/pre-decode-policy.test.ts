@@ -5,6 +5,7 @@ import {
   decideLiveIntake,
   type EncodedVideoPacket,
   enforceCatchupBudget,
+  firstKeyBoundaryIndex,
   LIVE_GATE_OPEN,
   type LiveGateState,
   liveJumpKeepIndex,
@@ -138,5 +139,31 @@ describe("仕様 04 AC-20 圧縮蓄積の深度・バイト計測", () => {
 
   it("単一パケットの深度は 0", () => {
     expect(compressedSpanMs([pkt(0, true)])).toBe(0);
+  });
+});
+
+describe("pre-decode-policy startIndex > 0 の相対オフセット規約整合性", () => {
+  it("先頭に undefined を含む配列でも startIndex 基準で全純粋関数が相対オフセット・深度・予算を正確に計算する", () => {
+    const active = gopChain(1000, 30, 10); // 相対 key は 0, 10, 20
+    const sparse: (EncodedVideoPacket | undefined)[] = [undefined, undefined, undefined, ...active];
+    const startIndex = 3;
+
+    expect(compressedSpanMs(sparse, startIndex)).toBeCloseTo((29 * 1000) / 30, 4);
+    expect(firstKeyBoundaryIndex(sparse, startIndex)).toBe(10);
+    expect(liveJumpKeepIndex(sparse, startIndex)).toBe(20);
+    expect(
+      enforceCatchupBudget(sparse, { maxBytes: 25_000, maxDepthMs: 1000 }, startIndex, 30_000)
+        .dropCount,
+    ).toBe(10);
+    expect(
+      decideLiveIntake({
+        gate: LIVE_GATE_OPEN,
+        backlog: sparse,
+        backlogStartIndex: startIndex,
+        decodeQueueSize: 0,
+        limitFrames: 30,
+        incoming: pkt(2500),
+      }).decision,
+    ).toBe("evict_then_enqueue");
   });
 });

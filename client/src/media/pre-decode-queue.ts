@@ -10,6 +10,7 @@ import type { LiveJumpResult } from "./frame-queues.js";
 import type { PlaybackRuntimeKernel } from "./playback-kernel.js";
 import {
   type CatchupBudget,
+  compressedSpanMs,
   decideLiveIntake,
   type EncodedVideoPacket,
   enforceCatchupBudget,
@@ -168,45 +169,37 @@ export class PreDecodePacketQueue {
   // live-jump は最新キーフレーム以降のみ保持。キーが無ければ全破棄（AC-13）。
   // ジャンプ目標（保持最新キーフレーム PTS）を戻り値へ含め、音声層の同時追従（AC-22）が同一目標へ追従する。
   liveJump(): LiveJumpResult {
-    const keepFrom = liveJumpKeepIndex(this.packets, this.headIndex);
-    if (keepFrom < 0) {
+    const dropCount = liveJumpKeepIndex(this.packets, this.headIndex);
+    if (dropCount < 0) {
       const dropped = this.backlogSize();
-      this.packets = [];
-      this.headIndex = 0;
-      this.totalBytes = 0;
+      this.resetStorage();
       return { dropped, jumpTargetPtsUs: null };
     }
-    const dropped = keepFrom - this.headIndex;
-    const jumpTargetPtsUs = this.packets[keepFrom]?.ptsUs ?? null;
-    if (dropped > 0) {
-      this.advanceHead(dropped);
+    const jumpTargetPtsUs = this.packets[this.headIndex + dropCount]?.ptsUs ?? null;
+    if (dropCount > 0) {
+      this.advanceHead(dropCount);
     }
-    return { dropped, jumpTargetPtsUs };
+    return { dropped: dropCount, jumpTargetPtsUs };
   }
 
   // epoch 変更時は全層を閉じる（不変条件 3、AC-02 回帰）。
   reset(): void {
-    this.packets = [];
-    this.headIndex = 0;
-    this.totalBytes = 0;
+    this.resetStorage();
     this.gate = LIVE_GATE_OPEN;
   }
 
   ptsDepthMs(): number {
-    const activeCount = this.packets.length - this.headIndex;
-    if (activeCount < 2) {
-      return 0;
-    }
-    const first = this.packets[this.headIndex];
-    const last = this.packets[this.packets.length - 1];
-    if (first === undefined || last === undefined) {
-      return 0;
-    }
-    return Math.max(0, (last.ptsUs - first.ptsUs) / 1000);
+    return compressedSpanMs(this.packets, this.headIndex);
   }
 
   backlogSize(): number {
     return this.packets.length - this.headIndex;
+  }
+
+  private resetStorage(): void {
+    this.packets = [];
+    this.headIndex = 0;
+    this.totalBytes = 0;
   }
 
   private pushPacket(packet: EncodedVideoPacket): void {
@@ -228,9 +221,7 @@ export class PreDecodePacketQueue {
       this.totalBytes = 0;
     }
     if (this.headIndex >= this.packets.length) {
-      this.packets = [];
-      this.headIndex = 0;
-      this.totalBytes = 0;
+      this.resetStorage();
       return;
     }
     if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.packets.length) {

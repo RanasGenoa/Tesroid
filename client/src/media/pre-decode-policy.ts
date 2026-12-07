@@ -21,10 +21,16 @@ export const LIVE_GATE_OPEN: LiveGateState = { accepting: true };
 
 export type LiveIntakeDecision = "enqueue" | "evict_then_enqueue" | "drop";
 
-export function compressedSpanMs(packets: readonly EncodedVideoPacket[]): number {
-  const first = packets[0];
+export function compressedSpanMs(
+  packets: readonly (EncodedVideoPacket | undefined)[],
+  startIndex = 0,
+): number {
+  if (packets.length - startIndex < 2) {
+    return 0;
+  }
+  const first = packets[startIndex];
   const last = packets[packets.length - 1];
-  if (first === undefined || last === undefined || packets.length < 2) {
+  if (first === undefined || last === undefined) {
     return 0;
   }
   return Math.max(0, (last.ptsUs - first.ptsUs) / 1000);
@@ -105,14 +111,14 @@ export function enforceCatchupBudget(
   return { dropCount: cursor - startIndex };
 }
 
-// live-jump flush の切点。キーが存在しない蓄積は全破棄（-1）。
+// live-jump flush の切点（startIndex からの相対オフセット）。キーが存在しない蓄積は全破棄（-1）。
 export function liveJumpKeepIndex(
   packets: readonly (EncodedVideoPacket | undefined)[],
   startIndex = 0,
 ): number {
   for (let i = packets.length - 1; i >= startIndex; i -= 1) {
     if (packets[i]?.isKeyframe) {
-      return i;
+      return i - startIndex;
     }
   }
   return -1;
