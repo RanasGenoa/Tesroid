@@ -37,12 +37,12 @@ export function renderMetricsTab(
   tab: MetricsTabState,
 ): HTMLElement {
   const root = el(doc, "div", {
-    className: "form-field",
+    className: "settings-stack",
     attrs: { "data-testid": "settings-tab-metrics" },
   });
 
   const summary = state.metricsSummary;
-  const grid = el(doc, "div", { className: "metrics-grid" });
+  const grid = el(doc, "div", { className: "metrics-grid metrics-grid--compact" });
   const cards: readonly [string, string, string][] =
     summary === null
       ? [["ステータス", "集計データを取得中...", "metric-value"]]
@@ -58,26 +58,26 @@ export function renderMetricsTab(
             "metric-value metric-value--blue",
           ],
           [
-            "ドロップフレーム合計",
+            "平均ビットレート",
+            `${summary.avgBitrateKbps.toFixed(0)} kbps`,
+            "metric-value metric-value--blue",
+          ],
+          [
+            "ドロップフレーム",
             `${summary.totalDroppedFrames}`,
             summary.totalDroppedFrames > 0 ? "metric-value metric-value--red" : "metric-value",
           ],
           [
-            "デコーダエラー合計",
+            "デコーダエラー",
             `${summary.totalDecoderErrors}`,
             summary.totalDecoderErrors > 0 ? "metric-value metric-value--red" : "metric-value",
-          ],
-          [
-            "平均ビットレート",
-            `${summary.avgBitrateKbps.toFixed(0)} kbps`,
-            "metric-value metric-value--blue",
           ],
           ["平均 A/V ズレ", `${summary.avgAvDriftMs.toFixed(1)} ms`, "metric-value"],
           ["サンプル数", `${summary.sampleCount}`, "metric-value"],
         ];
   for (const [label, value, valueClass] of cards) {
     grid.appendChild(
-      el(doc, "div", { className: "metric-card" }, [
+      el(doc, "div", { className: "metric-card metric-card--compact" }, [
         el(doc, "span", { className: "metric-label", text: label }),
         el(doc, "span", { className: valueClass, text: value }),
       ]),
@@ -93,13 +93,13 @@ export function renderMetricsTab(
     doc,
     "button",
     {
-      className: isClearArmed ? "btn btn--danger" : "btn btn--warn",
+      className: isClearArmed ? "btn btn--danger btn--sm" : "btn btn--warn btn--sm",
       attrs: { type: "button", "data-action": "settings-clear-telemetry" },
     },
     [
       svgSpan(doc, ICONS.trash),
       el(doc, "span", {
-        text: isClearArmed ? "もう一度タップしてログ全消去を確定" : "サーバーログ全消去",
+        text: isClearArmed ? "もう一度タップして確定" : "サーバーログ全消去",
       }),
     ],
   );
@@ -108,27 +108,31 @@ export function renderMetricsTab(
   });
 
   root.appendChild(
-    el(doc, "div", { className: "settings-section" }, [
-      el(doc, "div", { className: "settings-section__title" }, [
-        svgSpan(doc, ICONS.activity),
-        el(doc, "span", { text: "詳細テレメトリ & ログ管理" }),
-      ]),
-      el(doc, "div", { className: "row-actions" }, [
-        touchButton(
-          doc,
-          telemetryEnabled ? "詳細テレメトリ収集: ON" : "詳細テレメトリ収集: OFF",
-          () => {
-            void ctx.store.saveSettings({
-              stream: { telemetryEnabled: !telemetryEnabled },
-            });
-          },
-          {
-            className: telemetryEnabled ? "btn btn--primary" : "btn btn--secondary",
-            disabled: state.settings === null,
-            attrs: { "data-action": "settings-toggle-telemetry" },
-          },
-        ),
-        clearBtn,
+    el(doc, "div", { className: "settings-section settings-section--compact" }, [
+      el(doc, "div", { className: "settings-section__head" }, [
+        el(doc, "div", { className: "settings-section__title" }, [
+          svgSpan(doc, ICONS.activity),
+          el(doc, "span", { text: "詳細テレメトリ & ログ" }),
+        ]),
+        el(doc, "div", { className: "settings-head-actions" }, [
+          touchButton(
+            doc,
+            telemetryEnabled ? "詳細収集: ON" : "詳細収集: OFF",
+            () => {
+              void ctx.store.saveSettings({
+                stream: { telemetryEnabled: !telemetryEnabled },
+              });
+            },
+            {
+              className: telemetryEnabled
+                ? "btn btn--primary btn--sm"
+                : "btn btn--secondary btn--sm",
+              disabled: state.settings === null,
+              attrs: { "data-action": "settings-toggle-telemetry" },
+            },
+          ),
+          clearBtn,
+        ]),
       ]),
     ]),
   );

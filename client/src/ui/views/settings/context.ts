@@ -1,3 +1,4 @@
+import type { SettingsUpdateInput } from "@tesroid/shared";
 import type { AppStore } from "../../../state/index.js";
 import type { PickerValue, TouchPickerOption } from "../../touch-picker.js";
 import type { SettingsPollingClock } from "./clock.js";
@@ -18,4 +19,5 @@ export interface GeneralTabContext extends SettingsTabContext {
     options: readonly TouchPickerOption<T>[],
     selectedValue: T,
   ): Promise<T | null>;
+  savePatch(patch: SettingsUpdateInput, successMessage?: string): Promise<boolean>;
 }

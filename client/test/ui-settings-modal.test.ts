@@ -264,7 +264,7 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
   });
 });
 describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
-  it("仕様 07 AC-09: VAAPI 稼働時の詳細編集に圧縮優先度 1〜7 ピッカーと 2 トグルを表示し、PUT /api/settings へ保存して成功トーストを出す", async () => {
+  it("仕様 07 AC-09: 非 custom プリセットでは詳細設定を隠し、custom 選択時に圧縮優先度 1〜7 ピッカーと 2 トグルを表示して各変更を即時 PUT /api/settings へ保存・トースト通知する", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -272,6 +272,20 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
     await h.store.fetchHealth();
 
     h.store.openModal({ kind: "settings", activeTab: "general" });
+    expect(h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')).toBeNull();
+    // 既定プリセット（balanced）では最大辺長・VAAPI 詳細ともに非表示
+    expect(h.settingsModalRoot.querySelector('[data-testid="settings-max-size"]')).toBeNull();
+    expect(h.settingsModalRoot.querySelector('[data-testid="settings-vaapi-details"]')).toBeNull();
+
+    // プリセットを custom へ切替えると詳細編集が展開される
+    h.settingsModalRoot.querySelector('[data-testid="settings-video-preset"]')?.click();
+    const presetRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-video-preset"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    presetRows.find((r) => r.getAttribute("data-option-value") === "custom")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
     const details = h.settingsModalRoot.querySelector('[data-testid="settings-vaapi-details"]');
     expect(details).not.toBeNull();
     expect(
@@ -294,13 +308,17 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
     ]);
     rows.find((r) => r.getAttribute("data-option-value") === "3")?.click();
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ compressionLevel: 3 });
 
     h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-color"]')?.click();
-    h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-lowpower"]')?.click();
-    h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')?.click();
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ gpuColorConvert: false });
 
-    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({
+    h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-lowpower"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ lowPower: true });
+
+    expect(h.store.getState().settings?.stream.vaapi).toEqual({
       compressionLevel: 3,
       lowPower: true,
       gpuColorConvert: false,
@@ -309,11 +327,22 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
       "設定を保存しました",
     );
 
+    // PIN 変更は誤送信防止のため専用のインライン確定ボタンで保存する
+    const pinInput = h.settingsModalRoot.querySelector('[data-testid="settings-pin-input"]');
+    expect(pinInput).not.toBeNull();
+    if (pinInput !== null) {
+      pinInput.value = "5678";
+      pinInput.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="settings-pin-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)).toEqual({ pin: "5678" });
+
     h.dispose();
   });
 });
 describe("仕様 07 AC-12 他バックエンドでの VAAPI 詳細コントロール抑止", () => {
-  it("仕様 07 AC-12: NVENC 稼働時は VAAPI 詳細コントロールを非表示とし、無効化理由の文案を表示する", async () => {
+  it("仕様 07 AC-12: NVENC 稼働時に custom プリセットを選んだ場合も VAAPI 詳細コントロールを非表示とし、無効化理由の文案を表示する", async () => {
     const h = createHarness();
     expect(h.rest.healthResult.ok).toBe(true);
     const base = (h.rest.healthResult.ok ? h.rest.healthResult.data : null) as HealthResponse;
@@ -328,6 +357,14 @@ describe("仕様 07 AC-12 他バックエンドでの VAAPI 詳細コントロ�
     await h.store.fetchHealth();
 
     h.store.openModal({ kind: "settings", activeTab: "general" });
+    h.settingsModalRoot.querySelector('[data-testid="settings-video-preset"]')?.click();
+    const presetRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-video-preset"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    presetRows.find((r) => r.getAttribute("data-option-value") === "custom")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
     expect(h.settingsModalRoot.querySelector('[data-testid="settings-vaapi-details"]')).toBeNull();
     const reason = h.settingsModalRoot.querySelector(
       '[data-testid="settings-vaapi-disabled-reason"]',
@@ -368,6 +405,96 @@ describe("仕様 07 AC-13 設定モーダルの定期テレメトリ更新時 DO
 
     const modalAfter = h.settingsModalRoot.querySelector('[data-testid="settings-modal"]');
     expect(modalAfter).toBe(modalBefore);
+
+    h.dispose();
+  });
+});
+
+describe("仕様 07 AC-16 設定コンソールの固定ヘッダー高密度構成と即時反映・PIN 専用確定", () => {
+  it("仕様 07 AC-16: 固定ヘッダーと本文スクロールが分離され、一括保存ボタンなしで custom 選択時の maxSize・カスタムプロファイル変更が即時保存され、不正 PIN は API 送信せず拒否される", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+
+    // 固定ヘッダー（タイトル＋3タブ＋閉じる）とスクロール本文が分離されている
+    const header = h.settingsModalRoot.querySelector(".settings-header");
+    const body = h.settingsModalRoot.querySelector('[data-testid="settings-body"]');
+    expect(header).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(header?.querySelector('[data-testid="settings-tabs"]')).not.toBeNull();
+    expect(h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')).toBeNull();
+
+    // 非 custom プリセット時は maxSize 欄を隠し、custom 選択で露出する
+    expect(h.settingsModalRoot.querySelector('[data-testid="settings-max-size"]')).toBeNull();
+    h.settingsModalRoot.querySelector('[data-testid="settings-video-preset"]')?.click();
+    const presetRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-video-preset"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    presetRows.find((r) => r.getAttribute("data-option-value") === "custom")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    // maxSize の change で preset=custom とともに即時保存される
+    const maxSizeInput = h.settingsModalRoot.querySelector('[data-testid="settings-max-size"]');
+    expect(maxSizeInput).not.toBeNull();
+    if (maxSizeInput !== null) {
+      maxSizeInput.value = "1600";
+      maxSizeInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)).toEqual({
+      stream: { preset: "custom", maxSize: 1600 },
+    });
+
+    // クライアント負荷プロファイルを custom へ切替え、scale / allowedFps の change で即時保存される
+    h.settingsModalRoot.querySelector('[data-testid="settings-client-profile"]')?.click();
+    const profileRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-client-profile"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    profileRows.find((r) => r.getAttribute("data-option-value") === "custom")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    const customScaleInput = h.settingsModalRoot.querySelector(
+      '[data-testid="settings-custom-scale"]',
+    );
+    const customFpsInput = h.settingsModalRoot.querySelector('[data-testid="settings-custom-fps"]');
+    expect(customScaleInput).not.toBeNull();
+    expect(customFpsInput).not.toBeNull();
+
+    if (customScaleInput !== null) {
+      customScaleInput.value = "0.75";
+      customScaleInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.clientProfile?.custom?.scale).toBe(0.75);
+
+    if (customFpsInput !== null) {
+      customFpsInput.value = "24,30";
+      customFpsInput.dispatchEvent(new MockEvent("change"));
+    }
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.clientProfile?.custom?.allowedFps).toEqual([
+      24, 30,
+    ]);
+
+    // 不正な PIN（3 桁）ではエラーバナーを表示し PUT /api/settings を呼ばない
+    const patchCountBeforeInvalidPin = h.rest.updatePatches.length;
+    const pinInput = h.settingsModalRoot.querySelector('[data-testid="settings-pin-input"]');
+    if (pinInput !== null) {
+      pinInput.value = "123";
+      pinInput.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="settings-pin-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.length).toBe(patchCountBeforeInvalidPin);
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-general-error"]')?.textContent,
+    ).toContain("4〜8 桁");
 
     h.dispose();
   });

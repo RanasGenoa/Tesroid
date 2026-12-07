@@ -221,10 +221,25 @@ export class MockElement {
 
   parent: MockElement | null = null;
 
+  get parentNode(): MockElement | null {
+    return this.parent;
+  }
+
   appendChild(child: MockElement | MockTextNode): MockElement | MockTextNode {
     this.children.push(child);
     if (child instanceof MockElement) {
       child.parent = this;
+    }
+    return child;
+  }
+
+  removeChild(child: MockElement | MockTextNode): MockElement | MockTextNode {
+    const index = this.children.indexOf(child);
+    if (index >= 0) {
+      this.children.splice(index, 1);
+    }
+    if (child instanceof MockElement && child.parent === this) {
+      child.parent = null;
     }
     return child;
   }
