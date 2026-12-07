@@ -184,4 +184,27 @@ describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（
     expect(queue.dropStaleUpTo(300 * 20_000)).toBe(0);
     expect(queue.size()).toBe(20);
   });
+
+  it("単調増加時は先頭デキュー後も minEndPtsUs が O(1) 追従し、順不同の遅延チャンク到着時は dropStaleUpTo が正確に検知・破棄する", () => {
+    const queue = new AudioPcmQueue();
+    // 1) 単調増加チャンクを積んで先頭を消費しても、次先頭の終端が正確に stale 境界として機能する
+    queue.push(chunk(0, 500_000));
+    queue.push(chunk(500_000, 500_000));
+    queue.push(chunk(3_000_000, 500_000));
+    expect(queue.dropChunksEndingBefore(600_000)).toBe(1); // 0..500ms を消費 → 次先頭は 500..1000ms
+    // playback=2_400_000 → staleBoundary=900_000: 次先頭 end=1_000_000 >= 900_000 なので破棄 0
+    expect(queue.dropStaleUpTo(2_400_000)).toBe(0);
+    // playback=2_600_000 → staleBoundary=1_100_000: 次先頭 end=1_000_000 < 1_100_000 なので破棄 1
+    expect(queue.dropStaleUpTo(2_600_000)).toBe(1);
+    expect(queue.peekHead()?.ptsUs).toBe(3_000_000);
+
+    // 2) 順不同（末尾に古い stale チャンクが後から到着）でも正確に検知・一括破棄される
+    queue.push(chunk(4_000_000, 500_000));
+    queue.push(chunk(100_000, 200_000)); // 順不同の遅延チャンク（end=300_000）
+    // playback=3_200_000 → staleBoundary=1_700_000: 遅延チャンク(300_000)がトリガし resyncTarget=3_260_000 未満を破棄
+    expect(queue.dropStaleUpTo(3_200_000)).toBe(1);
+    expect(queue.size()).toBe(2);
+    expect(queue.peekHead()?.ptsUs).toBe(3_000_000);
+    expect(queue.tailPtsUs()).toBe(4_000_000);
+  });
 });

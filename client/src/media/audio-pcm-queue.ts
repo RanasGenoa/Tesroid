@@ -18,14 +18,22 @@ export class AudioPcmQueue {
   private headIndex = 0;
   private durationUs = 0;
   private minEndPtsUs = Number.POSITIVE_INFINITY;
+  private lastEndPtsUs = Number.NEGATIVE_INFINITY;
+  // このインデックス未満に順不同（endPtsUs が直前より小さい）要素が存在し得る。
+  // headIndex >= unorderedUntilIndex の間は残余キューが単調非減少であるため minEndPtsUs を O(1) 更新できる。
+  private unorderedUntilIndex = 0;
 
   push(chunk: QueuedPcmChunk): void {
+    const endPtsUs = chunk.ptsUs + chunk.durationUs;
     this.chunks.push(chunk);
     this.durationUs += chunk.durationUs;
-    const endPtsUs = chunk.ptsUs + chunk.durationUs;
     if (endPtsUs < this.minEndPtsUs) {
       this.minEndPtsUs = endPtsUs;
     }
+    if (endPtsUs < this.lastEndPtsUs) {
+      this.unorderedUntilIndex = this.chunks.length;
+    }
+    this.lastEndPtsUs = endPtsUs;
   }
 
   size(): number {
@@ -45,6 +53,8 @@ export class AudioPcmQueue {
     this.headIndex = 0;
     this.durationUs = 0;
     this.minEndPtsUs = Number.POSITIVE_INFINITY;
+    this.lastEndPtsUs = Number.NEGATIVE_INFINITY;
+    this.unorderedUntilIndex = 0;
   }
 
   private shiftHead(): QueuedPcmChunk | undefined {
@@ -62,13 +72,21 @@ export class AudioPcmQueue {
       this.headIndex = 0;
       this.durationUs = 0;
       this.minEndPtsUs = Number.POSITIVE_INFINITY;
+      this.lastEndPtsUs = Number.NEGATIVE_INFINITY;
+      this.unorderedUntilIndex = 0;
       return head;
     }
     if (this.headIndex >= COMPACT_MIN_HEAD_INDEX && this.headIndex * 2 >= this.chunks.length) {
-      this.chunks = this.chunks.slice(this.headIndex);
+      const compacted = this.headIndex;
+      this.chunks = this.chunks.slice(compacted);
+      this.unorderedUntilIndex = Math.max(0, this.unorderedUntilIndex - compacted);
       this.headIndex = 0;
     }
-    if (head !== undefined && head.ptsUs + head.durationUs <= this.minEndPtsUs) {
+    if (this.headIndex >= this.unorderedUntilIndex) {
+      const nextHead = this.peekHead();
+      this.minEndPtsUs =
+        nextHead !== undefined ? nextHead.ptsUs + nextHead.durationUs : Number.POSITIVE_INFINITY;
+    } else if (head !== undefined && head.ptsUs + head.durationUs <= this.minEndPtsUs) {
       this.recomputeMinEndPtsUs();
     }
     return head;
@@ -144,6 +162,8 @@ export class AudioPcmQueue {
     let dropped = 0;
     let remainingDurationUs = 0;
     let nextMinEnd = Number.POSITIVE_INFINITY;
+    let nextLastEnd = Number.NEGATIVE_INFINITY;
+    let nextUnorderedUntil = 0;
     for (let i = this.headIndex; i < this.chunks.length; i += 1) {
       const chunk = this.chunks[i];
       if (chunk === undefined) {
@@ -159,11 +179,17 @@ export class AudioPcmQueue {
       if (endPtsUs < nextMinEnd) {
         nextMinEnd = endPtsUs;
       }
+      if (endPtsUs < nextLastEnd) {
+        nextUnorderedUntil = kept.length;
+      }
+      nextLastEnd = endPtsUs;
     }
     this.chunks = kept;
     this.headIndex = 0;
     this.durationUs = remainingDurationUs;
     this.minEndPtsUs = nextMinEnd;
+    this.lastEndPtsUs = nextLastEnd;
+    this.unorderedUntilIndex = nextUnorderedUntil;
     return dropped;
   }
 
