@@ -1,5 +1,6 @@
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
+import { ICONS, svgSpan } from "../../icons.js";
 import { type SettingsTabContext, TWO_TAP_WINDOW_MS } from "./context.js";
 
 export interface MetricsTabState {
@@ -42,63 +43,93 @@ export function renderMetricsTab(
 
   const summary = state.metricsSummary;
   const grid = el(doc, "div", { className: "metrics-grid" });
-  const cards: readonly [string, string][] =
+  const cards: readonly [string, string, string][] =
     summary === null
-      ? [["ステータス", "集計データを取得中..."]]
+      ? [["ステータス", "集計データを取得中...", "metric-value"]]
       : [
-          ["現在 / 平均 FPS", `${summary.currentFps.toFixed(1)} / ${summary.avgFps.toFixed(1)}`],
-          ["平均 / 最大 RTT", `${summary.avgRttMs.toFixed(1)} / ${summary.maxRttMs.toFixed(1)} ms`],
-          ["ドロップフレーム合計", `${summary.totalDroppedFrames}`],
-          ["デコーダエラー合計", `${summary.totalDecoderErrors}`],
-          ["平均ビットレート", `${summary.avgBitrateKbps.toFixed(0)} kbps`],
-          ["平均 A/V ズレ", `${summary.avgAvDriftMs.toFixed(1)} ms`],
-          ["サンプル数", `${summary.sampleCount}`],
+          [
+            "現在 / 平均 FPS",
+            `${summary.currentFps.toFixed(1)} / ${summary.avgFps.toFixed(1)}`,
+            "metric-value metric-value--green",
+          ],
+          [
+            "平均 / 最大 RTT",
+            `${summary.avgRttMs.toFixed(1)} / ${summary.maxRttMs.toFixed(1)} ms`,
+            "metric-value metric-value--blue",
+          ],
+          [
+            "ドロップフレーム合計",
+            `${summary.totalDroppedFrames}`,
+            summary.totalDroppedFrames > 0 ? "metric-value metric-value--red" : "metric-value",
+          ],
+          [
+            "デコーダエラー合計",
+            `${summary.totalDecoderErrors}`,
+            summary.totalDecoderErrors > 0 ? "metric-value metric-value--red" : "metric-value",
+          ],
+          [
+            "平均ビットレート",
+            `${summary.avgBitrateKbps.toFixed(0)} kbps`,
+            "metric-value metric-value--blue",
+          ],
+          ["平均 A/V ズレ", `${summary.avgAvDriftMs.toFixed(1)} ms`, "metric-value"],
+          ["サンプル数", `${summary.sampleCount}`, "metric-value"],
         ];
-  for (const [label, value] of cards) {
+  for (const [label, value, valueClass] of cards) {
     grid.appendChild(
       el(doc, "div", { className: "metric-card" }, [
         el(doc, "span", { className: "metric-label", text: label }),
-        el(doc, "span", { className: "metric-value", text: value }),
+        el(doc, "span", { className: valueClass, text: value }),
       ]),
     );
   }
   root.appendChild(grid);
 
   const telemetryEnabled = state.settings?.stream.telemetryEnabled ?? false;
-  root.appendChild(
-    el(doc, "div", { className: "row-actions" }, [
-      touchButton(
-        doc,
-        telemetryEnabled ? "詳細テレメトリ収集: ON" : "詳細テレメトリ収集: OFF",
-        () => {
-          void ctx.store.saveSettings({
-            stream: { telemetryEnabled: !telemetryEnabled },
-          });
-        },
-        {
-          className: telemetryEnabled ? "btn btn--primary" : "btn",
-          disabled: state.settings === null,
-          attrs: { "data-action": "settings-toggle-telemetry" },
-        },
-      ),
-    ]),
-  );
-
   const nowMs = ctx.clock.nowMs();
   const isClearArmed = tab.clearLogsArmedUntilMs !== null && nowMs <= tab.clearLogsArmedUntilMs;
+
+  const clearBtn = el(
+    doc,
+    "button",
+    {
+      className: isClearArmed ? "btn btn--danger" : "btn btn--warn",
+      attrs: { type: "button", "data-action": "settings-clear-telemetry" },
+    },
+    [
+      svgSpan(doc, ICONS.trash),
+      el(doc, "span", {
+        text: isClearArmed ? "もう一度タップしてログ全消去を確定" : "サーバーログ全消去",
+      }),
+    ],
+  );
+  clearBtn.addEventListener("click", () => {
+    void handleClearTelemetryTap(ctx, tab);
+  });
+
   root.appendChild(
-    el(doc, "div", { className: "row-actions" }, [
-      touchButton(
-        doc,
-        isClearArmed ? "もう一度タップしてログ全消去を確定" : "サーバーログ全消去",
-        () => {
-          void handleClearTelemetryTap(ctx, tab);
-        },
-        {
-          className: isClearArmed ? "btn btn--danger" : "btn btn--warn",
-          attrs: { "data-action": "settings-clear-telemetry" },
-        },
-      ),
+    el(doc, "div", { className: "settings-section" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.activity),
+        el(doc, "span", { text: "詳細テレメトリ & ログ管理" }),
+      ]),
+      el(doc, "div", { className: "row-actions" }, [
+        touchButton(
+          doc,
+          telemetryEnabled ? "詳細テレメトリ収集: ON" : "詳細テレメトリ収集: OFF",
+          () => {
+            void ctx.store.saveSettings({
+              stream: { telemetryEnabled: !telemetryEnabled },
+            });
+          },
+          {
+            className: telemetryEnabled ? "btn btn--primary" : "btn btn--secondary",
+            disabled: state.settings === null,
+            attrs: { "data-action": "settings-toggle-telemetry" },
+          },
+        ),
+        clearBtn,
+      ]),
     ]),
   );
 

@@ -47,8 +47,17 @@ export const CATCHUP_FLOW_CONSTANTS = {
 } as const;
 
 export const BUFFER_HOLD_CONSTANTS = {
-  triggerOccupancyRatio: 0.85,
-  resumeOccupancyRatio: 0.1,
+  // サーバー側バッファリング（ローカル保持 L を除いたサーバー残量 S）の時間上限（秒）。
+  // targetBufferMs（0〜30 秒）に依存しない固定値（L 最大 30 秒 ＋ S 最大 10 秒 ＝ 合計最大 40 秒）。
+  maxServerBufferSeconds: 10,
+  // 容量安全網: 未消費バイト数が ringBufferMaxBytes × 0.85 に達した場合も BUFFER_HOLD を発動する。
+  triggerByteRatio: 0.85,
+  // 正規化発動閾値: max(S / maxServerBufferSeconds, unconsumedBytes / (maxBytes × triggerByteRatio)) >= 1.0 で発動。
+  triggerOccupancyRatio: 1.0,
+  // 解除（HOLD_DRAINED）時の許容残量（ms）。
+  // HOLD_DRAINED は streamEpoch 進行＋クライアントキュー破棄を伴うため、ローカル保持 L も含めて
+  // キッチリ再生し切る直前（250 ms = PLAYBACK_FEEDBACK 1 周期相当）まで待ってから解除し映像飛びを防ぐ。
+  resumeRemainingMs: 250,
   defaultExpireMinutes: 10,
   minExpireMinutes: 1,
 } as const;
@@ -140,25 +149,78 @@ export function calculateLiveWatermarks(videoBitrateBps: number): LiveWatermarks
 export interface UnconsumedOccupancyInput {
   readonly latestGeneratedPtsUs: bigint | null;
   readonly primaryConfirmedPtsUs: bigint | null;
+  /** クライアント側の現在（または切断直前の）ローカル保持量（ms）。max(videoBufferedMs, audioBufferedMs)。 */
+  readonly clientBufferedMs?: number | null;
   readonly unconsumedBytes: number;
-  readonly maxSeconds: number;
+  /** サーバー側バッファリング時間上限（秒）。既定は BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds (10)。 */
+  readonly maxServerBufferSeconds?: number;
   readonly maxBytes: number;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.4
+// サーバー側残量 S = max(0, (latest - confirmed) - clientBufferedMs) の 10 秒上限に対する比率と、
+// 容量安全網（maxBytes × 0.85）に対する比率の最大値を返す（>= 1.0 で BUFFER_HOLD 発動）。
 export function calculateBufferHoldOccupancy(input: UnconsumedOccupancyInput): number {
   if (input.primaryConfirmedPtsUs === null || input.latestGeneratedPtsUs === null) {
     return 0;
   }
-  const maxDurationUs = nonNegativeFinite(input.maxSeconds) * 1_000_000;
-  const maxByteCap = nonNegativeFinite(input.maxBytes);
-  const unconsumedDurationUs =
+  const serverCapSec =
+    input.maxServerBufferSeconds !== undefined
+      ? nonNegativeFinite(input.maxServerBufferSeconds)
+      : BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds;
+  const maxServerDurationMs = serverCapSec * 1_000;
+  const maxByteCap = nonNegativeFinite(input.maxBytes) * BUFFER_HOLD_CONSTANTS.triggerByteRatio;
+
+  const totalUnconsumedMs =
     input.latestGeneratedPtsUs > input.primaryConfirmedPtsUs
-      ? Number(input.latestGeneratedPtsUs - input.primaryConfirmedPtsUs)
+      ? Number(input.latestGeneratedPtsUs - input.primaryConfirmedPtsUs) / 1_000
       : 0;
-  const timeRatio = maxDurationUs > 0 ? unconsumedDurationUs / maxDurationUs : 0;
+  const clientBufMs =
+    input.clientBufferedMs !== undefined && input.clientBufferedMs !== null
+      ? nonNegativeFinite(input.clientBufferedMs)
+      : 0;
+  const serverRemainingMs = Math.max(0, totalUnconsumedMs - clientBufMs);
+
+  const timeRatio = maxServerDurationMs > 0 ? serverRemainingMs / maxServerDurationMs : 0;
   const byteRatio = maxByteCap > 0 ? nonNegativeFinite(input.unconsumedBytes) / maxByteCap : 0;
   return Math.max(0, timeRatio, byteRatio);
+}
+
+export interface BufferHoldResumeInput {
+  readonly latestGeneratedPtsUs: bigint | null;
+  readonly primaryConfirmedPtsUs: bigint | null;
+  readonly clientBufferedMs: number | null;
+  readonly catchupQueueDrained: boolean;
+  readonly resumeRemainingMs?: number;
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.4
+// BUFFER_HOLD 解除（HOLD_DRAINED）は streamEpoch 進行＋クライアントキュー破棄を伴うため、
+// サーバー未送出キュー空（catchupQueueDrained）かつ全体未消費残量（L + S）および
+// クライアント報告ローカル残量（L）がいずれも resumeRemainingMs（既定 250 ms）以下まで
+// 再生し切った時点で初めて true を返し、映像飛びを防ぐ。
+export function shouldResumeFromBufferHold(input: BufferHoldResumeInput): boolean {
+  if (!input.catchupQueueDrained) {
+    return false;
+  }
+  if (input.primaryConfirmedPtsUs === null || input.latestGeneratedPtsUs === null) {
+    return false;
+  }
+  const thresholdMs =
+    input.resumeRemainingMs !== undefined
+      ? nonNegativeFinite(input.resumeRemainingMs)
+      : BUFFER_HOLD_CONSTANTS.resumeRemainingMs;
+  const totalRemainingMs =
+    input.latestGeneratedPtsUs > input.primaryConfirmedPtsUs
+      ? Number(input.latestGeneratedPtsUs - input.primaryConfirmedPtsUs) / 1_000
+      : 0;
+  if (totalRemainingMs > thresholdMs) {
+    return false;
+  }
+  if (input.clientBufferedMs !== null && nonNegativeFinite(input.clientBufferedMs) > thresholdMs) {
+    return false;
+  }
+  return true;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.4
@@ -235,10 +297,11 @@ export function calculateClientAccumulateMaxDepthMs(targetBufferMs: number): num
 
 // Spec: docs/specs/03-streaming-transport.md#2.4
 // エンドツーエンド実滞留のタイムシフト移行閾値。targetBufferMs <= 0 では無効（低遅延 3 条件）。
-// BUFFER_HOLD 発動時間（リング保持 × 85%）未満を min で構造保証し「滞留蓄積 → 移行 → 排水」の順序を守る。
+// BUFFER_HOLD のサーバー側発動上限（maxServerBufferSeconds、既定 10 秒）未満を min で構造保証し
+// 「滞留蓄積 → 移行 → 排水」の順序を守る。
 export function calculateLiveLagMigrationThresholdMs(
   targetBufferMs: number,
-  ringBufferMaxSeconds: number = CATCHUP_FLOW_CONSTANTS.ringBufferMaxSeconds,
+  maxServerBufferSeconds: number = BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds,
 ): number | null {
   if (!Number.isFinite(targetBufferMs) || targetBufferMs <= 0) {
     return null;
@@ -248,8 +311,7 @@ export function calculateLiveLagMigrationThresholdMs(
     LIVE_LAG_MIGRATION_CONSTANTS.minThresholdMs,
     LIVE_LAG_MIGRATION_CONSTANTS.maxThresholdMs,
   );
-  const holdCeilingMs =
-    nonNegativeFinite(ringBufferMaxSeconds) * 1_000 * BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio;
+  const holdCeilingMs = nonNegativeFinite(maxServerBufferSeconds) * 1_000;
   // hold 発動時間と等値の競合を構造的に排除し、厳密に未満とする（仕様 03 §2.4 の順序保証）。
   return Math.min(base, Math.max(0, holdCeilingMs - 1));
 }

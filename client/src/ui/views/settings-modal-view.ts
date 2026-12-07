@@ -1,6 +1,7 @@
 import { type EncoderBackend, isValidPin, normalizeDisplayScaleForUi } from "@tesroid/shared";
 import type { AppState, AppStore, SettingsTabId } from "../../state/index.js";
-import { el, getDoc, touchButton } from "../dom.js";
+import { el, getDoc } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
 import { type PickerValue, TouchPickerHost, type TouchPickerOption } from "../touch-picker.js";
 import {
@@ -50,6 +51,8 @@ export class SettingsModalView {
 
   private wasOpen = false;
   private lastTab: SettingsTabId | null = null;
+  private lastRenderKey: string | null = null;
+  private forceRerender = false;
   private lastSyncedSettings: AppState["settings"] = null;
   private lastSyncedBackend: EncoderBackend | null = null;
   private generalDraft: GeneralDraft | null = null;
@@ -67,6 +70,7 @@ export class SettingsModalView {
   // Spec: docs/specs/07-ui-hud-settings.md#2.4
   mount(container: HTMLElement): void {
     this.container = container;
+    this.lastRenderKey = null;
     this.render(this.store.getState());
   }
 
@@ -77,6 +81,7 @@ export class SettingsModalView {
     if (this.container !== null) {
       this.container.replaceChildren();
     }
+    this.lastRenderKey = null;
     this.container = null;
   }
 
@@ -90,10 +95,11 @@ export class SettingsModalView {
       if (this.wasOpen) {
         this.wasOpen = false;
         this.lastTab = null;
+        this.lastRenderKey = null;
         this.stopPolling();
         this.resetTransientUiState();
       }
-      if (state.activeModal.kind === "none") {
+      if (state.activeModal.kind === "none" && this.container.children.length > 0) {
         this.container.replaceChildren();
       }
       return;
@@ -101,6 +107,7 @@ export class SettingsModalView {
 
     const activeTab = state.activeModal.activeTab;
     const justOpened = !this.wasOpen;
+    const sameTab = this.lastTab === activeTab;
     this.wasOpen = true;
 
     const currentBackend = state.health?.encoder.backend ?? null;
@@ -128,6 +135,20 @@ export class SettingsModalView {
     }
     this.lastTab = activeTab;
 
+    // Skip DOM teardown on unrelated AppState ticks (e.g. 1s HUD RTT/FPS updates)
+    // so scroll position and focused inputs inside the settings modal stay intact.
+    const renderKey = this.computeRenderKey(state, activeTab);
+    if (!justOpened && !this.forceRerender && renderKey === this.lastRenderKey) {
+      return;
+    }
+    this.forceRerender = false;
+    this.lastRenderKey = renderKey;
+
+    const prevScrollTop = sameTab
+      ? ((this.container.querySelector('[data-testid="settings-modal"]') as HTMLElement | null)
+          ?.scrollTop ?? 0)
+      : 0;
+
     const doc = getDoc(this.container);
     const backdrop = el(doc, "div", {
       className: "modal-backdrop",
@@ -144,46 +165,64 @@ export class SettingsModalView {
       attrs: { "data-testid": "settings-modal" },
     });
 
+    const closeBtn = el(
+      doc,
+      "button",
+      {
+        className: "btn modal-close-btn",
+        attrs: { type: "button", "aria-label": "閉じる", "data-action": "close-settings" },
+      },
+      [svgSpan(doc, ICONS.close)],
+    );
+    closeBtn.addEventListener("click", () => this.store.closeModal());
+
     card.appendChild(
       el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "strong", { text: "設定・管理コンソール" }),
-        touchButton(doc, "閉じる", () => this.store.closeModal(), {
-          className: "btn",
-          attrs: { "data-action": "close-settings" },
-        }),
+        el(doc, "span", { className: "screen-topbar__title" }, [
+          svgSpan(doc, ICONS.settings),
+          el(doc, "span", { text: "Tesroid v2 設定・管理コンソール" }),
+        ]),
+        closeBtn,
       ]),
     );
 
-    const tabs: readonly { readonly id: SettingsTabId; readonly label: string }[] = [
-      { id: "browser", label: "Web ブラウザ" },
-      { id: "general", label: "一般・配信設定" },
-      { id: "metrics", label: "品質メトリクス" },
+    const tabs: readonly {
+      readonly id: SettingsTabId;
+      readonly label: string;
+      readonly icon: string;
+    }[] = [
+      { id: "browser", label: "Webブラウザ", icon: ICONS.globe },
+      { id: "general", label: "一般 & PIN", icon: ICONS.settings },
+      { id: "metrics", label: "品質統計", icon: ICONS.activity },
     ];
     const tabBar = el(doc, "div", {
       className: "tab-bar",
       attrs: { "data-testid": "settings-tabs" },
     });
     for (const tab of tabs) {
-      tabBar.appendChild(
-        touchButton(
-          doc,
-          tab.label,
-          () => {
-            this.store.openModal({ kind: "settings", activeTab: tab.id });
-          },
-          {
-            className: activeTab === tab.id ? "btn tab-btn--active" : "btn",
-            attrs: { "data-settings-tab": tab.id },
-          },
-        ),
+      const btn = el(
+        doc,
+        "button",
+        {
+          className: activeTab === tab.id ? "btn tab-btn tab-btn--active" : "btn tab-btn",
+          attrs: { type: "button", "data-settings-tab": tab.id },
+        },
+        [svgSpan(doc, tab.icon), el(doc, "span", { text: tab.label })],
       );
+      btn.addEventListener("click", () => {
+        this.store.openModal({ kind: "settings", activeTab: tab.id });
+      });
+      tabBar.appendChild(btn);
     }
     card.appendChild(tabBar);
 
     const tabContext: SettingsTabContext = {
       store: this.store,
       clock: this.clock,
-      rerender: () => this.render(this.store.getState()),
+      rerender: () => {
+        this.forceRerender = true;
+        this.render(this.store.getState());
+      },
     };
     const generalTabContext: GeneralTabContext = {
       ...tabContext,
@@ -219,11 +258,32 @@ export class SettingsModalView {
 
     backdrop.appendChild(card);
     this.container.replaceChildren(backdrop);
+    if (prevScrollTop > 0) {
+      card.scrollTop = prevScrollTop;
+    }
+  }
+
+  private computeRenderKey(state: AppState, activeTab: SettingsTabId): string {
+    const base = `${activeTab}|${state.role ?? ""}|${state.errorBanner ?? ""}`;
+    if (activeTab === "browser") {
+      const favs = state.settings?.favorites ?? null;
+      return `${base}|${JSON.stringify(favs)}`;
+    }
+    if (activeTab === "general") {
+      const enc = state.health?.encoder;
+      const healthSig =
+        enc === undefined
+          ? "null"
+          : `${enc.backend}:${enc.captureResolution.width}x${enc.captureResolution.height}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
+      return `${base}|${JSON.stringify(state.settings?.stream ?? null)}|${healthSig}`;
+    }
+    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${JSON.stringify(state.metricsSummary)}`;
   }
 
   private async handleSaveGeneralSettings(draft: GeneralDraft): Promise<void> {
     if (draft.pin.length > 0 && !isValidPin(draft.pin)) {
       this.generalTabState.error = "PIN は 4〜8 桁の半角数字で入力してください";
+      this.forceRerender = true;
       this.render(this.store.getState());
       return;
     }
@@ -257,6 +317,7 @@ export class SettingsModalView {
     if (!ok) {
       this.generalTabState.error = this.store.getState().errorBanner ?? "設定の保存に失敗しました";
       this.toast(this.generalTabState.error, "error");
+      this.forceRerender = true;
       this.render(this.store.getState());
       return;
     }
@@ -264,6 +325,7 @@ export class SettingsModalView {
     draft.pin = "";
     this.generalTabState.statusMessage = "設定を保存しました";
     this.toast("設定を保存しました", "success");
+    this.forceRerender = true;
     this.render(this.store.getState());
   }
 

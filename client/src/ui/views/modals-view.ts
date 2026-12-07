@@ -2,6 +2,46 @@ import { AUTH_SECURITY_CONSTANTS, isValidPin } from "@tesroid/shared";
 import { type AppState, type AppStore, isPrimaryAuthorityRole } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { buildOnboardingGuideElement } from "../guide-content.js";
+import { ICONS, svgSpan } from "../icons.js";
+
+function closeIconButton(doc: Document, onClick: () => void, action = "close-modal"): HTMLElement {
+  const btn = el(
+    doc,
+    "button",
+    {
+      className: "btn modal-close-btn",
+      attrs: { type: "button", "aria-label": "閉じる", "data-action": action },
+    },
+    [svgSpan(doc, ICONS.close)],
+  );
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function powerActionButton(
+  doc: Document,
+  iconSvg: string,
+  label: string,
+  className: string,
+  action: string,
+  disabled: boolean,
+  onClick: () => void,
+): HTMLButtonElement {
+  const btn = el(
+    doc,
+    "button",
+    {
+      className: `btn power-action-btn ${className}`,
+      attrs: { type: "button", "data-action": action },
+    },
+    [svgSpan(doc, iconSvg), el(doc, "span", { text: label })],
+  );
+  if (disabled) {
+    btn.disabled = true;
+  }
+  btn.addEventListener("click", onClick);
+  return btn;
+}
 
 export class AppModalsView {
   private readonly store: AppStore;
@@ -9,6 +49,7 @@ export class AppModalsView {
   private reauthPinBuffer = "";
   private reauthError: string | null = null;
   private lastModalKind = "none";
+  private lastRenderKey: string | null = null;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
   constructor(store: AppStore) {
@@ -18,6 +59,7 @@ export class AppModalsView {
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
   mount(container: HTMLElement): void {
     this.container = container;
+    this.lastRenderKey = null;
     this.render(this.store.getState());
   }
 
@@ -26,6 +68,7 @@ export class AppModalsView {
     if (this.container !== null) {
       this.container.replaceChildren();
     }
+    this.lastRenderKey = null;
     this.container = null;
   }
 
@@ -42,7 +85,8 @@ export class AppModalsView {
         this.reauthError = null;
       }
       this.lastModalKind = modalKind;
-      if (modalKind === "none") {
+      this.lastRenderKey = null;
+      if (modalKind === "none" && this.container.children.length > 0) {
         this.container.replaceChildren();
       }
       return;
@@ -54,7 +98,19 @@ export class AppModalsView {
       this.reauthPinBuffer = modal.kind === "pin_reauth" ? (modal.initialPin ?? "") : "";
       this.reauthError = null;
     }
+    const sameModal = this.lastModalKind === modalKind;
     this.lastModalKind = modalKind;
+
+    // Skip DOM rebuild on unrelated 1s HUD telemetry ticks to preserve modal scroll & input state
+    const renderKey = this.computeRenderKey(state);
+    if (sameModal && renderKey === this.lastRenderKey) {
+      return;
+    }
+    this.lastRenderKey = renderKey;
+
+    const prevScrollTop = sameModal
+      ? ((this.container.querySelector(".modal-card") as HTMLElement | null)?.scrollTop ?? 0)
+      : 0;
 
     const doc = getDoc(this.container);
     const backdrop = el(doc, "div", {
@@ -67,8 +123,15 @@ export class AppModalsView {
       }
     });
 
+    const cardClass =
+      modalKind === "onboarding_guide"
+        ? "modal-card onboarding-card"
+        : modalKind === "power_control" || modalKind === "restart_confirm"
+          ? "modal-card power-modal-card"
+          : "modal-card";
+
     const card = el(doc, "section", {
-      className: "modal-card",
+      className: cardClass,
       attrs: { "data-testid": `modal-${modalKind}` },
     });
 
@@ -76,11 +139,11 @@ export class AppModalsView {
       case "onboarding_guide":
         card.appendChild(
           el(doc, "div", { className: "screen-topbar" }, [
-            el(doc, "strong", { text: "操作ガイド" }),
-            touchButton(doc, "閉じる", () => this.store.closeModal(), {
-              className: "btn",
-              attrs: { "data-action": "close-modal" },
-            }),
+            el(doc, "span", { className: "screen-topbar__title" }, [
+              svgSpan(doc, ICONS.help),
+              el(doc, "span", { text: "使い方・オンボーディングガイド" }),
+            ]),
+            closeIconButton(doc, () => this.store.closeModal()),
           ]),
         );
         card.appendChild(buildOnboardingGuideElement(doc));
@@ -90,53 +153,52 @@ export class AppModalsView {
         const isPrimary = isPrimaryAuthorityRole(state.role);
         card.appendChild(
           el(doc, "div", { className: "screen-topbar" }, [
-            el(doc, "strong", { text: "省電力 & リソース制御" }),
-            touchButton(doc, "閉じる", () => this.store.closeModal(), {
-              className: "btn",
-              attrs: { "data-action": "close-modal" },
-            }),
+            el(doc, "span", { className: "screen-topbar__title" }, [
+              svgSpan(doc, ICONS.power),
+              el(doc, "span", { text: "省電力 & リソース制御" }),
+            ]),
+            closeIconButton(doc, () => this.store.closeModal()),
           ]),
         );
         card.appendChild(
           el(doc, "p", {
+            className: "form-hint",
             text: "操作を選択してください（後席待機中および通常セカンダリでは停止・再起動は無効です）。",
           }),
         );
         card.appendChild(
-          el(doc, "div", { className: "form-field" }, [
-            touchButton(
+          el(doc, "div", { className: "power-actions-stack" }, [
+            powerActionButton(
               doc,
-              "ワンタップ停止",
+              ICONS.stop,
+              "ワンタップ停止（スリープ移行）",
+              "btn--danger",
+              "power-sleep",
+              !isPrimary,
               () => {
                 void this.store.sleepSystem();
               },
-              {
-                className: "btn btn--warn",
-                disabled: !isPrimary,
-                attrs: { "data-action": "power-sleep" },
-              },
             ),
-            touchButton(
+            powerActionButton(
               doc,
+              ICONS.refresh,
               "ブラウザ＆配信再起動",
+              "btn--secondary",
+              "power-restart-open",
+              !isPrimary,
               () => {
                 this.store.openModal({ kind: "restart_confirm" });
               },
-              {
-                className: "btn btn--primary",
-                disabled: !isPrimary,
-                attrs: { "data-action": "power-restart-open" },
-              },
             ),
-            touchButton(
+            powerActionButton(
               doc,
+              ICONS.close,
               "セッション切断",
+              "btn--secondary",
+              "power-disconnect",
+              false,
               () => {
                 this.store.disconnectExplicit();
-              },
-              {
-                className: "btn btn--danger",
-                attrs: { "data-action": "power-disconnect" },
               },
             ),
           ]),
@@ -147,18 +209,22 @@ export class AppModalsView {
       case "restart_confirm":
         card.appendChild(
           el(doc, "div", { className: "screen-topbar" }, [
-            el(doc, "strong", { text: "ブラウザ＆配信再起動の確認" }),
+            el(doc, "span", { className: "screen-topbar__title" }, [
+              svgSpan(doc, ICONS.alert),
+              el(doc, "span", { text: "ブラウザ＆配信再起動の確認" }),
+            ]),
           ]),
         );
         card.appendChild(
           el(doc, "p", {
+            className: "form-hint",
             text: "仮想ブラウザと映像・音声エンコーダを再起動します。よろしいですか？",
           }),
         );
         card.appendChild(
           el(doc, "div", { className: "row-actions" }, [
             touchButton(doc, "キャンセル", () => this.store.closeModal(), {
-              className: "btn",
+              className: "btn btn--secondary",
               attrs: { "data-action": "restart-cancel" },
             }),
             touchButton(
@@ -181,11 +247,11 @@ export class AppModalsView {
           state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
         card.appendChild(
           el(doc, "div", { className: "screen-topbar" }, [
-            el(doc, "strong", { text: "設定コンソール PIN 再認証" }),
-            touchButton(doc, "閉じる", () => this.store.closeModal(), {
-              className: "btn",
-              attrs: { "data-action": "close-modal" },
-            }),
+            el(doc, "span", { className: "screen-topbar__title" }, [
+              svgSpan(doc, ICONS.lock),
+              el(doc, "span", { text: "設定コンソール PIN 再認証" }),
+            ]),
+            closeIconButton(doc, () => this.store.closeModal()),
           ]),
         );
         card.appendChild(
@@ -207,11 +273,12 @@ export class AppModalsView {
         }
         card.appendChild(
           el(doc, "div", {
-            className: "pin-display",
+            className:
+              this.reauthPinBuffer.length > 0 ? "pin-display" : "pin-display pin-display--empty",
             text:
               this.reauthPinBuffer.length > 0
                 ? "●".repeat(this.reauthPinBuffer.length)
-                : "PIN を入力",
+                : "PINを入力",
             attrs: { "data-testid": "reauth-pin-display" },
           }),
         );
@@ -219,16 +286,33 @@ export class AppModalsView {
           className: "keypad-grid",
           attrs: { "data-testid": "reauth-keypad" },
         });
-        const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "クリア", "0", "⌫"];
-        for (const key of keys) {
+        const keys: readonly {
+          readonly value: string;
+          readonly label: string;
+          readonly cls: string;
+        }[] = [
+          { value: "1", label: "1", cls: "keypad-btn" },
+          { value: "2", label: "2", cls: "keypad-btn" },
+          { value: "3", label: "3", cls: "keypad-btn" },
+          { value: "4", label: "4", cls: "keypad-btn" },
+          { value: "5", label: "5", cls: "keypad-btn" },
+          { value: "6", label: "6", cls: "keypad-btn" },
+          { value: "7", label: "7", cls: "keypad-btn" },
+          { value: "8", label: "8", cls: "keypad-btn" },
+          { value: "9", label: "9", cls: "keypad-btn" },
+          { value: "クリア", label: "C", cls: "keypad-btn keypad-btn--clear" },
+          { value: "0", label: "0", cls: "keypad-btn" },
+          { value: "⌫", label: "⌫", cls: "keypad-btn keypad-btn--backspace" },
+        ];
+        for (const item of keys) {
           keypad.appendChild(
             touchButton(
               doc,
-              key,
+              item.label,
               () => {
-                this.handleReauthKey(key);
+                this.handleReauthKey(item.value);
               },
-              { className: "btn keypad-btn", attrs: { "data-reauth-key": key } },
+              { className: item.cls, attrs: { "data-reauth-key": item.value } },
             ),
           );
         }
@@ -236,7 +320,7 @@ export class AppModalsView {
         card.appendChild(
           el(doc, "div", { className: "row-actions" }, [
             touchButton(doc, "キャンセル", () => this.store.closeModal(), {
-              className: "btn",
+              className: "btn btn--secondary",
               attrs: { "data-action": "reauth-cancel" },
             }),
             touchButton(
@@ -255,6 +339,20 @@ export class AppModalsView {
 
     backdrop.appendChild(card);
     this.container.replaceChildren(backdrop);
+    if (prevScrollTop > 0) {
+      card.scrollTop = prevScrollTop;
+    }
+  }
+
+  private computeRenderKey(state: AppState): string {
+    const kind = state.activeModal.kind;
+    if (kind === "power_control") {
+      return `${kind}|${isPrimaryAuthorityRole(state.role) ? "1" : "0"}`;
+    }
+    if (kind === "pin_reauth") {
+      return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}`;
+    }
+    return kind;
   }
 
   private handleReauthKey(key: string): void {

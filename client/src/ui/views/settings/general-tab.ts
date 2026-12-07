@@ -12,7 +12,8 @@ import {
   type VideoPerformancePreset,
 } from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
-import { el, touchButton } from "../../dom.js";
+import { el } from "../../dom.js";
+import { ICONS, svgSpan } from "../../icons.js";
 import { pickerControl } from "../../touch-picker.js";
 import type { GeneralTabContext } from "./context.js";
 import { type GeneralDraft, parseAllowedFpsText } from "./draft.js";
@@ -102,13 +103,14 @@ export function renderGeneralTab(
   if (tab.statusMessage !== null) {
     root.appendChild(
       el(doc, "div", {
-        className: "warn-banner",
+        className: "success-banner",
         text: tab.statusMessage,
         attrs: { "data-testid": "settings-general-status" },
       }),
     );
   }
 
+  // Section 1: PIN Security
   const pinInput = el(doc, "input", {
     className: "form-input",
     attrs: {
@@ -123,12 +125,19 @@ export function renderGeneralTab(
     draft.pin = pinInput.value;
   });
   root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "新しい PIN コード（空欄で現在の PIN を維持）" }),
-      pinInput,
+    el(doc, "div", { className: "settings-section" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.lock),
+        el(doc, "span", { text: "セキュリティ (PIN 変更)" }),
+      ]),
+      el(doc, "div", { className: "form-field" }, [
+        el(doc, "label", { text: "新しい PIN コード（空欄で現在の PIN を維持）" }),
+        pinInput,
+      ]),
     ]),
   );
 
+  // Section 2: Display, Buffer & Audio
   const scaleControl = pickerControl(
     doc,
     "settings-display-scale",
@@ -153,12 +162,6 @@ export function renderGeneralTab(
           void ctx.store.saveSettings({ stream: { displayScale: value } });
         });
     },
-  );
-  root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "ブラウザ表示拡大率" }),
-      scaleControl,
-    ]),
   );
 
   const bufferControl = pickerControl(
@@ -186,12 +189,6 @@ export function renderGeneralTab(
         });
     },
   );
-  root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "先行バッファ深度" }),
-      bufferControl,
-    ]),
-  );
 
   const audioControl = pickerControl(
     doc,
@@ -218,43 +215,37 @@ export function renderGeneralTab(
         });
     },
   );
+
   root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "音声ビットレート" }),
-      audioControl,
+    el(doc, "div", { className: "settings-section" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.monitor),
+        el(doc, "span", { text: "表示・バッファ・音声" }),
+      ]),
+      el(doc, "div", { className: "form-field" }, [
+        el(doc, "label", { text: "ブラウザ表示拡大率" }),
+        scaleControl,
+      ]),
+      el(doc, "div", { className: "form-field" }, [
+        el(doc, "label", { text: "先行バッファ深度" }),
+        bufferControl,
+      ]),
+      el(doc, "div", { className: "form-field" }, [
+        el(doc, "label", { text: "音声ビットレート" }),
+        audioControl,
+      ]),
     ]),
   );
 
+  // Section 3: Server Video Performance
   const backendLabel = health === null ? "取得中..." : health.encoder.backend.toUpperCase();
   const resInfo =
     health !== null
       ? `キャプチャ ${health.encoder.captureResolution.width}x${health.encoder.captureResolution.height} → エンコード ${health.encoder.encodeResolution.width}x${health.encoder.encodeResolution.height}`
       : "エンコード解像度: 取得中";
-  root.appendChild(
-    el(
-      doc,
-      "div",
-      { className: "form-field", attrs: { "data-testid": "settings-encoder-health" } },
-      [
-        el(doc, "strong", { text: `サーバー映像パフォーマンス (${backendLabel})` }),
-        el(doc, "span", { text: `${resInfo}（プリセットに応じてエンコード寸法を縮小）` }),
-      ],
-    ),
-  );
-
-  if (health?.encoder.backend === "software") {
-    root.appendChild(
-      el(doc, "div", {
-        className: "warn-banner",
-        text: "ソフトウェアエンコード (libx264) で動作中です。CPU 負荷を抑えるため軽量プリセットを推奨します。",
-        attrs: { "data-testid": "settings-software-warning" },
-      }),
-    );
-  }
 
   const availablePresets: readonly VideoPerformancePreset[] =
     backend === "software" ? CPU_PERFORMANCE_PRESETS : GPU_PERFORMANCE_PRESETS;
-  // 選択中値はタップ時に再評価する（maxSize 入力等の非再描画変更で draft.preset が変わっても古い値を提示しない）。
   const currentPresetValue = (): VideoPerformancePreset =>
     isPresetCompatibleWithBackend(draft.preset, backend) ? draft.preset : "custom";
   const presetControl = pickerControl(
@@ -280,12 +271,6 @@ export function renderGeneralTab(
         });
     },
   );
-  root.appendChild(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "サーバー映像プリセット" }),
-      presetControl,
-    ]),
-  );
 
   const maxSizeInput = el(doc, "input", {
     className: "form-input",
@@ -300,7 +285,38 @@ export function renderGeneralTab(
     draft.preset = "custom";
     presetControl.textContent = PRESET_LABELS.custom;
   });
-  root.appendChild(
+
+  const videoSectionChildren: HTMLElement[] = [
+    el(doc, "div", { className: "settings-section__title" }, [
+      svgSpan(doc, ICONS.zap),
+      el(doc, "span", { text: "サーバー映像パフォーマンス" }),
+    ]),
+    el(
+      doc,
+      "div",
+      { className: "encoder-status-panel", attrs: { "data-testid": "settings-encoder-health" } },
+      [
+        el(doc, "strong", { text: `稼働バックエンド: ${backendLabel}` }),
+        el(doc, "span", { text: `${resInfo}（プリセットに応じてエンコード寸法を縮小）` }),
+      ],
+    ),
+  ];
+
+  if (health?.encoder.backend === "software") {
+    videoSectionChildren.push(
+      el(doc, "div", {
+        className: "warn-banner",
+        text: "ソフトウェアエンコード (libx264) で動作中です。CPU 負荷を抑えるため軽量プリセットを推奨します。",
+        attrs: { "data-testid": "settings-software-warning" },
+      }),
+    );
+  }
+
+  videoSectionChildren.push(
+    el(doc, "div", { className: "form-field" }, [
+      el(doc, "label", { text: "サーバー映像プリセット" }),
+      presetControl,
+    ]),
     el(doc, "div", { className: "form-field" }, [
       el(doc, "label", { text: "最大エンコード辺長（640〜1920 px、変更時 custom 切替）" }),
       maxSizeInput,
@@ -308,9 +324,9 @@ export function renderGeneralTab(
   );
 
   if (backend !== "vaapi") {
-    root.appendChild(
+    videoSectionChildren.push(
       el(doc, "div", {
-        className: "metric-label",
+        className: "form-hint",
         text:
           backend === "nvenc"
             ? "VAAPI 詳細設定は NVENC バックエンド使用中のため無効化されています。"
@@ -319,9 +335,12 @@ export function renderGeneralTab(
       }),
     );
   } else {
-    root.appendChild(renderVaapiDetails(doc, draft, ctx));
+    videoSectionChildren.push(renderVaapiDetails(doc, draft, ctx));
   }
 
+  root.appendChild(el(doc, "div", { className: "settings-section" }, videoSectionChildren));
+
+  // Section 4: Client Load Profile
   const profileControl = pickerControl(
     doc,
     "settings-client-profile",
@@ -361,17 +380,20 @@ export function renderGeneralTab(
       : ""
   }`;
 
-  root.appendChild(
+  const profileChildren: HTMLElement[] = [
+    el(doc, "div", { className: "settings-section__title" }, [
+      svgSpan(doc, ICONS.settings),
+      el(doc, "span", { text: "クライアント負荷プロファイル" }),
+    ]),
     el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "クライアント負荷プロファイル" }),
       profileControl,
       el(doc, "span", {
-        className: "metric-label",
+        className: "form-hint",
         text: previewText,
         attrs: { "data-testid": "settings-profile-preview" },
       }),
     ]),
-  );
+  ];
 
   if (draft.clientProfileActive === "custom") {
     const customScaleInput = el(doc, "input", {
@@ -395,7 +417,7 @@ export function renderGeneralTab(
       draft.customAllowedFpsText = customFpsInput.value;
     });
 
-    root.appendChild(
+    profileChildren.push(
       el(doc, "div", { className: "form-field" }, [
         el(doc, "label", { text: "カスタム負荷倍率（0.4〜1.0）" }),
         customScaleInput,
@@ -405,18 +427,21 @@ export function renderGeneralTab(
     );
   }
 
-  root.appendChild(
-    el(doc, "div", { className: "row-actions" }, [
-      touchButton(
-        doc,
-        "設定を保存",
-        () => {
-          void onSave(draft);
-        },
-        { className: "btn btn--primary", attrs: { "data-action": "settings-general-save" } },
-      ),
-    ]),
+  root.appendChild(el(doc, "div", { className: "settings-section" }, profileChildren));
+
+  const saveBtn = el(
+    doc,
+    "button",
+    {
+      className: "btn btn--primary",
+      attrs: { type: "button", "data-action": "settings-general-save" },
+    },
+    [svgSpan(doc, ICONS.check), el(doc, "span", { text: "設定を保存" })],
   );
+  saveBtn.addEventListener("click", () => {
+    void onSave(draft);
+  });
+  root.appendChild(saveBtn);
 
   return root;
 }

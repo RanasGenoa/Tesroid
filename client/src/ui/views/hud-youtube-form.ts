@@ -1,5 +1,6 @@
 import { buildYouTubeSearchUrl } from "../../state/index.js";
-import { el, touchButton } from "../dom.js";
+import { el } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
 
 export function buildYouTubeSearchForm(
@@ -25,21 +26,28 @@ export function buildYouTubeSearchForm(
     k.setYoutubeQueryDraft(input.value);
   });
 
-  const submitBtn = touchButton(
+  const submitBtn = el(
     doc,
-    "検索",
-    () => {
-      const targetUrl = buildYouTubeSearchUrl(k.youtubeQueryDraft());
-      if (targetUrl !== null) {
-        k.store.navigateToUrl(targetUrl);
-      }
-    },
+    "button",
     {
-      className: "hud-btn",
-      disabled,
-      attrs: { "data-action": "youtube-search-submit" },
+      className: "hud-btn hud-icon-btn",
+      attrs: {
+        type: "button",
+        "aria-label": "YouTube 検索",
+        "data-action": "youtube-search-submit",
+      },
     },
+    [svgSpan(doc, ICONS.search)],
   );
+  if (disabled) {
+    submitBtn.disabled = true;
+  }
+  submitBtn.addEventListener("click", () => {
+    const targetUrl = buildYouTubeSearchUrl(k.youtubeQueryDraft());
+    if (targetUrl !== null) {
+      k.store.navigateToUrl(targetUrl);
+    }
+  });
 
   form.appendChild(input);
   form.appendChild(submitBtn);
