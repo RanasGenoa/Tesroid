@@ -48,13 +48,18 @@ export function renderPerformanceSection(
 
   const availablePresets: readonly VideoPerformancePreset[] =
     backend === "software" ? CPU_PERFORMANCE_PRESETS : GPU_PERFORMANCE_PRESETS;
-  const currentPresetValue = (): VideoPerformancePreset =>
-    isPresetCompatibleWithBackend(draft.preset, backend) ? draft.preset : "custom";
+  const effectivePreset: VideoPerformancePreset = isPresetCompatibleWithBackend(
+    draft.preset,
+    backend,
+  )
+    ? draft.preset
+    : "custom";
+  const isCustomPreset = effectivePreset === "custom";
 
   const presetControl = pickerControl(
     doc,
     "settings-video-preset",
-    PRESET_LABELS[currentPresetValue()],
+    PRESET_LABELS[effectivePreset],
     () => {
       void ctx
         .openOptionPicker(
@@ -62,7 +67,7 @@ export function renderPerformanceSection(
           "settings-video-preset",
           "サーバー映像プリセット",
           availablePresets.map((p) => ({ label: PRESET_LABELS[p], value: p })),
-          currentPresetValue(),
+          effectivePreset,
         )
         .then((value) => {
           if (value === null) {
@@ -74,28 +79,30 @@ export function renderPerformanceSection(
     },
   );
 
-  const maxSizeInput = el(doc, "input", {
-    className: "form-input form-input--compact",
-    attrs: { type: "number", min: "640", max: "1920", "data-testid": "settings-max-size" },
-  });
-  maxSizeInput.value = String(draft.maxSize);
-  maxSizeInput.addEventListener("input", () => {
-    const parsed = Number(maxSizeInput.value);
-    if (Number.isFinite(parsed)) {
-      draft.maxSize = parsed;
-    }
-    draft.preset = "custom";
-    presetControl.textContent = PRESET_LABELS.custom;
-  });
-  maxSizeInput.addEventListener("change", () => {
-    const parsed = Number(maxSizeInput.value);
-    if (!Number.isFinite(parsed)) {
-      return;
-    }
-    draft.maxSize = parsed;
-    draft.preset = "custom";
-    void ctx.savePatch({ stream: { preset: "custom", maxSize: parsed } });
-  });
+  const profileControl = pickerControl(
+    doc,
+    "settings-client-profile",
+    PROFILE_LABELS[draft.clientProfileActive],
+    () => {
+      void ctx
+        .openOptionPicker(
+          doc,
+          "settings-client-profile",
+          "クライアント負荷プロファイル",
+          CLIENT_PROFILE_NAMES.map((name) => ({ label: PROFILE_LABELS[name], value: name })),
+          draft.clientProfileActive,
+        )
+        .then((value) => {
+          if (value === null) {
+            return;
+          }
+          draft.clientProfileActive = value;
+          void ctx.savePatch({
+            stream: { clientProfile: { active: value } },
+          });
+        });
+    },
+  );
 
   const children: HTMLElement[] = [
     el(doc, "div", { className: "settings-section__head" }, [
@@ -132,51 +139,57 @@ export function renderPerformanceSection(
         presetControl,
       ]),
       el(doc, "div", { className: "form-field form-field--compact" }, [
-        el(doc, "label", { text: "最大エンコード辺長 (640〜1920px)" }),
-        maxSizeInput,
+        el(doc, "label", { text: "クライアント負荷プロファイル" }),
+        profileControl,
       ]),
     ]),
   );
 
-  if (backend !== "vaapi") {
-    children.push(
-      el(doc, "div", {
-        className: "form-hint",
-        text:
-          backend === "nvenc"
-            ? "VAAPI 詳細設定は NVENC バックエンド使用中のため無効化されています。"
-            : "VAAPI 詳細設定はソフトウェア (CPU) バックエンド使用中のため無効化されています。",
-        attrs: { "data-testid": "settings-vaapi-disabled-reason" },
-      }),
-    );
-  } else {
-    children.push(renderVaapiDetails(doc, draft, ctx));
-  }
+  // サーバー映像の詳細設定（最大辺長・VAAPI 詳細）はカスタム選択時のみ表示する。
+  if (isCustomPreset) {
+    const maxSizeInput = el(doc, "input", {
+      className: "form-input form-input--compact",
+      attrs: { type: "number", min: "640", max: "1920", "data-testid": "settings-max-size" },
+    });
+    maxSizeInput.value = String(draft.maxSize);
+    maxSizeInput.addEventListener("input", () => {
+      const parsed = Number(maxSizeInput.value);
+      if (Number.isFinite(parsed)) {
+        draft.maxSize = parsed;
+      }
+    });
+    maxSizeInput.addEventListener("change", () => {
+      const parsed = Number(maxSizeInput.value);
+      if (!Number.isFinite(parsed)) {
+        return;
+      }
+      draft.maxSize = parsed;
+      draft.preset = "custom";
+      void ctx.savePatch({ stream: { preset: "custom", maxSize: parsed } });
+    });
 
-  const profileControl = pickerControl(
-    doc,
-    "settings-client-profile",
-    PROFILE_LABELS[draft.clientProfileActive],
-    () => {
-      void ctx
-        .openOptionPicker(
-          doc,
-          "settings-client-profile",
-          "クライアント負荷プロファイル",
-          CLIENT_PROFILE_NAMES.map((name) => ({ label: PROFILE_LABELS[name], value: name })),
-          draft.clientProfileActive,
-        )
-        .then((value) => {
-          if (value === null) {
-            return;
-          }
-          draft.clientProfileActive = value;
-          void ctx.savePatch({
-            stream: { clientProfile: { active: value } },
-          });
-        });
-    },
-  );
+    children.push(
+      el(doc, "div", { className: "form-field form-field--compact" }, [
+        el(doc, "label", { text: "最大エンコード辺長 (640〜1920px)" }),
+        maxSizeInput,
+      ]),
+    );
+
+    if (backend !== "vaapi") {
+      children.push(
+        el(doc, "div", {
+          className: "form-hint",
+          text:
+            backend === "nvenc"
+              ? "VAAPI 詳細設定は NVENC バックエンド使用中のため無効化されています。"
+              : "VAAPI 詳細設定はソフトウェア (CPU) バックエンド使用中のため無効化されています。",
+          attrs: { "data-testid": "settings-vaapi-disabled-reason" },
+        }),
+      );
+    } else {
+      children.push(renderVaapiDetails(doc, draft, ctx));
+    }
+  }
 
   const resolvedProfile = resolveClientProfile({
     active: draft.clientProfileActive,
@@ -185,22 +198,17 @@ export function renderPerformanceSection(
       allowedFps: parseAllowedFpsText(draft.customAllowedFpsText),
     },
   });
-  const previewText = `実効倍率: ${resolvedProfile.scale.toFixed(2)} / 許容 FPS: [${resolvedProfile.allowedFps.join(", ")}]${
+  const previewText = `負荷プレビュー: 実効倍率 ${resolvedProfile.scale.toFixed(2)} / 許容 FPS [${resolvedProfile.allowedFps.join(", ")}]${
     resolvedProfile.defaultBitrateBps !== null
-      ? ` / 基準: ${Math.round(resolvedProfile.defaultBitrateBps / 1_000)} kbps`
+      ? ` / 基準 ${Math.round(resolvedProfile.defaultBitrateBps / 1_000)} kbps`
       : ""
   }`;
-
   children.push(
-    el(doc, "div", { className: "form-field form-field--compact" }, [
-      el(doc, "label", { text: "クライアント負荷プロファイル" }),
-      profileControl,
-      el(doc, "span", {
-        className: "form-hint",
-        text: previewText,
-        attrs: { "data-testid": "settings-profile-preview" },
-      }),
-    ]),
+    el(doc, "span", {
+      className: "form-hint",
+      text: previewText,
+      attrs: { "data-testid": "settings-profile-preview" },
+    }),
   );
 
   if (draft.clientProfileActive === "custom") {
