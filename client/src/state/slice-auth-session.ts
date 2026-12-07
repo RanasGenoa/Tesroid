@@ -58,6 +58,7 @@ export class AuthSessionSlice {
 
     if (!status.isSetupCompleted) {
       this.ctx.dispatch({ type: "SET_ROUTE", route: "SETUP" });
+      void this.ctx.fetchHealth();
       return;
     }
 

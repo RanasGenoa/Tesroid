@@ -4,6 +4,19 @@ export const CLIENT_PROFILE_NAMES = ["standard", "lightweight", "custom"] as con
 
 export type ClientProfileName = (typeof CLIENT_PROFILE_NAMES)[number];
 
+export const SETUP_CLIENT_PROFILE_CHOICES = ["standard", "lightweight"] as const;
+
+export type SetupClientProfileChoice = (typeof SETUP_CLIENT_PROFILE_CHOICES)[number];
+
+export const SETUP_GPU_SERVER_PRESETS = ["high", "balanced", "low_power"] as const;
+export const SETUP_CPU_SERVER_PRESETS = ["cpu_balanced", "cpu_low_power"] as const;
+export const SETUP_SERVER_PRESETS = [
+  ...SETUP_GPU_SERVER_PRESETS,
+  ...SETUP_CPU_SERVER_PRESETS,
+] as const;
+
+export type SetupServerPreset = (typeof SETUP_SERVER_PRESETS)[number];
+
 export const SETUP_QUALITY_CHOICES = ["high", "standard", "lightweight"] as const;
 
 export type SetupQualityChoice = (typeof SETUP_QUALITY_CHOICES)[number];
@@ -68,6 +81,8 @@ export interface SetupRequestInput {
   readonly pin: string;
   readonly timezone?: string;
   readonly qualityPreset?: string;
+  readonly serverPreset?: SetupServerPreset;
+  readonly clientProfile?: SetupClientProfileChoice;
 }
 
 export interface SettingsUpdateInput {

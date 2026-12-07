@@ -1,21 +1,33 @@
 import type { EncoderBackend } from "../types/index.js";
 import { DEFAULT_TIMEZONE } from "./constants.js";
 import { validateFavorites } from "./favorites.js";
-import { parseSetupQualityChoice } from "./presets.js";
+import {
+  isPresetCompatibleWithBackend,
+  parseSetupClientProfile,
+  parseSetupQualityChoice,
+  parseSetupServerPreset,
+} from "./presets.js";
 import type {
   SettingsUpdateInput,
   SettingsValidationResult,
+  SetupClientProfileChoice,
   SetupQualityChoice,
+  SetupServerPreset,
 } from "./schema.js";
 import { isRecord } from "./validation-helpers.js";
 import { isValidPin, isValidTimezone } from "./validation-scalars.js";
 import { validateStreamUpdate } from "./validation-stream-update.js";
 
 // Spec: docs/specs/01-auth-security.md#2.3
-export function validateSetupRequest(input: unknown): SettingsValidationResult<{
+export function validateSetupRequest(
+  input: unknown,
+  backend?: EncoderBackend,
+): SettingsValidationResult<{
   readonly pin: string;
   readonly timezone: string;
   readonly qualityPreset: SetupQualityChoice | null;
+  readonly serverPreset: SetupServerPreset | null;
+  readonly clientProfile: SetupClientProfileChoice | null;
 }> {
   if (!isRecord(input)) {
     return {
@@ -69,12 +81,66 @@ export function validateSetupRequest(input: unknown): SettingsValidationResult<{
     qualityPreset = parsed;
   }
 
+  let serverPreset: SetupServerPreset | null = null;
+  if (input.serverPreset !== undefined) {
+    if (typeof input.serverPreset !== "string") {
+      return {
+        ok: false,
+        code: "INVALID_QUALITY_PRESET",
+        message: "serverPreset must be a string",
+        field: "serverPreset",
+      };
+    }
+    const parsed = parseSetupServerPreset(input.serverPreset);
+    if (parsed === null) {
+      return {
+        ok: false,
+        code: "INVALID_QUALITY_PRESET",
+        message: `Unknown serverPreset: ${input.serverPreset}`,
+        field: "serverPreset",
+      };
+    }
+    if (backend !== undefined && !isPresetCompatibleWithBackend(parsed, backend)) {
+      return {
+        ok: false,
+        code: "INVALID_PRESET_FOR_BACKEND",
+        message: `Preset "${parsed}" is incompatible with backend "${backend}"`,
+        field: "serverPreset",
+      };
+    }
+    serverPreset = parsed;
+  }
+
+  let clientProfile: SetupClientProfileChoice | null = null;
+  if (input.clientProfile !== undefined) {
+    if (typeof input.clientProfile !== "string") {
+      return {
+        ok: false,
+        code: "INVALID_CLIENT_PROFILE",
+        message: "clientProfile must be a string",
+        field: "clientProfile",
+      };
+    }
+    const parsed = parseSetupClientProfile(input.clientProfile);
+    if (parsed === null) {
+      return {
+        ok: false,
+        code: "INVALID_CLIENT_PROFILE",
+        message: `Unknown clientProfile: ${input.clientProfile}`,
+        field: "clientProfile",
+      };
+    }
+    clientProfile = parsed;
+  }
+
   return {
     ok: true,
     value: {
       pin: input.pin,
       timezone,
       qualityPreset,
+      serverPreset,
+      clientProfile,
     },
   };
 }
