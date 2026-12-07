@@ -93,10 +93,11 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     });
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.2
+  // Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/05-encoder-gpu.md#2.2
   async initialize(): Promise<void> {
     await this.deps.auth.assertNotLockedAtStartup();
     await this.deps.settings.load();
+    await this.deps.encoder.detectBackend().catch(() => undefined);
     await this.deps.telemetry.initialize();
     this.deps.auth.startTokenSweep();
     this.stats.start();
