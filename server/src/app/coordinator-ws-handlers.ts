@@ -340,6 +340,18 @@ export class WsHandlers {
         }),
       );
 
+      // 既に開いているページの URL/タイトルを認証直後に同期し、YouTube 検索ボタンやお気に入り追加へ即時反映する。
+      const currentPage = this.deps.browser.getCurrentPageInfo();
+      if (currentPage.url !== null) {
+        outcome.session.transport.sendBinary(
+          encodeServerControlFrame({
+            type: "PAGE_INFO",
+            url: currentPage.url,
+            title: currentPage.title ?? "",
+          }),
+        );
+      }
+
       if (outcome.session.role !== "SECONDARY_STANDBY") {
         const lastAckPtsUs = preserveBufferHold
           ? this.deps.session.getPrimaryConfirmedPtsUs(activeEpoch)
