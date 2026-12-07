@@ -20,7 +20,7 @@ function isValidMediaChannel(channel: number): channel is MediaChannel {
   return channel === CHANNEL_ID.VIDEO || channel === CHANNEL_ID.AUDIO;
 }
 
-function isValidEpoch(epoch: number): boolean {
+export function isValidStreamEpoch(epoch: number): boolean {
   return Number.isInteger(epoch) && epoch >= STREAM_EPOCH_INITIAL && epoch <= MAX_UINT32;
 }
 
@@ -82,7 +82,11 @@ export function decodeMediaFrame(buffer: Uint8Array): MediaFrame {
 
 // Spec: docs/specs/03-streaming-transport.md#2.1
 export function isCurrentStreamEpoch(packetEpoch: StreamEpoch, activeEpoch: StreamEpoch): boolean {
-  return isValidEpoch(packetEpoch) && isValidEpoch(activeEpoch) && packetEpoch === activeEpoch;
+  return (
+    isValidStreamEpoch(packetEpoch) &&
+    isValidStreamEpoch(activeEpoch) &&
+    packetEpoch === activeEpoch
+  );
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.1

@@ -1,7 +1,7 @@
 // デコーダ構成サブモデル（docs/domain/client-media.md §7 裁定 1: ライフサイクルと直交する独立管理）。
 // `configured` / `decoderGen` / `activeEpoch` / デコーダインスタンスのみを保持し、
 // 出力ゲート通過済みの PCM chunk をスケジューラへ受け渡す。
-import { STREAM_EPOCH_INITIAL } from "@tesroid/shared";
+import { isValidStreamEpoch, STREAM_EPOCH_INITIAL } from "@tesroid/shared";
 import { extractStereoPcm, safeCloseAudioData, safeCloseAudioDecoder } from "./audio-pcm-utils.js";
 import type { QueuedPcmChunk } from "./audio-playback-scheduler.js";
 import { AUDIO_PLAYER_CONSTANTS } from "./audio-player-constants.js";
@@ -51,11 +51,15 @@ export class AudioDecoderSubsystem {
     );
   }
 
-  /** epoch 前進（後方 epoch では forward のみ。`resetForNewEpoch` と同一の前進規則）。 */
-  resetForNewEpoch(newStreamEpoch: number): void {
+  /** epoch 更新（通常は前方のみ。rebaseline 時のみ認証済み新サーバー世代へ下向き再設定を許可）。 */
+  resetForNewEpoch(newStreamEpoch: number, options?: { readonly rebaseline?: boolean }): void {
     this.decoderGen += 1;
     this.configureInFlightEpoch = null;
-    if (newStreamEpoch >= this.activeEpoch) {
+    const rebaseline = options?.rebaseline === true && isValidStreamEpoch(newStreamEpoch);
+    if (rebaseline) {
+      this.activeEpoch = newStreamEpoch;
+      this.lastOpusHead = null;
+    } else if (newStreamEpoch >= this.activeEpoch) {
       this.activeEpoch = newStreamEpoch;
     }
     safeCloseAudioDecoder(this.decoder);

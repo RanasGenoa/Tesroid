@@ -60,7 +60,7 @@ export interface PlaybackRuntimeKernel {
   targetBufferMs(): number;
   setStreamingState(state: StreamingState): void;
   syncStreamingStateEpoch(newStreamEpoch: number): void;
-  resetPipelinesForEpoch(newStreamEpoch: number): void;
+  resetPipelinesForEpoch(newStreamEpoch: number, options?: { readonly rebaseline?: boolean }): void;
   applyEpochReset(newStreamEpoch: number): void;
   lastRenderedAtMsValue(): number | null;
   lastRenderedPtsUsValue(): number | null;

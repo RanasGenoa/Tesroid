@@ -1,6 +1,6 @@
 import {
   CHANNEL_ID,
-  MAX_UINT32,
+  isValidStreamEpoch,
   type MediaFrame,
   STREAM_EPOCH_INITIAL,
   VIDEO_FLAG,
@@ -10,10 +10,6 @@ export interface EpochGateDecision {
   readonly accept: boolean;
   readonly epochChanged: boolean;
   readonly waitingForKeyframe: boolean;
-}
-
-function isValidStreamEpoch(epoch: number): boolean {
-  return Number.isInteger(epoch) && epoch >= STREAM_EPOCH_INITIAL && epoch <= MAX_UINT32;
 }
 
 export class StreamEpochGate {
@@ -27,7 +23,16 @@ export class StreamEpochGate {
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
   advanceToEpoch(newEpoch: number): void {
-    if (!isValidStreamEpoch(newEpoch) || newEpoch < this.activeEpoch) {
+    this.applyEpoch(newEpoch, false);
+  }
+
+  // Spec: docs/specs/04-client-playback-avsync.md#2.1 (AC-41: 認証確立時のサーバー基準世代への強制再設定)
+  rebaselineToEpoch(newEpoch: number): void {
+    this.applyEpoch(newEpoch, true);
+  }
+
+  private applyEpoch(newEpoch: number, allowRewind: boolean): void {
+    if (!isValidStreamEpoch(newEpoch) || (!allowRewind && newEpoch < this.activeEpoch)) {
       return;
     }
     this.activeEpoch = newEpoch;
