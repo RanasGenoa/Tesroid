@@ -90,7 +90,9 @@ export class OggOpusParser {
     while (offset < len) {
       const captureOffset = findOggCapture(buf, offset);
       if (captureOffset < 0) {
-        offset = len > 3 ? len - 3 : offset;
+        if (len - offset > 3) {
+          offset = len - 3;
+        }
         break;
       }
 

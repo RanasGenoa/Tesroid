@@ -24,7 +24,7 @@ export interface CatchupPacerDeps {
 // headIndex による O(1) デキューと上限超過時のみの trim 評価で配列シフト負荷を排除する。
 export class CatchupPacer {
   private readonly clock: Clock;
-  private queue: BufferedMediaEntry[] = [];
+  private queue: (BufferedMediaEntry | undefined)[] = [];
   private headIndex = 0;
   private active = false;
   private targetBufferMs = 0;
@@ -158,7 +158,11 @@ export class CatchupPacer {
   }
 
   private advanceHead(count: number): void {
-    this.headIndex = Math.min(this.queue.length, this.headIndex + count);
+    const end = Math.min(this.queue.length, this.headIndex + count);
+    for (let i = this.headIndex; i < end; i += 1) {
+      this.queue[i] = undefined;
+    }
+    this.headIndex = end;
     if (this.headIndex >= this.queue.length) {
       this.queue = [];
       this.headIndex = 0;
@@ -256,7 +260,9 @@ export class CatchupPacer {
       return;
     }
 
-    const activeView = this.headIndex === 0 ? this.queue : this.queue.slice(this.headIndex);
+    const activeView = (
+      this.headIndex === 0 ? this.queue : this.queue.slice(this.headIndex)
+    ) as readonly BufferedMediaEntry[];
     const dropCount = calculateCatchupBacklogTrimCount(activeView, this.targetBufferMs);
     if (dropCount === 0) {
       return;

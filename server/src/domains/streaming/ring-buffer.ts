@@ -22,7 +22,7 @@ export class MediaRingBuffer {
   private readonly maxSeconds: number;
   private readonly maxBytes: number;
   private readonly maxDurationUs: bigint;
-  private entries: BufferedMediaEntry[] = [];
+  private entries: (BufferedMediaEntry | undefined)[] = [];
   private headIndex = 0;
   private totalBytes = 0;
   private oldestMediaPtsUs: bigint | null = null;
@@ -110,13 +110,13 @@ export class MediaRingBuffer {
       return [];
     }
     if (bestKeyframeIndex !== -1) {
-      return this.entries.slice(bestKeyframeIndex);
+      return this.entries.slice(bestKeyframeIndex) as BufferedMediaEntry[];
     }
 
     const firstKeyframe = this.entries[firstKeyframeIndex];
     const maxLookbackUs = BigInt(Math.max(0, Math.round(maxLookbackMs))) * 1_000n;
     if (firstKeyframe !== undefined && firstKeyframe.ptsUs - targetPtsUs <= maxLookbackUs) {
-      return this.entries.slice(firstKeyframeIndex);
+      return this.entries.slice(firstKeyframeIndex) as BufferedMediaEntry[];
     }
     return [];
   }
@@ -234,6 +234,7 @@ export class MediaRingBuffer {
     const end = Math.min(this.entries.length, this.headIndex + count);
     for (let i = this.headIndex; i < end; i += 1) {
       const entry = this.entries[i];
+      this.entries[i] = undefined;
       if (entry === undefined) {
         continue;
       }
