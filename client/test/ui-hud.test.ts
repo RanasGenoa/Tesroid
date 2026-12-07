@@ -334,7 +334,7 @@ describe("仕様 04 AC-18 トランスポート再接続検知の結線", () => 
 });
 
 describe("仕様 07 AC-13 定期テレメトリ更新時の HUD 入力欄フォーカス・DOM 保持", () => {
-  it("仕様 07 AC-02 付則: PONG / FPS テレメトリ更新が発生しても仮想キーボードドロワーと YouTube 検索の <input> DOM ノードが再構築されない", async () => {
+  it("仕様 07 AC-13: PONG / FPS テレメトリ更新が発生しても仮想キーボードドロワーと YouTube 検索ドロワーの <input> DOM ノードが再構築されない", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -347,9 +347,7 @@ describe("仕様 07 AC-13 定期テレメトリ更新時の HUD 入力欄フォ�
     });
     h.hudRoot.querySelector('[data-action="toggle-keyboard"]')?.click();
     const kbInputBefore = h.hudRoot.querySelector('[data-testid="virtual-keyboard-input"]');
-    const ytInputBefore = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]');
     expect(kbInputBefore).not.toBeNull();
-    expect(ytInputBefore).not.toBeNull();
 
     h.transport.triggerControl({
       type: "PONG",
@@ -366,12 +364,169 @@ describe("仕様 07 AC-13 定期テレメトリ更新時の HUD 入力欄フォ�
     h.playback.stats = { ...h.playback.stats, renderedFps: 59 };
     h.store.syncPlaybackHudMetrics();
 
-    const kbInputAfter = h.hudRoot.querySelector('[data-testid="virtual-keyboard-input"]');
-    const ytInputAfter = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]');
-    expect(kbInputAfter).toBe(kbInputBefore);
-    expect(ytInputAfter).toBe(ytInputBefore);
+    expect(h.hudRoot.querySelector('[data-testid="virtual-keyboard-input"]')).toBe(kbInputBefore);
     expect(h.hudRoot.querySelector('[data-testid="hud-rtt-text"]')?.textContent).toBe("32ms");
     expect(h.hudRoot.querySelector('[data-testid="hud-fps-badge"]')?.textContent).toBe("59 FPS");
+
+    // YouTube 検索ドロワーも 1 秒周期のテレメトリ更新で再構築されない。
+    h.hudRoot.querySelector('[data-action="toggle-youtube-search"]')?.click();
+    const ytInputBefore = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]');
+    expect(ytInputBefore).not.toBeNull();
+    h.playback.stats = { ...h.playback.stats, renderedFps: 60 };
+    h.store.syncPlaybackHudMetrics();
+    expect(h.hudRoot.querySelector('[data-testid="hud-youtube-input"]')).toBe(ytInputBefore);
+
+    h.dispose();
+  });
+});
+
+describe("仕様 07 AC-14 HUD 要素位置の固定と 2 段 Local/Server バッファ表示", () => {
+  it("仕様 07 AC-14: テレメトリ各スロットと品質トグルが固定幅 CSS で定義され、BUF / HOLD 時に 2 段 Local/Server 表記と各上限に応じた 5:5 の 2 色ゲージを描画する", async () => {
+    const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
+    expect(css).toContain(".hud-rtt-badge {\n  width:");
+    expect(css).toContain(".hud-fps-badge {\n  width:");
+    expect(css).toContain(".hud-fps-toggle {\n  width:");
+    expect(css).toContain(".hud-bitrate-toggle {\n  width:");
+    expect(css).toMatch(/\.hud-live-btn\s*\{[^}]*width:\s*\d+px/s);
+    expect(css).toMatch(/\.hud-live-gauge\s*\{[^}]*grid-template-columns:\s*1fr 1fr/s);
+
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    // BUF 状態: 既定 targetBufferMs=10_000 に対して Local 8.0s は 80%、Server 4.2s は上限 10s に対して 42%
+    h.store.dispatch({
+      type: "UPDATE_HUD_TELEMETRY",
+      patch: {
+        modeBadge: "BUF",
+        localBufferedMs: 8_000,
+        serverBufferedMs: 4_200,
+      },
+    });
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-main"]')?.textContent).toBe("BUF 12.2s");
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
+      "Loc 8.0s",
+    );
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
+      "Srv 4.2s",
+    );
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-gauge"]')).not.toBeNull();
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__local") as HTMLElement | null)?.style.width,
+    ).toBe("80%");
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__server") as HTMLElement | null)?.style.width,
+    ).toBe("42%");
+
+    // targetBufferMs を 20_000 へ変更すると、同じ 8.0s でも Local ゲージ比率が 40% へ即時追従する
+    const currentSettings = h.store.getState().settings;
+    if (currentSettings !== null) {
+      h.store.dispatch({
+        type: "SET_SETTINGS",
+        settings: {
+          ...currentSettings,
+          stream: { ...currentSettings.stream, targetBufferMs: 20_000 },
+        },
+      });
+    }
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__local") as HTMLElement | null)?.style.width,
+    ).toBe("40%");
+
+    // HOLD 状態: 上段に HOLD 合計秒数、下段に Loc / Srv、下端に 2 色ゲージ
+    h.store.dispatch({
+      type: "UPDATE_HUD_TELEMETRY",
+      patch: {
+        modeBadge: "HOLD",
+        localBufferedMs: 28_400,
+        serverBufferedMs: 10_000,
+      },
+    });
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-main"]')?.textContent).toBe(
+      "HOLD 38.4s",
+    );
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
+      "Loc 28.4s",
+    );
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
+      "Srv 10.0s",
+    );
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-gauge"]')).not.toBeNull();
+
+    // LIVE 状態（遅延あり）: 上段 LIVE、下段 +287ms、ゲージなし
+    h.store.dispatch({
+      type: "UPDATE_HUD_TELEMETRY",
+      patch: {
+        modeBadge: "LIVE",
+        localBufferedMs: 0,
+        serverBufferedMs: 0,
+        liveLatencyOffsetMs: 287,
+      },
+    });
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-main"]')?.textContent).toBe("LIVE");
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toBe("+287ms");
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-gauge"]')).toBeNull();
+
+    h.dispose();
+  });
+});
+
+describe("仕様 07 AC-15 YouTube 検索アイコンボタンと下方向オーバーレイドロワー", () => {
+  it("仕様 07 AC-15: YouTube 閲覧時のみ検索アイコンボタンを表示し、タップで 3 者相互排他の下方向オーバーレイドロワーを開いて検索遷移でき、非 YouTube 遷移時は自動閉鎖する", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    // 非 YouTube ページでは非表示
+    expect(h.hudRoot.querySelector('[data-testid="hud-youtube-search"]')).toBeNull();
+
+    // YouTube ページ遷移でアイコンボタンが出現し、タップでドロワー展開＋同期フォーカス
+    h.transport.triggerControl({
+      type: "PAGE_INFO",
+      url: "https://www.youtube.com/watch?v=abc",
+      title: "YT",
+    });
+    const ytBtn = h.hudRoot.querySelector('[data-action="toggle-youtube-search"]');
+    expect(ytBtn).not.toBeNull();
+
+    // キーボードドロワーを開いた状態から YouTube 検索ドロワーへ切替（相互排他）
+    h.hudRoot.querySelector('[data-action="toggle-keyboard"]')?.click();
+    expect(h.store.getState().hud.drawer).toBe("keyboard");
+
+    ytBtn?.click();
+    expect(h.store.getState().hud.drawer).toBe("youtube_search");
+    expect(h.hudRoot.querySelector('[data-testid="drawer-keyboard"]')).toBeNull();
+    expect(h.hudRoot.querySelector('[data-testid="drawer-youtube-search"]')).not.toBeNull();
+
+    const ytInput = h.hudRoot.querySelector('[data-testid="hud-youtube-input"]') as
+      | (HTMLInputElement & { dispatchEvent: (e: Event) => boolean })
+      | null;
+    expect(ytInput).not.toBeNull();
+    expect(ytInput?.style.userSelect).toBe("text");
+    expect(h.doc.activeElement).toBe(ytInput);
+
+    // 検索語を入力して送信すると YouTube 検索 URL へ遷移しドロワーが閉じる
+    if (ytInput !== null) {
+      ytInput.value = "tesla model 3";
+      ytInput.dispatchEvent({ type: "input" } as Event);
+    }
+    h.hudRoot.querySelector('[data-action="youtube-search-submit"]')?.click();
+    expect(h.store.getState().hud.drawer).toBe("none");
+    expect(h.hudRoot.querySelector('[data-testid="drawer-youtube-search"]')).toBeNull();
+
+    // 再度ドロワーを開いた状態で非 YouTube ページへ遷移するとボタン非表示かつドロワー自動閉鎖
+    h.hudRoot.querySelector('[data-action="toggle-youtube-search"]')?.click();
+    expect(h.store.getState().hud.drawer).toBe("youtube_search");
+    h.transport.triggerControl({
+      type: "PAGE_INFO",
+      url: "https://example.com/",
+      title: "Other",
+    });
+    expect(h.store.getState().hud.drawer).toBe("none");
+    expect(h.hudRoot.querySelector('[data-testid="hud-youtube-search"]')).toBeNull();
+    expect(h.hudRoot.querySelector('[data-testid="drawer-youtube-search"]')).toBeNull();
 
     h.dispose();
   });

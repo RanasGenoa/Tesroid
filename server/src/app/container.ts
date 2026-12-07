@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AlignedDimensions } from "@tesroid/shared";
+import { type AlignedDimensions, encodeServerControlFrame } from "@tesroid/shared";
 import {
   AuthService,
   BcryptPasswordHasher,
@@ -120,6 +120,7 @@ export function createAppContainer(
     processExit,
   });
 
+  let sessionRef: SessionServicePort | undefined;
   const pulseSocketPath = PULSE_SOCKET_PATH;
   const cdp = overrides?.cdp ?? new NodeCdpClient();
   const browser =
@@ -138,6 +139,19 @@ export function createAppContainer(
         pulseSocketPath,
         cdpPort: DEFAULT_CDP_PORT,
         viewport: DEFAULT_BROWSER_VIEWPORT,
+      },
+      onPageInfoChanged: (info) => {
+        if (info.url === null) {
+          return;
+        }
+        const frame = encodeServerControlFrame({
+          type: "PAGE_INFO",
+          url: info.url,
+          title: info.title ?? "",
+        });
+        for (const client of sessionRef?.getAllSessions() ?? []) {
+          client.transport.sendBinary(frame);
+        }
       },
     });
 
@@ -165,7 +179,6 @@ export function createAppContainer(
       logDir: env.telemetryLogDir,
     });
 
-  let sessionRef: SessionServicePort | undefined;
   const shutdownHandler: LockoutShutdownHandler = overrides?.lockoutShutdownHandler ?? {
     onLockoutTriggered: async () => {
       sessionRef?.closeAllWithPolicyViolation("Security lockout triggered");
