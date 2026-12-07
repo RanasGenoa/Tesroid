@@ -41,10 +41,11 @@ export function createBrowserAudioDecoderFactory(): AudioDecoderFactory {
           decoder.configure(config);
         },
         decode(payload, timestampUs) {
+          // Spec 04 §3: EncodedAudioChunk が内部コピーするため冗長な Uint8Array 複製を行わない。
           const chunk = new EncodedAudioChunk({
             type: "key",
             timestamp: timestampUs,
-            data: new Uint8Array(payload),
+            data: payload,
           });
           decoder.decode(chunk);
         },

@@ -76,7 +76,8 @@ export function decodeMediaFrame(buffer: Uint8Array): MediaFrame {
     flags: view.getUint8(1),
     streamEpoch: view.getUint32(2, false),
     ptsUs: view.getBigInt64(6, false),
-    payload: buffer.slice(FRAME_SIZE.MEDIA_HEADER_BYTES),
+    // Spec 03 §3 / AC-30: WS 受信 ArrayBuffer は独立所有のため subarray でゼロコピービューを返す。
+    payload: buffer.subarray(FRAME_SIZE.MEDIA_HEADER_BYTES),
   };
 }
 

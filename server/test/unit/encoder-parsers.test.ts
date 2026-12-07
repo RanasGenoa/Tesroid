@@ -871,4 +871,24 @@ describe("server/domains/encoder (Spec 05)", () => {
       await service.stopAll();
     });
   });
+
+  it("OggOpusParser: ページ消費後に残余が1〜2バイトでも既消費末尾へ巻き戻らず偽のOggS同期を起こさない", () => {
+    const parser = new OggOpusParser();
+    const page1Payload = new Uint8Array([0xfc, 0x01, 0x4f]); // 末尾が 'O' (0x4f)
+    const fakePayload = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+    const page2Payload = new Uint8Array([0xfc, 0x02, 0x03]);
+
+    // chunk1: 正常な Page1（末尾 0x4f）＋ 残余2バイト "gg" (0x67, 0x67)
+    const chunk1 = concatArrays(buildOggPage([page1Payload]), new Uint8Array([0x67, 0x67]));
+    const first = parser.push(chunk1);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.data).toEqual(page1Payload);
+
+    // chunk2: 偽 Ogg ページの 'S' 以降（巻き戻しがあると 0x4f + "gg" + これで偽ページが完成する）＋ 正常な Page2
+    const fakeTail = buildOggPage([fakePayload]).subarray(3);
+    const chunk2 = concatArrays(fakeTail, buildOggPage([page2Payload]));
+    const second = parser.push(chunk2);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.data).toEqual(page2Payload);
+  });
 });

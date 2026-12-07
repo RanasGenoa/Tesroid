@@ -61,10 +61,11 @@ function createBrowserVideoDecoderFactory(): VideoDecoderFactory {
           decoder.configure(config);
         },
         decode(payload, timestampUs, isKeyframe) {
+          // Spec 04 §3: EncodedVideoChunk が内部コピーするため冗長な Uint8Array 複製を行わない。
           const chunk = new EncodedVideoChunk({
             type: isKeyframe ? "key" : "delta",
             timestamp: timestampUs,
-            data: new Uint8Array(payload),
+            data: payload,
           });
           decoder.decode(chunk);
         },
