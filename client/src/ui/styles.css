@@ -1054,8 +1054,24 @@ textarea {
 
 .hud-rtt-badge {
   width: 84px;
-  justify-content: flex-start;
+  height: 32px;
+  padding: 1px 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.05;
   overflow: hidden;
+}
+
+.hud-rtt-row {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.05;
 }
 
 .hud-rtt-text {
@@ -1064,9 +1080,14 @@ textarea {
 }
 
 .hud-fps-badge {
-  width: 56px;
-  justify-content: flex-end;
+  width: 100%;
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.05;
+  text-align: left;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 4段階シグナルメーター・状態ドット */
@@ -1074,7 +1095,7 @@ textarea {
   display: inline-flex;
   align-items: flex-end;
   gap: 1.5px;
-  height: 12px;
+  height: 10px;
   flex-shrink: 0;
 }
 
@@ -1085,16 +1106,16 @@ textarea {
 }
 
 .signal-bar--1 {
-  height: 3px;
+  height: 2.5px;
 }
 .signal-bar--2 {
-  height: 6px;
+  height: 5px;
 }
 .signal-bar--3 {
-  height: 9px;
+  height: 7.5px;
 }
 .signal-bar--4 {
-  height: 12px;
+  height: 10px;
 }
 
 .signal--good .signal-bar.is-active {

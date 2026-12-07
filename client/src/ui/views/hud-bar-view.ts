@@ -551,22 +551,9 @@ export class HudBarView {
     isPrimary: boolean,
     targetFps: number,
   ): void {
-    const fpsText = state.hud.isStaticScreen
-      ? "静止中"
-      : `${Math.round(state.hud.renderedFps)} FPS`;
-    const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
     cluster.replaceChildren(
-      buildSignalBadge(doc, state),
+      buildSignalBadge(doc, state, targetFps),
       this.buildModeStatusButton(doc, state, isPrimary),
-      el(doc, "span", {
-        className: state.hud.isStaticScreen
-          ? "hud-badge hud-fps-badge"
-          : fpsHealthy
-            ? "hud-badge hud-fps-badge fps--ok"
-            : "hud-badge hud-fps-badge fps--warn",
-        text: fpsText,
-        attrs: { "data-testid": "hud-fps-badge" },
-      }),
     );
   }
 
