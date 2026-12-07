@@ -1,5 +1,6 @@
 import {
   calculateVideoFeedDepthLimit,
+  isValidStreamEpoch,
   STREAM_EPOCH_INITIAL,
   VIDEO_FEED_DEPTH_CONSTANTS,
 } from "@tesroid/shared";
@@ -256,13 +257,14 @@ export class VideoDecoderPipeline {
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
-  reset(newStreamEpoch: number): void {
+  reset(newStreamEpoch: number, options?: { readonly rebaseline?: boolean }): void {
     this.cancelRecoveryTimer();
     this.resetSequence += 1;
     this.decoderGen += 1;
     this.pendingKeyFlags.clear();
     this.outstandingFeeds = 0;
-    if (newStreamEpoch > this.activeEpoch) {
+    const rebaseline = options?.rebaseline === true && isValidStreamEpoch(newStreamEpoch);
+    if (rebaseline || newStreamEpoch > this.activeEpoch) {
       this.activeEpoch = newStreamEpoch;
       this.lastConfigBytes = null;
     } else if (newStreamEpoch === this.activeEpoch) {

@@ -1,7 +1,6 @@
 import {
   assertNever,
-  MAX_UINT32,
-  STREAM_EPOCH_INITIAL,
+  isValidStreamEpoch,
   type StreamingEffect,
   type StreamingEvent,
   selectQueueKind,
@@ -56,9 +55,7 @@ export function dispatchStreamingEvent(k: PlaybackRuntimeKernel, event: Streamin
 export function resetForNewEpoch(k: PlaybackRuntimeKernel, newStreamEpoch: number): void {
   if (
     k.isDisposed() ||
-    !Number.isInteger(newStreamEpoch) ||
-    newStreamEpoch < STREAM_EPOCH_INITIAL ||
-    newStreamEpoch > MAX_UINT32 ||
+    !isValidStreamEpoch(newStreamEpoch) ||
     newStreamEpoch < k.epochGate().getActiveEpoch()
   ) {
     return;
@@ -71,6 +68,20 @@ export function resetForNewEpoch(k: PlaybackRuntimeKernel, newStreamEpoch: numbe
   }
 
   dispatchStreamingEvent(k, { type: "STREAM_RESET", newStreamEpoch });
+}
+
+// Spec: docs/specs/04-client-playback-avsync.md#2.1 (AC-41: サーバー再起動跨ぎ等の認証確立時リベースライン)
+export function rebaselineEpoch(k: PlaybackRuntimeKernel, newStreamEpoch: number): void {
+  if (k.isDisposed() || !isValidStreamEpoch(newStreamEpoch)) {
+    return;
+  }
+  cancelInteractionTimer(k);
+  k.setStreamingState({
+    ...k.currentStreamingState(),
+    streamEpoch: newStreamEpoch,
+  });
+  k.epochGate().rebaselineToEpoch(newStreamEpoch);
+  k.resetPipelinesForEpoch(newStreamEpoch, { rebaseline: true });
 }
 
 function executeStreamingEffect(k: PlaybackRuntimeKernel, effect: StreamingEffect): void {

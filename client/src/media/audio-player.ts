@@ -257,8 +257,8 @@ export class AudioPlayerPipeline {
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.2
-  resetForNewEpoch(newStreamEpoch: number): void {
-    this.decoder.resetForNewEpoch(newStreamEpoch);
+  resetForNewEpoch(newStreamEpoch: number, options?: { readonly rebaseline?: boolean }): void {
+    this.decoder.resetForNewEpoch(newStreamEpoch, options);
     this.videoProgressPtsUs = null;
     this.scheduler.clear();
   }

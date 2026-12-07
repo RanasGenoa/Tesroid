@@ -182,6 +182,7 @@ export interface PlaybackControllerPort {
   setAudioEnabled(enabled: boolean): void;
   unlockAudioOnGesture(): Promise<void>;
   resetForNewEpoch(newStreamEpoch: number): void;
+  rebaselineEpoch(newStreamEpoch: number): void;
   recordRttSample(rttMs: number): void;
   getStatsSnapshot(): PlaybackStatsSnapshot;
   dispose(): void;

@@ -619,6 +619,10 @@ export class FakePlaybackController implements PlaybackControllerPort {
     this.resetEpochs.push(newStreamEpoch);
     this.streamingState = { ...this.streamingState, streamEpoch: newStreamEpoch };
   }
+  rebaselineEpoch(newStreamEpoch: number): void {
+    this.resetEpochs.push(newStreamEpoch);
+    this.streamingState = { ...this.streamingState, streamEpoch: newStreamEpoch };
+  }
   readonly rttSamples: number[] = [];
   recordRttSample(rttMs: number): void {
     this.rttSamples.push(rttMs);

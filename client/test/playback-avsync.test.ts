@@ -5,6 +5,7 @@ import {
   decodeClientControlFrame,
   decodeMetricsFrame,
   decodeTelemetryFrame,
+  encodeMediaFrame,
   INTERACTION_TIMEOUT_MS,
   type MediaFrame,
   PROTOCOL_TIMING,
@@ -49,6 +50,7 @@ import {
   type VideoFrameLike,
 } from "../src/media/index.js";
 import { ClientMetricsCollector, ClientTelemetryReporter } from "../src/observability/index.js";
+import { AppStore, BrowserTabSessionStorage } from "../src/state/index.js";
 import type {
   ClientClock,
   ClientTimerHandle,
@@ -56,6 +58,11 @@ import type {
   WsConnectionStatus,
   WsTransportPort,
 } from "../src/transport/ports.js";
+import {
+  FakeMemoryStorage,
+  FakeRestClient,
+  FakeWsTransport as HarnessWsTransport,
+} from "./helpers/ui-harness.js";
 
 class FakeClock implements ClientClock {
   private currentMs: number;
@@ -4026,5 +4033,214 @@ describe("仕様 08 AC-10 av_drift のクロック種別・音声状態付帯診
     // dispose 済み → 購読解除により非発火
     lastCtx?.onstatechange?.();
     expect(contextEvents()).toHaveLength(3);
+  });
+});
+
+describe("Spec 04 AC-41 AUTH_OK によるサーバー再起動跨ぎの streamEpoch リベースライン", () => {
+  it("AC-41: 再起動前セッションで streamEpoch > K まで再生済みでも、未リロードタブで AUTH_OK(streamEpoch=K) を受けると基準を K へ再設定して映像・音声を再開し K-1 は破棄する", async () => {
+    const clock = new FakeClock(30_000);
+    const rest = new FakeRestClient();
+    rest.statusResult = {
+      ok: true,
+      status: 200,
+      data: {
+        isSetupCompleted: true,
+        hasActiveSession: false,
+        powerState: "ACTIVE",
+        consecutiveFailures: 0,
+        isLocked: false,
+        remainingAttempts: 10,
+        locale: "ja-JP",
+      },
+    };
+    const transport = new HarnessWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const sessionStorage = new BrowserTabSessionStorage(new FakeMemoryStorage());
+
+    const playback = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    const canvas = new FakeCanvasElement();
+    playback.attachCanvas(canvas);
+    await playback.unlockAudioOnGesture();
+
+    const store = new AppStore({
+      rest,
+      transport,
+      playback,
+      sessionStorage,
+      clock,
+      wsUrl: "wss://example.test/ws",
+    });
+
+    await store.bootstrap();
+    await store.loginPrimaryPin("1234");
+    transport.triggerOpen();
+    transport.triggerControl({
+      type: "AUTH_OK",
+      role: "PRIMARY",
+      token: "tok-before-restart",
+      streamEpoch: 5,
+      settings: rest.settingsData,
+      powerState: "ACTIVE",
+    });
+
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(5, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS)),
+    );
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeAudioFrame(5, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD)),
+    );
+    await flushMicrotasks();
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(5, 100_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)),
+    );
+    transport.handlers?.onBinaryMessage(encodeMediaFrame(makeAudioFrame(5, 100_000)));
+    await flushMicrotasks();
+    expect(canvas.drawnTimestamps).toEqual([100_000]);
+    expect(audioFactory.createdAudioData).toHaveLength(1);
+
+    // サーバー再起動を模擬: WS切断 -> 再接続で INVALID_TOKEN -> 未リロードのまま PIN 再認証 -> streamEpoch=2 の AUTH_OK
+    transport.triggerClose(1006, "restart", false);
+    transport.triggerOpen();
+    transport.triggerControl({
+      type: "AUTH_FAILED",
+      reason: "INVALID_TOKEN",
+      remainingAttempts: null,
+    });
+    expect(store.getState().route).toBe("PIN");
+
+    await store.loginPrimaryPin("1234");
+    transport.triggerOpen();
+    transport.triggerControl({
+      type: "AUTH_OK",
+      role: "PRIMARY",
+      token: "tok-after-restart",
+      streamEpoch: 2,
+      settings: rest.settingsData,
+      powerState: "ACTIVE",
+    });
+
+    expect(playback.getStreamingState().streamEpoch).toBe(2);
+    expect(playback.getStatsSnapshot().waitingForKeyframe).toBe(true);
+
+    const prevVideoDecoders = videoFactory.instances.length;
+    const prevAudioDecoders = audioFactory.instances.length;
+
+    // 再起動後サーバーから届いた streamEpoch=2 の CONFIG と映像・音声を受理し描画・デコードする。
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS)),
+    );
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeAudioFrame(2, 0, AUDIO_FLAG.CONFIG, SAMPLE_OPUS_HEAD)),
+    );
+    await flushMicrotasks();
+    expect(videoFactory.instances.length).toBeGreaterThan(prevVideoDecoders);
+    expect(audioFactory.instances.length).toBeGreaterThan(prevAudioDecoders);
+
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(2, 33_333, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)),
+    );
+    transport.handlers?.onBinaryMessage(encodeMediaFrame(makeAudioFrame(2, 33_333)));
+    await flushMicrotasks();
+    expect(canvas.drawnTimestamps).toEqual([100_000, 33_333]);
+    expect(audioFactory.createdAudioData).toHaveLength(2);
+
+    // リベースライン後の同一セッション内では K-1 (=1) の遅延フレームを引き続き破棄する。
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(1, 66_666, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)),
+    );
+    transport.handlers?.onBinaryMessage(encodeMediaFrame(makeAudioFrame(1, 66_666)));
+    clock.advanceBy(100);
+    await flushMicrotasks();
+    expect(canvas.drawnTimestamps).toEqual([100_000, 33_333]);
+    expect(audioFactory.createdAudioData).toHaveLength(2);
+
+    store.dispose();
+    playback.dispose();
+  });
+
+  it("AC-41: AUTH_OK が STANDBY 遷移（SLEEP_PAUSED）で到達した場合も基準 epoch を再設定し、復帰後に新世代映像を描画できる", async () => {
+    const clock = new FakeClock(40_000);
+    const rest = new FakeRestClient();
+    const transport = new HarnessWsTransport();
+    const videoFactory = new FakeVideoDecoderFactory();
+    const audioFactory = new FakeAudioDecoderFactory();
+    const audioHarness = new FakeAudioContextHarness();
+    const sessionStorage = new BrowserTabSessionStorage(new FakeMemoryStorage());
+
+    const playback = new PlaybackController({
+      transport,
+      onRequestStreamReset: () => {},
+      clock,
+      videoDecoderFactory: videoFactory,
+      audioDecoderFactory: audioFactory,
+      audioContextFactory: audioHarness.factory,
+    });
+    const canvas = new FakeCanvasElement();
+    playback.attachCanvas(canvas);
+    await playback.unlockAudioOnGesture();
+
+    const store = new AppStore({
+      rest,
+      transport,
+      playback,
+      sessionStorage,
+      clock,
+      wsUrl: "wss://example.test/ws",
+    });
+
+    await store.bootstrap();
+    await store.loginPrimaryPin("1234");
+    transport.triggerOpen();
+    transport.triggerControl({
+      type: "AUTH_OK",
+      role: "PRIMARY",
+      token: "tok-1",
+      streamEpoch: 6,
+      settings: rest.settingsData,
+      powerState: "ACTIVE",
+    });
+    expect(playback.getStreamingState().streamEpoch).toBe(6);
+
+    // 再起動後、SLEEP_PAUSED 状態で streamEpoch=1 の AUTH_OK を受信し、その後 streamEpoch=2 で復帰。
+    await store.loginPrimaryPin("1234");
+    transport.triggerOpen();
+    transport.triggerControl({
+      type: "AUTH_OK",
+      role: "PRIMARY",
+      token: "tok-2",
+      streamEpoch: 1,
+      settings: rest.settingsData,
+      powerState: "SLEEP_PAUSED",
+    });
+    expect(playback.getStreamingState()).toMatchObject({ kind: "STANDBY", streamEpoch: 1 });
+
+    transport.triggerControl({
+      type: "BROWSER_STATUS",
+      powerState: "ACTIVE",
+      streamEpoch: 2,
+    });
+    expect(playback.getStreamingState()).toMatchObject({ kind: "LIVE", streamEpoch: 2 });
+
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(2, 0, VIDEO_FLAG.CONFIG, SAMPLE_ANNEXB_SPS_PPS)),
+    );
+    await flushMicrotasks();
+    transport.handlers?.onBinaryMessage(
+      encodeMediaFrame(makeVideoFrame(2, 50_000, VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC)),
+    );
+    await flushMicrotasks();
+    expect(canvas.drawnTimestamps).toEqual([50_000]);
+
+    store.dispose();
+    playback.dispose();
   });
 });

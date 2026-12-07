@@ -344,6 +344,8 @@ export class AuthSessionSlice {
     const primaryAuthority = isPrimaryAuthorityRole(message.role);
     this.ctx.deps.playback.setPrimaryAuthority(primaryAuthority);
     this.ctx.deps.playback.setAudioEnabled(primaryAuthority);
+    // サーバー再起動を跨いだ未リロードタブの再認証で旧大きい epoch に閉じないよう、認証確立時はサーバー正典へ再同期する（仕様 04 AC-41）。
+    this.ctx.deps.playback.rebaselineEpoch(message.streamEpoch);
 
     if (message.role === "SECONDARY_STANDBY") {
       this.ctx.deps.playback.dispatchStreamingEvent({
@@ -400,6 +402,8 @@ export class AuthSessionSlice {
     const primaryAuthority = isPrimaryAuthorityRole(message.role);
     this.ctx.deps.playback.setPrimaryAuthority(primaryAuthority);
     this.ctx.deps.playback.setAudioEnabled(primaryAuthority);
+    // サーバー再起動を跨いだ未リロードタブの再認証で旧大きい epoch に閉じないよう、認証確立時はサーバー正典へ再同期する（仕様 04 AC-41）。
+    this.ctx.deps.playback.rebaselineEpoch(message.streamEpoch);
     this.ctx.deps.playback.resetForNewEpoch(message.streamEpoch);
     if (message.role === "ACTING_PRIMARY" && prevRole !== "ACTING_PRIMARY") {
       this.ctx.dispatch({ type: "SET_AUDIO_UNLOCK_NEEDED", needed: true });

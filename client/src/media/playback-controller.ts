@@ -27,6 +27,7 @@ import { buildStatsSnapshot, StatsLedger } from "./playback-stats.js";
 import {
   cancelInteractionTimer,
   dispatchStreamingEvent as dispatchStreamingEventSlice,
+  rebaselineEpoch as rebaselineEpochSlice,
   resetForNewEpoch as resetForNewEpochSlice,
 } from "./playback-streaming-shell.js";
 import {
@@ -148,7 +149,8 @@ export class PlaybackController implements PlaybackControllerPort {
         this.streamingState = state;
       },
       syncStreamingStateEpoch: (newStreamEpoch) => this.syncStreamingStateEpoch(newStreamEpoch),
-      resetPipelinesForEpoch: (newStreamEpoch) => this.resetPipelinesForEpoch(newStreamEpoch),
+      resetPipelinesForEpoch: (newStreamEpoch, options) =>
+        this.resetPipelinesForEpoch(newStreamEpoch, options),
       applyEpochReset: (newStreamEpoch) => this.applyEpochReset(newStreamEpoch),
       lastRenderedAtMsValue: () => this.stats.lastRenderedAtMsValue(),
       lastRenderedPtsUsValue: () => this.stats.lastRenderedPtsUsValue(),
@@ -281,6 +283,11 @@ export class PlaybackController implements PlaybackControllerPort {
     resetForNewEpochSlice(this.kernel, newStreamEpoch);
   }
 
+  // Spec: docs/specs/04-client-playback-avsync.md#2.1
+  rebaselineEpoch(newStreamEpoch: number): void {
+    rebaselineEpochSlice(this.kernel, newStreamEpoch);
+  }
+
   // Spec: docs/specs/08-observability.md#2.1
   getStatsSnapshot(): PlaybackStatsSnapshot {
     return buildStatsSnapshot(this.kernel);
@@ -342,13 +349,16 @@ export class PlaybackController implements PlaybackControllerPort {
     runSyncStepSlice(this.kernel);
   }
 
-  private resetPipelinesForEpoch(newStreamEpoch: number): void {
+  private resetPipelinesForEpoch(
+    newStreamEpoch: number,
+    options?: { readonly rebaseline?: boolean },
+  ): void {
     this.cancelRenderTimer();
     this.liveQueue.clearAndCloseAll();
     this.catchupQueue.clearAndCloseAll();
     this.preDecodeQueue.reset();
-    this.videoDecoder.reset(newStreamEpoch);
-    this.audioPlayer.resetForNewEpoch(newStreamEpoch);
+    this.videoDecoder.reset(newStreamEpoch, options);
+    this.audioPlayer.resetForNewEpoch(newStreamEpoch, options);
     this.syncClock.reset();
     this.stats.reset();
   }
