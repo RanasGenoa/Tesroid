@@ -381,36 +381,58 @@ describe("仕様 07 AC-13 定期テレメトリ更新時の HUD 入力欄フォ�
 });
 
 describe("仕様 07 AC-14 HUD 要素位置の固定と 2 段 Local/Server バッファ表示", () => {
-  it("仕様 07 AC-14: テレメトリ各スロットと品質トグルが固定幅 CSS で定義され、BUF / HOLD 時に 2 段 Local/Server 表記と 2 色ゲージを描画する", async () => {
+  it("仕様 07 AC-14: テレメトリ各スロットと品質トグルが固定幅 CSS で定義され、BUF / HOLD 時に 2 段 Local/Server 表記と各上限に応じた 5:5 の 2 色ゲージを描画する", async () => {
     const css = fs.readFileSync(path.join(clientDir, "src/ui/styles.css"), "utf8");
     expect(css).toContain(".hud-rtt-badge {\n  width:");
     expect(css).toContain(".hud-fps-badge {\n  width:");
     expect(css).toContain(".hud-fps-toggle {\n  width:");
     expect(css).toContain(".hud-bitrate-toggle {\n  width:");
     expect(css).toMatch(/\.hud-live-btn\s*\{[^}]*width:\s*\d+px/s);
+    expect(css).toMatch(/\.hud-live-gauge\s*\{[^}]*grid-template-columns:\s*1fr 1fr/s);
 
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
     h.authenticateWs("PRIMARY");
 
-    // BUF 状態: 上段に合計秒数、下段に Loc / Srv、下端に 2 色ゲージ
+    // BUF 状態: 既定 targetBufferMs=10_000 に対して Local 8.0s は 80%、Server 4.2s は上限 10s に対して 42%
     h.store.dispatch({
       type: "UPDATE_HUD_TELEMETRY",
       patch: {
         modeBadge: "BUF",
-        localBufferedMs: 10_000,
+        localBufferedMs: 8_000,
         serverBufferedMs: 4_200,
       },
     });
-    expect(h.hudRoot.querySelector('[data-testid="hud-live-main"]')?.textContent).toBe("BUF 14.2s");
+    expect(h.hudRoot.querySelector('[data-testid="hud-live-main"]')?.textContent).toBe("BUF 12.2s");
     expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
-      "Loc 10.0s",
+      "Loc 8.0s",
     );
     expect(h.hudRoot.querySelector('[data-testid="hud-live-sub"]')?.textContent).toContain(
       "Srv 4.2s",
     );
     expect(h.hudRoot.querySelector('[data-testid="hud-live-gauge"]')).not.toBeNull();
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__local") as HTMLElement | null)?.style.width,
+    ).toBe("80%");
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__server") as HTMLElement | null)?.style.width,
+    ).toBe("42%");
+
+    // targetBufferMs を 20_000 へ変更すると、同じ 8.0s でも Local ゲージ比率が 40% へ即時追従する
+    const currentSettings = h.store.getState().settings;
+    if (currentSettings !== null) {
+      h.store.dispatch({
+        type: "SET_SETTINGS",
+        settings: {
+          ...currentSettings,
+          stream: { ...currentSettings.stream, targetBufferMs: 20_000 },
+        },
+      });
+    }
+    expect(
+      (h.hudRoot.querySelector(".hud-live-gauge__local") as HTMLElement | null)?.style.width,
+    ).toBe("40%");
 
     // HOLD 状態: 上段に HOLD 合計秒数、下段に Loc / Srv、下端に 2 色ゲージ
     h.store.dispatch({

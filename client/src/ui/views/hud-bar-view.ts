@@ -157,6 +157,8 @@ export class HudBarView {
     const settings = state.settings;
     const targetFps = settings?.stream.fps ?? DEFAULT_STREAM_SETTINGS.fps;
     const currentBitrate = settings?.stream.videoBitrate ?? DEFAULT_STREAM_SETTINGS.videoBitrate;
+    const targetBufferMs =
+      settings?.stream.targetBufferMs ?? DEFAULT_STREAM_SETTINGS.targetBufferMs;
 
     // 構造要素のみ変化時に再構築し、1 秒周期のテレメトリ更新で入力欄のフォーカスを失わせない。
     const barKey = [
@@ -198,6 +200,7 @@ export class HudBarView {
       state.hud.isStaticScreen ? "1" : "0",
       fpsRounded,
       String(targetFps),
+      String(targetBufferMs),
     ].join("|");
 
     if (this.telemetryClusterEl !== null && telemetryKey !== this.lastTelemetryKey) {
@@ -463,7 +466,9 @@ export class HudBarView {
   }
 
   private buildModeStatusButton(doc: Document, state: AppState, isPrimary: boolean): HTMLElement {
-    const display = buildHudModeDisplay(state.hud);
+    const localMaxMs =
+      state.settings?.stream.targetBufferMs ?? DEFAULT_STREAM_SETTINGS.targetBufferMs;
+    const display = buildHudModeDisplay(state.hud, { localMaxMs });
     const children: HTMLElement[] = [
       el(doc, "span", {
         className: "hud-live-btn__main",

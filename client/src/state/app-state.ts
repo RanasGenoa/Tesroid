@@ -1,6 +1,8 @@
 import {
   AUTH_SECURITY_CONSTANTS,
+  BUFFER_HOLD_CONSTANTS,
   createInitialStreamingState,
+  DEFAULT_STREAM_SETTINGS,
   type HealthResponse,
   type HudModeBadge,
   isAllowedHttpUrl,
@@ -247,20 +249,31 @@ export interface HudModeDisplay {
   readonly serverRatio: number;
 }
 
-const HUD_LOCAL_BUFFER_GAUGE_MAX_MS = 30_000;
-const HUD_SERVER_BUFFER_GAUGE_MAX_MS = 10_000;
+export interface HudBufferLimits {
+  readonly localMaxMs?: number;
+  readonly serverMaxMs?: number;
+}
 
 function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function computeBufferGaugeRatio(bufferedMs: number, maxMs: number): number {
+  if (maxMs <= 0) {
+    return bufferedMs > 0 ? 1 : 0;
+  }
+  return clampUnit(bufferedMs / maxMs);
+}
+
 // Spec: docs/specs/07-ui-hud-settings.md#2.1
-export function buildHudModeDisplay(hud: HudUiState): HudModeDisplay {
+export function buildHudModeDisplay(hud: HudUiState, limits?: HudBufferLimits): HudModeDisplay {
+  const localMaxMs = limits?.localMaxMs ?? DEFAULT_STREAM_SETTINGS.targetBufferMs;
+  const serverMaxMs = limits?.serverMaxMs ?? BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds * 1_000;
   const localSec = formatSecondsOneDecimal(hud.localBufferedMs);
   const serverSec = formatSecondsOneDecimal(hud.serverBufferedMs);
   const totalSec = formatSecondsOneDecimal(hud.localBufferedMs + hud.serverBufferedMs);
-  const localRatio = clampUnit(hud.localBufferedMs / HUD_LOCAL_BUFFER_GAUGE_MAX_MS);
-  const serverRatio = clampUnit(hud.serverBufferedMs / HUD_SERVER_BUFFER_GAUGE_MAX_MS);
+  const localRatio = computeBufferGaugeRatio(hud.localBufferedMs, localMaxMs);
+  const serverRatio = computeBufferGaugeRatio(hud.serverBufferedMs, serverMaxMs);
 
   switch (hud.modeBadge) {
     case "HOLD":
