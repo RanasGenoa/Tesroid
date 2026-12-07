@@ -24,7 +24,7 @@
 | 画面ルート | `AppRoute`（`CONNECTING` / `CONNECTION_ERROR` / `SETUP` / `PIN` / `STREAMING` / `LOCKED` / `SUPERSEDED_4000` / `CONFLICT_4009`） | 単一排他的文字列和。複数画面の同時表現は不可 | `screen`, `page`, `view` |
 | アプリ状態スナップショット | `AppState` | 単方向データフローの唯一の根不変スナップショット。`reduceAppState` が同一値時に同一参照を返して通知を抑制する | `storeState`, `uiState` |
 | アプリ内モーダル | `ActiveModalState`（`none` / `onboarding_guide` / `power_control` / `restart_confirm` / `pin_reauth` / `settings`） | 排他的判別ユニオン。モーダル多重表示・bool 群での表現は不可（完全タッチオンリー、`window.prompt` / `confirm` 不使用） | `isSettingsOpen` 等の bool 群 |
-| HUD ドロワー | `HudDrawerState`（`none` / `keyboard` / `favorites`） | 相互排他の単一値（仕様 07 AC-02） | `drawerOpen`, `isKeyboardOpen` |
+| HUD ドロワー | `HudDrawerState`（`none` / `keyboard` / `favorites` / `youtube_search`） | 相互排他の単一値（仕様 07 AC-02 / AC-15） | `drawerOpen`, `isKeyboardOpen` |
 | 配信権威ロール判定 | `isPrimaryAuthorityRole` | `PRIMARY` または `ACTING_PRIMARY` のみ true。reset / 電源操作 / resize 許可の唯一のゲート | `isMain`, `isMaster` |
 | 権威設定 | `applyAuthoritativeSettings` / `PublicAppSettings` | サーバー応答成功時のみ `SET_SETTINGS` する単一更新経路。楽観更新禁止（仕様 07 AC-03） | `localSettings`, `draftSettings` |
 | タブセッション | `StoredTabSession` / `TabSessionStoragePort`（キー `tesroid.tabSession.v1`） | タブ内再接続用の `token` と `role` のみ保持。不正 role は `load()` で null に落ちる | `sessionStore`, `persistedSession` |

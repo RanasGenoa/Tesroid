@@ -33,7 +33,7 @@ export type AppRoute =
   | "SUPERSEDED_4000"
   | "CONFLICT_4009";
 
-export type HudDrawerState = "none" | "keyboard" | "favorites";
+export type HudDrawerState = "none" | "keyboard" | "favorites" | "youtube_search";
 
 export type SettingsTabId = "browser" | "general" | "metrics";
 
@@ -234,23 +234,110 @@ export function hudModeBadgeModifier(hud: HudUiState): string {
   }
 }
 
-export function formatHudModeLabel(hud: HudUiState): string {
+export type HudModeSecondaryDisplay =
+  | { readonly kind: "none" }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "buffers"; readonly localText: string; readonly serverText: string };
+
+export interface HudModeDisplay {
+  readonly primary: string;
+  readonly secondary: HudModeSecondaryDisplay;
+  readonly showGauge: boolean;
+  readonly localRatio: number;
+  readonly serverRatio: number;
+}
+
+const HUD_LOCAL_BUFFER_GAUGE_MAX_MS = 30_000;
+const HUD_SERVER_BUFFER_GAUGE_MAX_MS = 10_000;
+
+function clampUnit(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.1
+export function buildHudModeDisplay(hud: HudUiState): HudModeDisplay {
+  const localSec = formatSecondsOneDecimal(hud.localBufferedMs);
+  const serverSec = formatSecondsOneDecimal(hud.serverBufferedMs);
+  const totalSec = formatSecondsOneDecimal(hud.localBufferedMs + hud.serverBufferedMs);
+  const localRatio = clampUnit(hud.localBufferedMs / HUD_LOCAL_BUFFER_GAUGE_MAX_MS);
+  const serverRatio = clampUnit(hud.serverBufferedMs / HUD_SERVER_BUFFER_GAUGE_MAX_MS);
+
   switch (hud.modeBadge) {
     case "HOLD":
-      return `HOLD L:${formatSecondsOneDecimal(hud.localBufferedMs)} S:${formatSecondsOneDecimal(hud.serverBufferedMs)}`;
+      return {
+        primary: `HOLD ${totalSec}`,
+        secondary: {
+          kind: "buffers",
+          localText: `Loc ${localSec}`,
+          serverText: `Srv ${serverSec}`,
+        },
+        showGauge: true,
+        localRatio,
+        serverRatio,
+      };
     case "DIRECT_LIVE":
-      return "DIRECT LIVE";
+      return {
+        primary: "DIRECT LIVE",
+        secondary: { kind: "none" },
+        showGauge: false,
+        localRatio: 0,
+        serverRatio: 0,
+      };
     case "WAIT":
-      return `WAIT L:${formatSecondsOneDecimal(hud.localBufferedMs)} S:${formatSecondsOneDecimal(hud.serverBufferedMs)}`;
+      return {
+        primary: "WAIT",
+        secondary: {
+          kind: "buffers",
+          localText: `Loc ${localSec}`,
+          serverText: `Srv ${serverSec}`,
+        },
+        showGauge: true,
+        localRatio,
+        serverRatio,
+      };
     case "BUF":
-      return `BUF L:${formatSecondsOneDecimal(hud.localBufferedMs)} S:${formatSecondsOneDecimal(hud.serverBufferedMs)}`;
+      return {
+        primary: `BUF ${totalSec}`,
+        secondary: {
+          kind: "buffers",
+          localText: `Loc ${localSec}`,
+          serverText: `Srv ${serverSec}`,
+        },
+        showGauge: true,
+        localRatio,
+        serverRatio,
+      };
     case "LIVE":
-      return hud.liveLatencyOffsetMs > 0
-        ? `LIVE (+${Math.round(hud.liveLatencyOffsetMs)}ms)`
-        : "LIVE";
+      return {
+        primary: "LIVE",
+        secondary:
+          hud.liveLatencyOffsetMs > 0
+            ? { kind: "text", text: `+${Math.round(hud.liveLatencyOffsetMs)}ms` }
+            : { kind: "none" },
+        showGauge: false,
+        localRatio: 0,
+        serverRatio: 0,
+      };
     case "STANDBY":
-      return "STANDBY";
+      return {
+        primary: "STANDBY",
+        secondary: { kind: "none" },
+        showGauge: false,
+        localRatio: 0,
+        serverRatio: 0,
+      };
   }
+}
+
+export function formatHudModeLabel(hud: HudUiState): string {
+  const d = buildHudModeDisplay(hud);
+  if (d.secondary.kind === "buffers") {
+    return `${d.primary} (${d.secondary.localText} · ${d.secondary.serverText})`;
+  }
+  if (d.secondary.kind === "text") {
+    return `${d.primary} (${d.secondary.text})`;
+  }
+  return d.primary;
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1
@@ -413,16 +500,21 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
       return { ...state, hud: { ...state.hud, lastResetClickedAtMs: action.atMs } };
     case "UPDATE_HUD_TELEMETRY":
       return { ...state, hud: { ...state.hud, ...action.patch } };
-    case "UPDATE_PAGE_INFO":
+    case "UPDATE_PAGE_INFO": {
+      const isYouTubePage = action.url !== null && isStrictYouTubeUrl(action.url);
+      const nextDrawer =
+        !isYouTubePage && state.hud.drawer === "youtube_search" ? "none" : state.hud.drawer;
       return {
         ...state,
         hud: {
           ...state.hud,
           currentUrl: action.url,
           currentTitle: action.title,
-          isYouTubePage: action.url !== null && isStrictYouTubeUrl(action.url),
+          isYouTubePage,
+          drawer: nextDrawer,
         },
       };
+    }
   }
 }
 

@@ -2,20 +2,21 @@ import { addFavorite, DEFAULT_STREAM_SETTINGS, type FavoriteItem } from "@tesroi
 import {
   type AppState,
   type AppStore,
+  buildHudModeDisplay,
   formatBitrateLabel,
   formatHudModeLabel,
   type HudDrawerState,
   hudModeBadgeModifier,
   isPrimaryAuthorityRole,
 } from "../../state/index.js";
-import { el, getDoc, svgIconButton, touchButton } from "../dom.js";
+import { el, getDoc, svgIconButton } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
 import { buildFavoritesDrawer } from "./hud-favorites-drawer.js";
 import { buildKeyboardDrawer } from "./hud-keyboard-drawer.js";
 import { buildSignalBadge } from "./hud-signal-badge.js";
-import { buildYouTubeSearchForm } from "./hud-youtube-form.js";
+import { buildYouTubeSearchDrawer } from "./hud-youtube-form.js";
 
 function hudIconBtn(
   doc: Document,
@@ -206,21 +207,34 @@ export class HudBarView {
 
     // ドロワーは開閉・お気に入り変更・送信リセット時のみ再構築し、車載 OSK の点滅を防ぐ。
     const drawerKey = this.computeDrawerKey(state, isStandby);
-    const drawerJustOpened = state.hud.drawer === "keyboard" && this.lastDrawer !== "keyboard";
+    const kbJustOpened = state.hud.drawer === "keyboard" && this.lastDrawer !== "keyboard";
+    const ytJustOpened =
+      state.hud.drawer === "youtube_search" && this.lastDrawer !== "youtube_search";
     this.lastDrawer = state.hud.drawer;
 
     if (drawerKey !== this.lastDrawerKey) {
       const prevKbInput = this.drawerSlotEl.querySelector('[data-testid="virtual-keyboard-input"]');
       const hadKbFocus = prevKbInput !== null && doc.activeElement === prevKbInput;
+      const prevYtInput = this.drawerSlotEl.querySelector('[data-testid="hud-youtube-input"]');
+      const hadYtFocus = prevYtInput !== null && doc.activeElement === prevYtInput;
 
       if (state.hud.drawer === "keyboard") {
         const nextDrawer = buildKeyboardDrawer(this.kernel, doc, isStandby);
         this.drawerSlotEl.replaceChildren(nextDrawer);
-        if (drawerJustOpened || hadKbFocus) {
+        if (kbJustOpened || hadKbFocus) {
           const kbInput = nextDrawer.querySelector(
             '[data-testid="virtual-keyboard-input"]',
           ) as HTMLInputElement | null;
           kbInput?.focus();
+        }
+      } else if (state.hud.drawer === "youtube_search") {
+        const nextDrawer = buildYouTubeSearchDrawer(this.kernel, doc, isStandby);
+        this.drawerSlotEl.replaceChildren(nextDrawer);
+        if (ytJustOpened || hadYtFocus) {
+          const ytInput = nextDrawer.querySelector(
+            '[data-testid="hud-youtube-input"]',
+          ) as HTMLInputElement | null;
+          ytInput?.focus();
         }
       } else if (state.hud.drawer === "favorites") {
         this.drawerSlotEl.replaceChildren(buildFavoritesDrawer(this.kernel, doc, state));
@@ -246,6 +260,9 @@ export class HudBarView {
     }
     if (state.hud.drawer === "keyboard") {
       return `keyboard|${isStandby ? "1" : "0"}|${this.keyboardRevision}`;
+    }
+    if (state.hud.drawer === "youtube_search") {
+      return `youtube_search|${isStandby ? "1" : "0"}`;
     }
     const favs = state.settings?.favorites ?? [];
     const favSig = favs.map((f) => `${f.id}:${f.title}:${f.url}:${f.isHome ? 1 : 0}`).join(",");
@@ -305,6 +322,7 @@ export class HudBarView {
           void this.store.cycleFps();
         },
         {
+          className: "hud-btn hud-pill-btn hud-fps-toggle",
           disabled: settings === null,
           attrs: { "data-action": "cycle-fps", "data-testid": "hud-fps-toggle" },
         },
@@ -320,17 +338,42 @@ export class HudBarView {
           void this.store.cycleBitrate();
         },
         {
+          className: "hud-btn hud-pill-btn hud-bitrate-toggle",
           disabled: settings === null,
           attrs: { "data-action": "cycle-bitrate", "data-testid": "hud-bitrate-toggle" },
         },
       ),
     );
 
-    // 右側入力・ナビ・設定操作群
+    // 右側入力・ナビ・設定操作群（YouTube 検索を左端へ置き、既存ボタンの右寄せ座標を不変に保つ）
     const rightGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-right" },
     });
+
+    if (state.hud.isYouTubePage) {
+      rightGroup.appendChild(
+        hudIconBtn(
+          doc,
+          "YouTube 検索",
+          ICONS.search,
+          () => {
+            this.store.toggleDrawer("youtube_search");
+          },
+          {
+            className:
+              state.hud.drawer === "youtube_search"
+                ? "hud-btn hud-icon-btn hud-yt-btn is-active"
+                : "hud-btn hud-icon-btn hud-yt-btn",
+            disabled: isStandby,
+            attrs: {
+              "data-action": "toggle-youtube-search",
+              "data-testid": "hud-youtube-search",
+            },
+          },
+        ),
+      );
+    }
 
     rightGroup.appendChild(
       hudIconBtn(
@@ -398,11 +441,6 @@ export class HudBarView {
       ),
     );
 
-    if (state.hud.isYouTubePage) {
-      rightGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
-      rightGroup.appendChild(buildYouTubeSearchForm(this.kernel, doc, isStandby));
-    }
-
     rightGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
     rightGroup.appendChild(
@@ -424,6 +462,83 @@ export class HudBarView {
     return barInner;
   }
 
+  private buildModeStatusButton(doc: Document, state: AppState, isPrimary: boolean): HTMLElement {
+    const display = buildHudModeDisplay(state.hud);
+    const children: HTMLElement[] = [
+      el(doc, "span", {
+        className: "hud-live-btn__main",
+        text: display.primary,
+        attrs: { "data-testid": "hud-live-main" },
+      }),
+    ];
+
+    if (display.secondary.kind === "buffers") {
+      children.push(
+        el(
+          doc,
+          "span",
+          {
+            className: "hud-live-btn__sub",
+            attrs: { "data-testid": "hud-live-sub" },
+          },
+          [
+            el(doc, "span", { className: "hud-buf-loc", text: display.secondary.localText }),
+            el(doc, "span", { className: "hud-buf-sep", text: "·" }),
+            el(doc, "span", { className: "hud-buf-srv", text: display.secondary.serverText }),
+          ],
+        ),
+      );
+    } else if (display.secondary.kind === "text") {
+      children.push(
+        el(doc, "span", {
+          className: "hud-live-btn__sub",
+          text: display.secondary.text,
+          attrs: { "data-testid": "hud-live-sub" },
+        }),
+      );
+    }
+
+    if (display.showGauge) {
+      const localFill = el(doc, "span", { className: "hud-live-gauge__local" });
+      localFill.style.width = `${Math.round(display.localRatio * 100)}%`;
+      const serverFill = el(doc, "span", { className: "hud-live-gauge__server" });
+      serverFill.style.width = `${Math.round(display.serverRatio * 100)}%`;
+      children.push(
+        el(
+          doc,
+          "span",
+          { className: "hud-live-gauge", attrs: { "data-testid": "hud-live-gauge" } },
+          [
+            el(doc, "span", { className: "hud-live-gauge__track" }, [localFill]),
+            el(doc, "span", { className: "hud-live-gauge__track" }, [serverFill]),
+          ],
+        ),
+      );
+    }
+
+    const btn = el(
+      doc,
+      "button",
+      {
+        className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
+        attrs: {
+          type: "button",
+          "aria-label": formatHudModeLabel(state.hud),
+          "data-action": "stream-reset",
+          "data-testid": "hud-live-btn",
+        },
+      },
+      children,
+    );
+    if (!isPrimary) {
+      btn.disabled = true;
+    }
+    btn.addEventListener("click", () => {
+      void this.store.requestStreamReset();
+    });
+    return btn;
+  }
+
   private updateTelemetryCluster(
     doc: Document,
     cluster: HTMLElement,
@@ -437,24 +552,13 @@ export class HudBarView {
     const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
     cluster.replaceChildren(
       buildSignalBadge(doc, state),
-      touchButton(
-        doc,
-        formatHudModeLabel(state.hud),
-        () => {
-          void this.store.requestStreamReset();
-        },
-        {
-          className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
-          disabled: !isPrimary,
-          attrs: { "data-action": "stream-reset", "data-testid": "hud-live-btn" },
-        },
-      ),
+      this.buildModeStatusButton(doc, state, isPrimary),
       el(doc, "span", {
         className: state.hud.isStaticScreen
-          ? "hud-badge"
+          ? "hud-badge hud-fps-badge"
           : fpsHealthy
-            ? "hud-badge fps--ok"
-            : "hud-badge fps--warn",
+            ? "hud-badge hud-fps-badge fps--ok"
+            : "hud-badge hud-fps-badge fps--warn",
         text: fpsText,
         attrs: { "data-testid": "hud-fps-badge" },
       }),
