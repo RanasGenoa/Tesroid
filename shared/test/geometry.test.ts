@@ -18,6 +18,7 @@ import {
   evaluateCatchupFlowGate,
   mapTouchToStreamCoordinates,
   resolveCatchupFlowAnchorPtsUs,
+  shouldResumeFromBufferHold,
 } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 
@@ -177,18 +178,20 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
     expect(stalled.burstIntervalMs).toBe(10);
   });
 
-  it("Spec 03 AC-09: calculates Buffer-Hold unconsumed occupancy from primary confirmed PTS (0 when null/unreceived) against fixed 85% trigger and 10% resume thresholds", () => {
+  it("Spec 03 AC-09/AC-10: calculates Buffer-Hold occupancy from server remaining buffer S (10s fixed cap, independent of local L) and 85% byte safety net, and resumes only when fully played (<=250ms)", () => {
     const maxBytes = 48 * 1024 * 1024;
-    expect(BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio).toBe(0.85);
-    expect(BUFFER_HOLD_CONSTANTS.resumeOccupancyRatio).toBe(0.1);
+    expect(BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds).toBe(10);
+    expect(BUFFER_HOLD_CONSTANTS.triggerOccupancyRatio).toBe(1.0);
+    expect(BUFFER_HOLD_CONSTANTS.triggerByteRatio).toBe(0.85);
+    expect(BUFFER_HOLD_CONSTANTS.resumeRemainingMs).toBe(250);
 
     // Unreceived confirmed PTS or empty buffer always returns 0 regardless of buffered bytes.
     expect(
       calculateBufferHoldOccupancy({
         latestGeneratedPtsUs: 55_000_000n,
         primaryConfirmedPtsUs: null,
+        clientBufferedMs: 0,
         unconsumedBytes: maxBytes,
-        maxSeconds: 60,
         maxBytes,
       }),
     ).toBe(0);
@@ -196,49 +199,63 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
       calculateBufferHoldOccupancy({
         latestGeneratedPtsUs: null,
         primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 0,
         unconsumedBytes: 10_000,
-        maxSeconds: 60,
         maxBytes,
       }),
     ).toBe(0);
 
-    // Time-driven >= 85% (51s / 60s)
+    // Local L = 30s, total = 39s -> server remaining S = 9s < 10s -> does NOT trigger (< 1.0).
     expect(
       calculateBufferHoldOccupancy({
-        latestGeneratedPtsUs: 52_000_000n,
+        latestGeneratedPtsUs: 40_000_000n,
         primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 30_000,
         unconsumedBytes: 1_024,
-        maxSeconds: 60,
         maxBytes,
       }),
-    ).toBeCloseTo(0.85, 5);
-    // Byte-driven >= 85% (40.8 MiB / 48 MiB)
+    ).toBeCloseTo(0.9, 5);
+
+    // Local L = 30s, total = 40s -> server remaining S = 10s -> triggers (>= 1.0).
     expect(
       calculateBufferHoldOccupancy({
-        latestGeneratedPtsUs: 10_000_000n,
-        primaryConfirmedPtsUs: 5_000_000n,
+        latestGeneratedPtsUs: 41_000_000n,
+        primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 30_000,
+        unconsumedBytes: 1_024,
+        maxBytes,
+      }),
+    ).toBeCloseTo(1.0, 5);
+
+    // Local L = 0, total = 10s -> server remaining S = 10s -> triggers (>= 1.0).
+    expect(
+      calculateBufferHoldOccupancy({
+        latestGeneratedPtsUs: 11_000_000n,
+        primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 0,
+        unconsumedBytes: 1_024,
+        maxBytes,
+      }),
+    ).toBeCloseTo(1.0, 5);
+
+    // Byte safety net: >= 85% of 48 MiB triggers (>= 1.0) even when S < 10s.
+    expect(
+      calculateBufferHoldOccupancy({
+        latestGeneratedPtsUs: 6_000_000n,
+        primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 0,
         unconsumedBytes: Math.ceil(maxBytes * 0.85),
-        maxSeconds: 60,
         maxBytes,
       }),
-    ).toBeGreaterThanOrEqual(0.85);
-    // Drained <= 10% (6s / 60s and 4.8 MiB / 48 MiB)
-    expect(
-      calculateBufferHoldOccupancy({
-        latestGeneratedPtsUs: 52_000_000n,
-        primaryConfirmedPtsUs: 46_000_000n,
-        unconsumedBytes: Math.floor(maxBytes * 0.1),
-        maxSeconds: 60,
-        maxBytes,
-      }),
-    ).toBeLessThanOrEqual(0.1);
-    // Confirmed PTS >= latest generated PTS clamps time ratio to 0 and guards zero/NaN caps
+    ).toBeGreaterThanOrEqual(1.0);
+
+    // Confirmed PTS >= latest generated PTS clamps time ratio to 0 and guards zero/NaN caps.
     expect(
       calculateBufferHoldOccupancy({
         latestGeneratedPtsUs: 5_000_000n,
         primaryConfirmedPtsUs: 6_000_000n,
+        clientBufferedMs: 0,
         unconsumedBytes: Number.NaN,
-        maxSeconds: 60,
         maxBytes,
       }),
     ).toBe(0);
@@ -246,11 +263,46 @@ describe("shared/geometry (Spec 03, 05, 06, 10)", () => {
       calculateBufferHoldOccupancy({
         latestGeneratedPtsUs: 10_000_000n,
         primaryConfirmedPtsUs: 1_000_000n,
+        clientBufferedMs: 0,
         unconsumedBytes: 1_000,
-        maxSeconds: 0,
+        maxServerBufferSeconds: 0,
         maxBytes: 0,
       }),
     ).toBe(0);
+
+    // Resume gate: requires catchupQueueDrained && totalRemainingMs <= 250 && clientBufferedMs <= 250.
+    expect(
+      shouldResumeFromBufferHold({
+        latestGeneratedPtsUs: 41_000_000n,
+        primaryConfirmedPtsUs: 40_900_000n,
+        clientBufferedMs: 100,
+        catchupQueueDrained: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldResumeFromBufferHold({
+        latestGeneratedPtsUs: 41_000_000n,
+        primaryConfirmedPtsUs: 39_000_000n,
+        clientBufferedMs: 2_000,
+        catchupQueueDrained: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldResumeFromBufferHold({
+        latestGeneratedPtsUs: 41_000_000n,
+        primaryConfirmedPtsUs: 40_800_000n,
+        clientBufferedMs: 400,
+        catchupQueueDrained: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldResumeFromBufferHold({
+        latestGeneratedPtsUs: 41_000_000n,
+        primaryConfirmedPtsUs: 40_800_000n,
+        clientBufferedMs: 200,
+        catchupQueueDrained: true,
+      }),
+    ).toBe(true);
   });
 
   it("Spec 03 AC-05: computes serverRemainingBufferMs accounting for max(clientVideoBufferedMs, clientAudioBufferedMs)", () => {
@@ -388,12 +440,12 @@ describe("Spec 03 AC-27 calculateLiveLagMigrationThresholdMs 境界値", () => {
     expect(calculateLiveLagMigrationThresholdMs(-1_000)).toBeNull();
   });
 
-  it("Spec 03 AC-27: BUFFER_HOLD 発動時間（リング保持 × 85%）未満を構造保証する", () => {
-    // maxSeconds=2 → hold 発動時間 1,700 ms。閾値は hold 発動時間より厳密に未満（1,699 ms）へ縮む。
-    expect(calculateLiveLagMigrationThresholdMs(10_000, 2)).toBe(1_699);
-    // 既定リング保持（60 秒）では hold 発動時間 51,000 ms が制約にならない。
+  it("Spec 03 AC-27: BUFFER_HOLD 発動時間（サーバー残量上限 maxServerBufferSeconds）未満を構造保証する", () => {
+    // maxServerBufferSeconds=2 → hold 発動時間 2,000 ms。閾値は hold 発動時間より厳密に未満（1,999 ms）へ縮む。
+    expect(calculateLiveLagMigrationThresholdMs(10_000, 2)).toBe(1_999);
+    // 既定サーバー保持上限（10 秒）では hold 発動時間 10,000 ms が制約にならない。
     expect(
-      calculateLiveLagMigrationThresholdMs(10_000, CATCHUP_FLOW_CONSTANTS.ringBufferMaxSeconds),
+      calculateLiveLagMigrationThresholdMs(10_000, BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds),
     ).toBe(2_000);
   });
 });

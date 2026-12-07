@@ -9,6 +9,7 @@ import {
   LIVE_LAG_MIGRATION_CONSTANTS,
   PROTOCOL_TIMING,
   selectQueueKind,
+  shouldResumeFromBufferHold,
 } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
 import type { SessionConnectionId, SessionServicePort } from "../session/ports.js";
@@ -133,7 +134,12 @@ export class FeedbackTracker {
       case "BUFFER_HOLD":
         if (
           this.deps.session.getPrimaryAuthority() !== null &&
-          occupancy <= BUFFER_HOLD_CONSTANTS.resumeOccupancyRatio
+          shouldResumeFromBufferHold({
+            latestGeneratedPtsUs: this.deps.ringBuffer.getStats().latestMediaPtsUs,
+            primaryConfirmedPtsUs,
+            clientBufferedMs: this.currentClientBufferedMs(state.streamEpoch),
+            catchupQueueDrained: this.deps.catchupPacer.isDrained(),
+          })
         ) {
           this.deps.core.dispatchAsyncLifecycle(() =>
             this.deps.lifecycle.requestExitBufferHold("DRAINED"),
@@ -145,17 +151,34 @@ export class FeedbackTracker {
     }
   }
 
+  private currentClientBufferedMs(streamEpoch: number): number | null {
+    const snap = this.snapshot(streamEpoch);
+    if (snap === null) {
+      return null;
+    }
+    return Math.max(snap.videoBufferedMs, snap.audioBufferedMs);
+  }
+
+  private maxServerHoldSeconds(): number {
+    return Math.min(
+      this.deps.ringBuffer.getMaxSeconds(),
+      BUFFER_HOLD_CONSTANTS.maxServerBufferSeconds,
+    );
+  }
+
   private computeOccupancy(primaryConfirmedPtsUs: bigint | null): number | null {
     if (primaryConfirmedPtsUs === null) {
       return null;
     }
+    const state = this.deps.core.state();
     const latestGeneratedPtsUs = this.deps.ringBuffer.getStats().latestMediaPtsUs;
     const unconsumedBytes = this.deps.ringBuffer.getUnconsumedBytesAfter(primaryConfirmedPtsUs);
     return calculateBufferHoldOccupancy({
       latestGeneratedPtsUs,
       primaryConfirmedPtsUs,
+      clientBufferedMs: this.currentClientBufferedMs(state.streamEpoch),
       unconsumedBytes,
-      maxSeconds: this.deps.ringBuffer.getMaxSeconds(),
+      maxServerBufferSeconds: this.maxServerHoldSeconds(),
       maxBytes: this.deps.ringBuffer.getMaxBytes(),
     });
   }
@@ -176,7 +199,7 @@ export class FeedbackTracker {
     const targetBufferMs = this.deps.settings.getCurrent().stream.targetBufferMs;
     const thresholdMs = calculateLiveLagMigrationThresholdMs(
       targetBufferMs,
-      this.deps.ringBuffer.getMaxSeconds(),
+      this.maxServerHoldSeconds(),
     );
     if (thresholdMs === null) {
       this.lagExceededSinceMs = null;

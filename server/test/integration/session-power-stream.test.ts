@@ -1048,7 +1048,8 @@ describe("Integration: Session, Power & Stream Reset", () => {
           await new Promise((resolve) => setTimeout(resolve, 5));
         }
         expect(harness.container.session.getPrimaryAuthority()).toBeNull();
-        for (let sec = 6; sec <= 52; sec += 1) {
+        // ローカル残量 2.8s 維持のまま PTS 14s（サーバー残量 10.2s >= 10s）到達で BUFFER_HOLD 発動。
+        for (let sec = 6; sec <= 14; sec += 1) {
           harness.encoderFake.emitPacket({
             mediaType: "video",
             flags: (sec % 2 === 0 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
@@ -1068,13 +1069,26 @@ describe("Integration: Session, Power & Stream Reset", () => {
         const authReconn = await primaryReconn.nextControl("AUTH_OK");
         expect(authReconn.powerState).toBe("BUFFER_HOLD");
 
-        // Advance client feedback + clock so CATCHUP drains <= 10% and auto-resumes ACTIVE.
+        // Advance feedback to 12s first so CatchupPacer drains all frames through 14s, still holding while >250ms remains.
         primaryReconn.sendControl({
           type: "PLAYBACK_FEEDBACK",
           streamEpoch: authP.streamEpoch,
-          renderedPtsUs: 48_000_000,
-          videoBufferedMs: 100,
-          audioBufferedMs: 100,
+          renderedPtsUs: 12_000_000,
+          videoBufferedMs: 2_000,
+          audioBufferedMs: 2_000,
+        });
+        await flushMicrotasks();
+        harness.clock.advanceByMs(200);
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+
+        // Once played down to <= 250 ms remaining (both total and local), auto-resumes ACTIVE/LIVE.
+        primaryReconn.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 13_800_000,
+          videoBufferedMs: 200,
+          audioBufferedMs: 200,
         });
         await flushMicrotasks();
         harness.clock.advanceByMs(200);
@@ -1859,13 +1873,25 @@ describe("Integration: Session, Power & Stream Reset", () => {
         expect(seen).toContain(26_000_000n);
         expect(seen.filter((p) => p >= 2_000_000n && p < 26_000_000n)).toHaveLength(0);
 
-        // 実受信フレームの再生進捗報告で占有率 ≤10% に達し、生成再開・新 epoch LIVE へ移行する。
+        // 残量 250 ms 超（48s 再生・残り 4s）では早期解除せず、送出完了後に完全再生（<= 250 ms）で生成再開・新 epoch LIVE へ移行する。
         rejoin.sendControl({
           type: "PLAYBACK_FEEDBACK",
           streamEpoch: authP.streamEpoch,
           renderedPtsUs: 48_000_000,
-          videoBufferedMs: 100,
-          audioBufferedMs: 100,
+          videoBufferedMs: 4_000,
+          audioBufferedMs: 4_000,
+        });
+        await flushMicrotasks();
+        harness.clock.advanceByMs(200);
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+
+        rejoin.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 51_800_000,
+          videoBufferedMs: 200,
+          audioBufferedMs: 200,
         });
         await flushMicrotasks();
         harness.clock.advanceByMs(200);
