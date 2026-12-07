@@ -12,7 +12,7 @@ import {
   type VideoPerformancePreset,
 } from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
-import { el } from "../../dom.js";
+import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
 import { pickerControl } from "../../touch-picker.js";
 import type { GeneralTabContext } from "./context.js";
@@ -29,9 +29,9 @@ const PRESET_LABELS: Readonly<Record<VideoPerformancePreset, string>> = {
 };
 
 const PROFILE_LABELS: Readonly<Record<ClientProfileName, string>> = {
-  standard: "標準（Ryzen/MCU3 推奨・現行品質）",
-  lightweight: "軽量（Intel/MCU2 推奨・解像度 65%・FPS 上限 30）",
-  custom: "カスタム（詳細設定を表示）",
+  standard: "標準（Ryzen/MCU3 推奨）",
+  lightweight: "軽量（Intel/MCU2・65% / 30fps上限）",
+  custom: "カスタム（詳細設定）",
 };
 
 function displayScaleLabel(scale: number): string {
@@ -40,11 +40,11 @@ function displayScaleLabel(scale: number): string {
 
 const TARGET_BUFFER_GUIDANCE: Readonly<Record<number, string>> = {
   0: "オフ 0.1秒（超低遅延優先）",
-  2000: "軽量 2秒（Intel/MCU2 車両向け・省メモリ約 280KB）",
-  5000: "標準 5秒（市街地走行向け・メモリ約 700KB）",
-  10000: "推奨 10秒（既定・トンネル/郊外向け・Ryzen 推奨）",
-  20000: "拡張 20秒（山間部/長大トンネル向け・メモリ約 13MB）",
-  30000: "最大 30秒（弱電波・極限耐障害・メモリ約 19MB・Ryzen 推奨）",
+  2000: "軽量 2秒（Intel/MCU2 向け・約 280KB）",
+  5000: "標準 5秒（市街地向け・約 700KB）",
+  10000: "推奨 10秒（既定・トンネル/郊外・Ryzen 推奨）",
+  20000: "拡張 20秒（山間部/長大トンネル・約 13MB）",
+  30000: "最大 30秒（弱電波・極限耐障害・約 19MB）",
 };
 
 function targetBufferLabel(ms: number): string {
@@ -76,10 +76,10 @@ export function renderGeneralTab(
   draft: GeneralDraft | null,
   ctx: GeneralTabContext,
   tab: GeneralTabState,
-  onSave: (draft: GeneralDraft) => Promise<void>,
+  onChangePin: (draft: GeneralDraft) => Promise<void>,
 ): HTMLElement {
   const root = el(doc, "div", {
-    className: "form-field",
+    className: "settings-stack",
     attrs: { "data-testid": "settings-tab-general" },
   });
 
@@ -110,32 +110,7 @@ export function renderGeneralTab(
     );
   }
 
-  const pinInput = el(doc, "input", {
-    className: "form-input",
-    attrs: {
-      type: "password",
-      inputmode: "numeric",
-      placeholder: "空欄で維持 (4〜8 桁半角数字)",
-      "data-testid": "settings-pin-input",
-    },
-  });
-  pinInput.value = draft.pin;
-  pinInput.addEventListener("input", () => {
-    draft.pin = pinInput.value;
-  });
-  root.appendChild(
-    el(doc, "div", { className: "settings-section" }, [
-      el(doc, "div", { className: "settings-section__title" }, [
-        svgSpan(doc, ICONS.lock),
-        el(doc, "span", { text: "セキュリティ (PIN 変更)" }),
-      ]),
-      el(doc, "div", { className: "form-field" }, [
-        el(doc, "label", { text: "新しい PIN コード（空欄で現在の PIN を維持）" }),
-        pinInput,
-      ]),
-    ]),
-  );
-
+  // 1. 表示・バッファ・音声（最頻出セクションを最上部へ配置し、選択と同時に即時保存）
   const scaleControl = pickerControl(
     doc,
     "settings-display-scale",
@@ -157,33 +132,7 @@ export function renderGeneralTab(
             return;
           }
           draft.displayScale = value;
-          void ctx.store.saveSettings({ stream: { displayScale: value } });
-        });
-    },
-  );
-
-  const bufferControl = pickerControl(
-    doc,
-    "settings-target-buffer",
-    targetBufferLabel(draft.targetBufferMs),
-    () => {
-      void ctx
-        .openOptionPicker(
-          doc,
-          "settings-target-buffer",
-          "先行バッファ深度",
-          TARGET_BUFFER_MS_OPTIONS.map((ms) => ({
-            label: targetBufferLabel(ms),
-            value: ms,
-          })),
-          draft.targetBufferMs,
-        )
-        .then((value) => {
-          if (value === null) {
-            return;
-          }
-          draft.targetBufferMs = value;
-          void ctx.store.saveSettings({ stream: { targetBufferMs: value } });
+          void ctx.savePatch({ stream: { displayScale: value } });
         });
     },
   );
@@ -209,37 +158,69 @@ export function renderGeneralTab(
             return;
           }
           draft.audioBitrate = value;
-          void ctx.store.saveSettings({ stream: { audioBitrate: value } });
+          void ctx.savePatch({ stream: { audioBitrate: value } });
+        });
+    },
+  );
+
+  const bufferControl = pickerControl(
+    doc,
+    "settings-target-buffer",
+    targetBufferLabel(draft.targetBufferMs),
+    () => {
+      void ctx
+        .openOptionPicker(
+          doc,
+          "settings-target-buffer",
+          "先行バッファ深度",
+          TARGET_BUFFER_MS_OPTIONS.map((ms) => ({
+            label: targetBufferLabel(ms),
+            value: ms,
+          })),
+          draft.targetBufferMs,
+        )
+        .then((value) => {
+          if (value === null) {
+            return;
+          }
+          draft.targetBufferMs = value;
+          void ctx.savePatch({ stream: { targetBufferMs: value } });
         });
     },
   );
 
   root.appendChild(
-    el(doc, "div", { className: "settings-section" }, [
-      el(doc, "div", { className: "settings-section__title" }, [
-        svgSpan(doc, ICONS.monitor),
-        el(doc, "span", { text: "表示・バッファ・音声" }),
+    el(doc, "div", { className: "settings-section settings-section--compact" }, [
+      el(doc, "div", { className: "settings-section__head" }, [
+        el(doc, "div", { className: "settings-section__title" }, [
+          svgSpan(doc, ICONS.monitor),
+          el(doc, "span", { text: "表示・バッファ・音声" }),
+        ]),
+        el(doc, "span", { className: "settings-auto-badge", text: "変更は即時反映" }),
       ]),
-      el(doc, "div", { className: "form-field" }, [
-        el(doc, "label", { text: "ブラウザ表示拡大率" }),
-        scaleControl,
+      el(doc, "div", { className: "settings-grid-2" }, [
+        el(doc, "div", { className: "form-field form-field--compact" }, [
+          el(doc, "label", { text: "ブラウザ表示拡大率" }),
+          scaleControl,
+        ]),
+        el(doc, "div", { className: "form-field form-field--compact" }, [
+          el(doc, "label", { text: "音声ビットレート" }),
+          audioControl,
+        ]),
       ]),
-      el(doc, "div", { className: "form-field" }, [
+      el(doc, "div", { className: "form-field form-field--compact" }, [
         el(doc, "label", { text: "先行バッファ深度" }),
         bufferControl,
-      ]),
-      el(doc, "div", { className: "form-field" }, [
-        el(doc, "label", { text: "音声ビットレート" }),
-        audioControl,
       ]),
     ]),
   );
 
+  // 2. サーバー映像パフォーマンス & クライアント負荷プロファイル
   const backendLabel = health === null ? "取得中..." : health.encoder.backend.toUpperCase();
   const resInfo =
     health !== null
-      ? `キャプチャ ${health.encoder.captureResolution.width}x${health.encoder.captureResolution.height} → エンコード ${health.encoder.encodeResolution.width}x${health.encoder.encodeResolution.height}`
-      : "エンコード解像度: 取得中";
+      ? `${health.encoder.captureResolution.width}×${health.encoder.captureResolution.height} → ${health.encoder.encodeResolution.width}×${health.encoder.encodeResolution.height}`
+      : "解像度取得中";
 
   const availablePresets: readonly VideoPerformancePreset[] =
     backend === "software" ? CPU_PERFORMANCE_PRESETS : GPU_PERFORMANCE_PRESETS;
@@ -263,15 +244,14 @@ export function renderGeneralTab(
             return;
           }
           draft.preset = value;
-          void ctx.store.saveSettings({ stream: { preset: value } });
-          ctx.rerender();
+          void ctx.savePatch({ stream: { preset: value } });
         });
     },
   );
 
   const maxSizeInput = el(doc, "input", {
-    className: "form-input",
-    attrs: { type: "number", "data-testid": "settings-max-size" },
+    className: "form-input form-input--compact",
+    attrs: { type: "number", min: "640", max: "1920", "data-testid": "settings-max-size" },
   });
   maxSizeInput.value = String(draft.maxSize);
   maxSizeInput.addEventListener("input", () => {
@@ -282,41 +262,54 @@ export function renderGeneralTab(
     draft.preset = "custom";
     presetControl.textContent = PRESET_LABELS.custom;
   });
+  maxSizeInput.addEventListener("change", () => {
+    const parsed = Number(maxSizeInput.value);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+    draft.maxSize = parsed;
+    draft.preset = "custom";
+    void ctx.savePatch({ stream: { preset: "custom", maxSize: parsed } });
+  });
 
   const videoSectionChildren: HTMLElement[] = [
-    el(doc, "div", { className: "settings-section__title" }, [
-      svgSpan(doc, ICONS.zap),
-      el(doc, "span", { text: "サーバー映像パフォーマンス" }),
+    el(doc, "div", { className: "settings-section__head" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.zap),
+        el(doc, "span", { text: "映像パフォーマンス & 負荷" }),
+      ]),
+      el(
+        doc,
+        "span",
+        {
+          className: "encoder-status-chip",
+          attrs: { "data-testid": "settings-encoder-health" },
+        },
+        [el(doc, "strong", { text: backendLabel }), el(doc, "span", { text: resInfo })],
+      ),
     ]),
-    el(
-      doc,
-      "div",
-      { className: "encoder-status-panel", attrs: { "data-testid": "settings-encoder-health" } },
-      [
-        el(doc, "strong", { text: `稼働バックエンド: ${backendLabel}` }),
-        el(doc, "span", { text: `${resInfo}（プリセットに応じてエンコード寸法を縮小）` }),
-      ],
-    ),
   ];
 
   if (health?.encoder.backend === "software") {
     videoSectionChildren.push(
       el(doc, "div", {
         className: "warn-banner",
-        text: "ソフトウェアエンコード (libx264) で動作中です。CPU 負荷を抑えるため軽量プリセットを推奨します。",
+        text: "ソフトウェアエンコード (libx264) 稼働中。CPU 負荷を抑えるため軽量プリセットを推奨します。",
         attrs: { "data-testid": "settings-software-warning" },
       }),
     );
   }
 
   videoSectionChildren.push(
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "サーバー映像プリセット" }),
-      presetControl,
-    ]),
-    el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "最大エンコード辺長（640〜1920 px、変更時 custom 切替）" }),
-      maxSizeInput,
+    el(doc, "div", { className: "settings-grid-2" }, [
+      el(doc, "div", { className: "form-field form-field--compact" }, [
+        el(doc, "label", { text: "サーバー映像プリセット" }),
+        presetControl,
+      ]),
+      el(doc, "div", { className: "form-field form-field--compact" }, [
+        el(doc, "label", { text: "最大エンコード辺長 (640〜1920px)" }),
+        maxSizeInput,
+      ]),
     ]),
   );
 
@@ -334,8 +327,6 @@ export function renderGeneralTab(
   } else {
     videoSectionChildren.push(renderVaapiDetails(doc, draft, ctx));
   }
-
-  root.appendChild(el(doc, "div", { className: "settings-section" }, videoSectionChildren));
 
   const profileControl = pickerControl(
     doc,
@@ -355,10 +346,9 @@ export function renderGeneralTab(
             return;
           }
           draft.clientProfileActive = value;
-          void ctx.store.saveSettings({
+          void ctx.savePatch({
             stream: { clientProfile: { active: value } },
           });
-          ctx.rerender();
         });
     },
   );
@@ -372,16 +362,13 @@ export function renderGeneralTab(
   });
   const previewText = `実効倍率: ${resolvedProfile.scale.toFixed(2)} / 許容 FPS: [${resolvedProfile.allowedFps.join(", ")}]${
     resolvedProfile.defaultBitrateBps !== null
-      ? ` / 基準ビットレート: ${Math.round(resolvedProfile.defaultBitrateBps / 1_000)} kbps`
+      ? ` / 基準: ${Math.round(resolvedProfile.defaultBitrateBps / 1_000)} kbps`
       : ""
   }`;
 
-  const profileChildren: HTMLElement[] = [
-    el(doc, "div", { className: "settings-section__title" }, [
-      svgSpan(doc, ICONS.settings),
-      el(doc, "span", { text: "クライアント負荷プロファイル" }),
-    ]),
-    el(doc, "div", { className: "form-field" }, [
+  videoSectionChildren.push(
+    el(doc, "div", { className: "form-field form-field--compact" }, [
+      el(doc, "label", { text: "クライアント負荷プロファイル" }),
       profileControl,
       el(doc, "span", {
         className: "form-hint",
@@ -389,11 +376,11 @@ export function renderGeneralTab(
         attrs: { "data-testid": "settings-profile-preview" },
       }),
     ]),
-  ];
+  );
 
   if (draft.clientProfileActive === "custom") {
     const customScaleInput = el(doc, "input", {
-      className: "form-input",
+      className: "form-input form-input--compact",
       attrs: { type: "number", step: "0.05", "data-testid": "settings-custom-scale" },
     });
     customScaleInput.value = String(draft.customScale);
@@ -403,41 +390,108 @@ export function renderGeneralTab(
         draft.customScale = val;
       }
     });
+    customScaleInput.addEventListener("change", () => {
+      const val = Number(customScaleInput.value);
+      if (!Number.isFinite(val)) {
+        return;
+      }
+      draft.customScale = val;
+      void ctx.savePatch({
+        stream: {
+          clientProfile: {
+            active: "custom",
+            custom: {
+              scale: draft.customScale,
+              allowedFps: parseAllowedFpsText(draft.customAllowedFpsText),
+            },
+          },
+        },
+      });
+    });
 
     const customFpsInput = el(doc, "input", {
-      className: "form-input",
+      className: "form-input form-input--compact",
       attrs: { type: "text", placeholder: "24,30,60", "data-testid": "settings-custom-fps" },
     });
     customFpsInput.value = draft.customAllowedFpsText;
     customFpsInput.addEventListener("input", () => {
       draft.customAllowedFpsText = customFpsInput.value;
     });
+    customFpsInput.addEventListener("change", () => {
+      draft.customAllowedFpsText = customFpsInput.value;
+      void ctx.savePatch({
+        stream: {
+          clientProfile: {
+            active: "custom",
+            custom: {
+              scale: draft.customScale,
+              allowedFps: parseAllowedFpsText(draft.customAllowedFpsText),
+            },
+          },
+        },
+      });
+    });
 
-    profileChildren.push(
-      el(doc, "div", { className: "form-field" }, [
-        el(doc, "label", { text: "カスタム負荷倍率（0.4〜1.0）" }),
-        customScaleInput,
-        el(doc, "label", { text: "カスタム許容 FPS（カンマ区切り）" }),
-        customFpsInput,
+    videoSectionChildren.push(
+      el(doc, "div", { className: "settings-grid-2" }, [
+        el(doc, "div", { className: "form-field form-field--compact" }, [
+          el(doc, "label", { text: "カスタム倍率 (0.4〜1.0)" }),
+          customScaleInput,
+        ]),
+        el(doc, "div", { className: "form-field form-field--compact" }, [
+          el(doc, "label", { text: "許容 FPS (カンマ区切り)" }),
+          customFpsInput,
+        ]),
       ]),
     );
   }
 
-  root.appendChild(el(doc, "div", { className: "settings-section" }, profileChildren));
-
-  const saveBtn = el(
-    doc,
-    "button",
-    {
-      className: "btn btn--primary",
-      attrs: { type: "button", "data-action": "settings-general-save" },
-    },
-    [svgSpan(doc, ICONS.check), el(doc, "span", { text: "設定を保存" })],
+  root.appendChild(
+    el(
+      doc,
+      "div",
+      { className: "settings-section settings-section--compact" },
+      videoSectionChildren,
+    ),
   );
-  saveBtn.addEventListener("click", () => {
-    void onSave(draft);
+
+  // 3. セキュリティ (PIN 変更) — 変更頻度が低いため最下部へ配置し、誤送信防止のため専用ボタンで確定
+  const pinInput = el(doc, "input", {
+    className: "form-input form-input--compact",
+    attrs: {
+      type: "password",
+      inputmode: "numeric",
+      placeholder: "新しい PIN (4〜8 桁半角数字)",
+      "data-testid": "settings-pin-input",
+    },
   });
-  root.appendChild(saveBtn);
+  pinInput.value = draft.pin;
+  pinInput.addEventListener("input", () => {
+    draft.pin = pinInput.value;
+  });
+
+  root.appendChild(
+    el(doc, "div", { className: "settings-section settings-section--compact" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.lock),
+        el(doc, "span", { text: "セキュリティ (PIN 変更)" }),
+      ]),
+      el(doc, "div", { className: "settings-inline-row" }, [
+        pinInput,
+        touchButton(
+          doc,
+          "PIN を変更",
+          () => {
+            void onChangePin(draft);
+          },
+          {
+            className: "btn btn--secondary btn--sm",
+            attrs: { "data-action": "settings-pin-save" },
+          },
+        ),
+      ]),
+    ]),
+  );
 
   return root;
 }

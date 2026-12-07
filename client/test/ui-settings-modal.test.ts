@@ -264,7 +264,7 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
   });
 });
 describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
-  it("仕様 07 AC-09: VAAPI 稼働時の詳細編集に圧縮優先度 1〜7 ピッカーと 2 トグルを表示し、PUT /api/settings へ保存して成功トーストを出す", async () => {
+  it("仕様 07 AC-09: VAAPI 稼働時の詳細編集に圧縮優先度 1〜7 ピッカーと 2 トグルを表示し、各変更で即時 PUT /api/settings へ保存して成功トーストを出す（一括保存ボタンなし）", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -272,6 +272,7 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
     await h.store.fetchHealth();
 
     h.store.openModal({ kind: "settings", activeTab: "general" });
+    expect(h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')).toBeNull();
     const details = h.settingsModalRoot.querySelector('[data-testid="settings-vaapi-details"]');
     expect(details).not.toBeNull();
     expect(
@@ -294,13 +295,17 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
     ]);
     rows.find((r) => r.getAttribute("data-option-value") === "3")?.click();
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ compressionLevel: 3 });
 
     h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-color"]')?.click();
-    h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-lowpower"]')?.click();
-    h.settingsModalRoot.querySelector('[data-action="settings-general-save"]')?.click();
     await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ gpuColorConvert: false });
 
-    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({
+    h.settingsModalRoot.querySelector('[data-action="settings-toggle-vaapi-lowpower"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)?.stream?.vaapi).toEqual({ lowPower: true });
+
+    expect(h.store.getState().settings?.stream.vaapi).toEqual({
       compressionLevel: 3,
       lowPower: true,
       gpuColorConvert: false,
@@ -308,6 +313,17 @@ describe("仕様 07 AC-09 VAAPI custom 詳細編集の保存と反映", () => {
     expect(h.doc.body.querySelector('[data-testid="app-toast"]')?.textContent).toContain(
       "設定を保存しました",
     );
+
+    // PIN 変更は誤送信防止のため専用のインライン確定ボタンで保存する
+    const pinInput = h.settingsModalRoot.querySelector('[data-testid="settings-pin-input"]');
+    expect(pinInput).not.toBeNull();
+    if (pinInput !== null) {
+      pinInput.value = "5678";
+      pinInput.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="settings-pin-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)).toEqual({ pin: "5678" });
 
     h.dispose();
   });

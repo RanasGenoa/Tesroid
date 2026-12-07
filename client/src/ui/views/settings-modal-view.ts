@@ -1,4 +1,4 @@
-import { type EncoderBackend, isValidPin, normalizeDisplayScaleForUi } from "@tesroid/shared";
+import { type EncoderBackend, isValidPin, type SettingsUpdateInput } from "@tesroid/shared";
 import type { AppState, AppStore, SettingsTabId } from "../../state/index.js";
 import { el, getDoc } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
@@ -16,7 +16,7 @@ import {
   type SettingsPollingTimerHandle,
 } from "./settings/clock.js";
 import type { GeneralTabContext, SettingsTabContext } from "./settings/context.js";
-import { createDraftFromState, type GeneralDraft, parseAllowedFpsText } from "./settings/draft.js";
+import { createDraftFromState, type GeneralDraft } from "./settings/draft.js";
 import {
   createGeneralTabState,
   type GeneralTabState,
@@ -120,7 +120,11 @@ export class SettingsModalView {
       this.lastSyncedSettings = state.settings;
       this.lastSyncedBackend = currentBackend;
       if (justOpened || this.lastSyncedSettings === state.settings) {
+        const preservedPin = this.generalDraft?.pin ?? "";
         this.generalDraft = createDraftFromState(state);
+        if (this.generalDraft !== null && !justOpened) {
+          this.generalDraft.pin = preservedPin;
+        }
       }
     }
 
@@ -145,13 +149,13 @@ export class SettingsModalView {
     this.lastRenderKey = renderKey;
 
     const prevScrollTop = sameTab
-      ? ((this.container.querySelector('[data-testid="settings-modal"]') as HTMLElement | null)
+      ? ((this.container.querySelector('[data-testid="settings-body"]') as HTMLElement | null)
           ?.scrollTop ?? 0)
       : 0;
 
     const doc = getDoc(this.container);
     const backdrop = el(doc, "div", {
-      className: "modal-backdrop",
+      className: "modal-backdrop modal-backdrop--settings",
       attrs: { "data-testid": "settings-modal-backdrop" },
     });
     backdrop.addEventListener("click", (event) => {
@@ -161,7 +165,7 @@ export class SettingsModalView {
     });
 
     const card = el(doc, "section", {
-      className: "modal-card",
+      className: "modal-card settings-modal-card",
       attrs: { "data-testid": "settings-modal" },
     });
 
@@ -176,27 +180,17 @@ export class SettingsModalView {
     );
     closeBtn.addEventListener("click", () => this.store.closeModal());
 
-    card.appendChild(
-      el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "span", { className: "screen-topbar__title" }, [
-          svgSpan(doc, ICONS.settings),
-          el(doc, "span", { text: "Tesroid v2 設定・管理コンソール" }),
-        ]),
-        closeBtn,
-      ]),
-    );
-
     const tabs: readonly {
       readonly id: SettingsTabId;
       readonly label: string;
       readonly icon: string;
     }[] = [
-      { id: "browser", label: "Webブラウザ", icon: ICONS.globe },
-      { id: "general", label: "一般 & PIN", icon: ICONS.settings },
+      { id: "browser", label: "ブラウザ", icon: ICONS.globe },
+      { id: "general", label: "一般・配信", icon: ICONS.settings },
       { id: "metrics", label: "品質統計", icon: ICONS.activity },
     ];
     const tabBar = el(doc, "div", {
-      className: "tab-bar",
+      className: "settings-header__tabs",
       attrs: { "data-testid": "settings-tabs" },
     });
     for (const tab of tabs) {
@@ -214,7 +208,17 @@ export class SettingsModalView {
       });
       tabBar.appendChild(btn);
     }
-    card.appendChild(tabBar);
+
+    card.appendChild(
+      el(doc, "header", { className: "settings-header" }, [
+        el(doc, "span", { className: "settings-header__brand" }, [
+          svgSpan(doc, ICONS.settings),
+          el(doc, "span", { text: "設定" }),
+        ]),
+        tabBar,
+        closeBtn,
+      ]),
+    );
 
     const tabContext: SettingsTabContext = {
       store: this.store,
@@ -233,33 +237,40 @@ export class SettingsModalView {
         options: readonly TouchPickerOption<T>[],
         selectedValue: T,
       ) => this.openOptionPicker(doc, testid, title, options, selectedValue),
+      savePatch: (patch, message) => this.handleSaveGeneralPatch(patch, message),
     };
+
+    const body = el(doc, "div", {
+      className: "settings-body",
+      attrs: { "data-testid": "settings-body" },
+    });
 
     switch (activeTab) {
       case "browser":
-        card.appendChild(renderBrowserTab(doc, state, tabContext, this.browserTabState));
+        body.appendChild(renderBrowserTab(doc, state, tabContext, this.browserTabState));
         break;
       case "general":
-        card.appendChild(
+        body.appendChild(
           renderGeneralTab(
             doc,
             state,
             this.generalDraft,
             generalTabContext,
             this.generalTabState,
-            (draft) => this.handleSaveGeneralSettings(draft),
+            (draft) => this.handleChangePin(draft),
           ),
         );
         break;
       case "metrics":
-        card.appendChild(renderMetricsTab(doc, state, tabContext, this.metricsTabState));
+        body.appendChild(renderMetricsTab(doc, state, tabContext, this.metricsTabState));
         break;
     }
 
+    card.appendChild(body);
     backdrop.appendChild(card);
     this.container.replaceChildren(backdrop);
     if (prevScrollTop > 0) {
-      card.scrollTop = prevScrollTop;
+      body.scrollTop = prevScrollTop;
     }
   }
 
@@ -280,53 +291,38 @@ export class SettingsModalView {
     return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${JSON.stringify(state.metricsSummary)}`;
   }
 
-  private async handleSaveGeneralSettings(draft: GeneralDraft): Promise<void> {
-    if (draft.pin.length > 0 && !isValidPin(draft.pin)) {
-      this.generalTabState.error = "PIN は 4〜8 桁の半角数字で入力してください";
-      this.forceRerender = true;
-      this.render(this.store.getState());
-      return;
-    }
+  private async handleSaveGeneralPatch(
+    patch: SettingsUpdateInput,
+    successMessage = "設定を保存しました",
+  ): Promise<boolean> {
     this.generalTabState.error = null;
     this.generalTabState.statusMessage = null;
-
-    const safeDisplayScale = normalizeDisplayScaleForUi(draft.displayScale);
-    const ok = await this.store.saveSettings({
-      ...(draft.pin.length > 0 ? { pin: draft.pin } : {}),
-      stream: {
-        displayScale: safeDisplayScale,
-        targetBufferMs: draft.targetBufferMs,
-        audioBitrate: draft.audioBitrate,
-        preset: draft.preset,
-        maxSize: draft.maxSize,
-        vaapi: {
-          compressionLevel: draft.vaapiCompressionLevel,
-          lowPower: draft.vaapiLowPower,
-          gpuColorConvert: draft.vaapiGpuColorConvert,
-        },
-        clientProfile: {
-          active: draft.clientProfileActive,
-          custom: {
-            scale: draft.customScale,
-            allowedFps: parseAllowedFpsText(draft.customAllowedFpsText),
-          },
-        },
-      },
-    });
-
+    const ok = await this.store.saveSettings(patch);
     if (!ok) {
       this.generalTabState.error = this.store.getState().errorBanner ?? "設定の保存に失敗しました";
       this.toast(this.generalTabState.error, "error");
       this.forceRerender = true;
       this.render(this.store.getState());
+      return false;
+    }
+    this.toast(successMessage, "success");
+    return true;
+  }
+
+  private async handleChangePin(draft: GeneralDraft): Promise<void> {
+    if (!isValidPin(draft.pin)) {
+      this.generalTabState.error = "PIN は 4〜8 桁の半角数字で入力してください";
+      this.toast(this.generalTabState.error, "error");
+      this.forceRerender = true;
+      this.render(this.store.getState());
       return;
     }
-
-    draft.pin = "";
-    this.generalTabState.statusMessage = "設定を保存しました";
-    this.toast("設定を保存しました", "success");
-    this.forceRerender = true;
-    this.render(this.store.getState());
+    const ok = await this.handleSaveGeneralPatch({ pin: draft.pin }, "PIN を変更しました");
+    if (ok) {
+      draft.pin = "";
+      this.forceRerender = true;
+      this.render(this.store.getState());
+    }
   }
 
   private toast(message: string, kind: Parameters<typeof showToast>[2]): void {
