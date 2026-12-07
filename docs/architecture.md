@@ -14,7 +14,7 @@
 | **ワークスペース構成** | npm workspaces (`shared`, `server`, `client`) | バイナリプロトコル・設定定義・純粋計算を `shared` に一元化し、クライアント/サーバー間の二重定義と乖離を構造的に防ぐ |
 | **品質ツール** | Biome (lint / format) + `tsc --noEmit` + Vitest | 単一ツールチェーンによる高速な静的検査・整形・振る舞いテストを実行し、CI ゲートへ直結する |
 | **バックエンド HTTP/WS** | Fastify + 単一多重化 WebSocket (`/ws`, `TCP_NODELAY`) | 映像・音声・制御・タッチ・リサイズ・メトリクス・テレメトリを単一 WSS 接続上で低遅延多重化する（[仕様書 03](specs/03-streaming-transport.md)） |
-| **仮想ブラウザ / 入力** | Xvfb + Openbox + PulseAudio UNIX ソケット + Google Chrome + CDP (`127.0.0.1:9222`) | VAAPI 動画デコード + CPU 2D ラスターのハイブリッド描画と、Blink ネイティブタッチ注入を両立する（[仕様書 06](specs/06-browser-input-cdp.md)） |
+| **仮想ブラウザ / 入力** | Xvfb + Openbox + PulseAudio UNIX ソケット + Google Chrome (`--disable-gpu`) + CDP (`127.0.0.1:9222`) | ソフトウェア描画・デコード固定で Xvfb 上の GPU プロセス連続クラッシュを防ぎつつ、Blink ネイティブタッチ注入を両立する（[仕様書 06](specs/06-browser-input-cdp.md)） |
 | **メディアエンコード** | FFmpeg (`h264_nvenc` / VAAPI `radeonsi`/`iHD`/`i965`/`d3d12` / `libx264`) + `libopus` | サーバー側で Annex-B→AVCC 変換と OggOpus パースを完結させ、クライアントを軽量化する（[仕様書 05](specs/05-encoder-gpu.md)） |
 | **クライアント再生・UI** | Vanilla TypeScript + Vite + WebCodecs (`VideoDecoder` / `AudioDecoder`) + `<canvas>` 2D (`desynchronized: true`) + Web Audio API (`latencyHint: 'interactive'`) | テスラ車載 OS の走行時 `<video>` 停止ガードを回避し、小窓表示（`773×553 CSS` 基準・DPR 非ハードコード）を主対象とした軽量タッチ専用 UI を構築する（[仕様書 04](specs/04-client-playback-avsync.md), [仕様書 07](specs/07-ui-hud-settings.md)） |
 | **コンテナ・公開基盤** | Ubuntu 24.04 (`linux/amd64`) + `tini` + `no-systemd` APT Pinning (`dbus-x11`) + `INSTALL_CHROME=false` + 内蔵 `cloudflared` | ホスト Linux カーネル非依存性と Chrome 再配布規約遵守を両立し、ポート開放不要の HTTPS/WSS 公開を可能にする（[仕様書 09](specs/09-deploy-infra.md)） |
@@ -382,9 +382,9 @@ stateDiagram-v2
 
 ---
 
-## 5. 実装ロードマップ（依存の少ない土台から段階的に構築）
+## 5. 段階的構築リファレンス（Phase 0〜8・構築完了済み）
 
-依存関係のない下位層（`shared`）から、サーバー各ドメイン、クライアント再生エンジン、UI・インフラへと順に積み上げる。各フェーズ完了時に CI ゲート（`check` / `test` / `build`）を通過させる。
+V2 基盤は以下の順で依存関係のない下位層（`shared`）から上位層・インフラへと段階的に構築した。各フェーズの完了条件と対応仕様の参照表として保持する。
 
 | Phase | 対象領域 | 主な成果物 | 依存 | 完了条件（検証対象仕様） |
 | :--- | :--- | :--- | :--- | :--- |

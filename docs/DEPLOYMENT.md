@@ -32,7 +32,7 @@ Tesroid は、仮想 X11 画面キャプチャとハードウェア支援エン�
   | **旧世代 Intel iGPU** | Haswell 以前 (Core i5-4590 / Intel HD Graphics 4600 等) | `i965` (`i965-va-driver-shaders`) | 動作確認済み | HD Graphics 4600 実機で H.264 ハードウェアエンコード動作確認。起動時に `vainfo` プローブで `iHD` 非対応時に自動選択（`.env` で `LIBVA_DRIVER_NAME=i965` の明示指定も可） |
   | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | 動作確認済み | `vgem` 不在および RX 9070 XT WSL UMD 制限のため `ENCODER_MODE=auto` により `libx264` で 1280x720@30fps リアルタイム動作を確認 |
   | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT (Navi 48) + Linux amdgpu (VCN) 実機で検証済: `radeonsi` / `renderD128` 自動判定、H.264 `EncSlice` プロファイル検出、`scale_vaapi` GPU CSC による VCN エンコード 20 倍超速度 |
-  | **NVIDIA GPU (GeForce RTX 等)** | Linux + NVIDIA Container Toolkit / Windows Docker Desktop (WSL2) | `h264_nvenc` (NVENC) | 実装済み（実機検証未了） | `docker-compose.nvidia.yml` で NVENC パイプライン対応。コミュニティから RTX 4060 Laptop + WSL2 環境での動作報告あり（未検証・参考情報）。実機での安定性確認は次フェーズ |
+  | **NVIDIA GPU (GeForce RTX 等)** | Linux + NVIDIA Container Toolkit / Windows Docker Desktop (WSL2) | `h264_nvenc` (NVENC) | 実装済み（実機未検証） | `docker-compose.nvidia.yml` で NVENC パイプライン対応。コミュニティから RTX 4060 Laptop + WSL2 環境での動作報告あり（参考情報・実機での長時間安定性検証は未実施） |
 - **メモリ**: 2GB 以上推奨（コンテナ内 Google Chrome + FFmpeg + PulseAudio + Node.js が稼働）
 - **ストレージ**: コンテナイメージ用（約 2GB）+ ブラウザプロファイル・設定永続化用（1GB〜）
 
@@ -146,7 +146,7 @@ bash install.sh
 
 #### ステップ 1: リポジトリのクローン
 ```bash
-git clone https://github.com/<YOUR_ORG_OR_USER>/Tesroid.git
+git clone https://github.com/RanasGenoa/Tesroid.git
 cd Tesroid
 ```
 
@@ -209,7 +209,7 @@ TrueNAS SCALE などの GUI コンテナ管理環境でカスタムアプリと�
 ### 1. イメージのローカルビルド
 SSH 等で NAS ホスト上でイメージをビルドします（Google Chrome の再配布規約により、ホスト上で直接ビルドします）：
 ```bash
-git clone https://github.com/<YOUR_ORG_OR_USER>/Tesroid.git /opt/tesroid
+git clone https://github.com/RanasGenoa/Tesroid.git /opt/tesroid
 cd /opt/tesroid
 docker build -t tesroid-tesroid:latest .
 ```
