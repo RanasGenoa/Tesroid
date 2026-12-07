@@ -2,7 +2,7 @@
 // StreamingState の唯一保持と単一遷移関数 effects の実行シェル、interactionTimer、
 // dispose / clearBufferAndQueues の固定順序 fan-out のみを持つ。
 // ingest / feedback / join-catchup / control-frames / hysteresis は域内スライスへ置き、
-// ControllerCore の狭い中介契約経由でのみ結線する（計画 002 Phase 5C、§7 裁定 5〜7）。
+// ControllerCore の狭い中介契約経由でのみ結線する。
 import {
   assertNever,
   createInitialStreamingState,

@@ -110,7 +110,6 @@ export function renderGeneralTab(
     );
   }
 
-  // Section 1: PIN Security
   const pinInput = el(doc, "input", {
     className: "form-input",
     attrs: {
@@ -137,7 +136,6 @@ export function renderGeneralTab(
     ]),
   );
 
-  // Section 2: Display, Buffer & Audio
   const scaleControl = pickerControl(
     doc,
     "settings-display-scale",
@@ -237,7 +235,6 @@ export function renderGeneralTab(
     ]),
   );
 
-  // Section 3: Server Video Performance
   const backendLabel = health === null ? "取得中..." : health.encoder.backend.toUpperCase();
   const resInfo =
     health !== null
@@ -340,7 +337,6 @@ export function renderGeneralTab(
 
   root.appendChild(el(doc, "div", { className: "settings-section" }, videoSectionChildren));
 
-  // Section 4: Client Load Profile
   const profileControl = pickerControl(
     doc,
     "settings-client-profile",

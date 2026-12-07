@@ -127,7 +127,7 @@ afterEach(async () => {
   }
 });
 
-describe("Phase 5B coordinator 分割回帰ガード (interactive epoch reset 直列化)", () => {
+describe("仕様 03 AC-12 interactive epoch reset 直列化回帰ガード", () => {
   it("同時 2 回の requestInteractiveEpochReset でエンコーダ停止/起動と epoch 進行が各 1 回に単一化される", async () => {
     const dataDir = await makeTempDataDir();
     const clock = new FakeClock(1_700_000_000_000);

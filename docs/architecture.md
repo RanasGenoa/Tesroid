@@ -14,7 +14,7 @@
 | **ワークスペース構成** | npm workspaces (`shared`, `server`, `client`) | バイナリプロトコル・設定定義・純粋計算を `shared` に一元化し、クライアント/サーバー間の二重定義と乖離を構造的に防ぐ |
 | **品質ツール** | Biome (lint / format) + `tsc --noEmit` + Vitest | 単一ツールチェーンによる高速な静的検査・整形・振る舞いテストを実行し、CI ゲートへ直結する |
 | **バックエンド HTTP/WS** | Fastify + 単一多重化 WebSocket (`/ws`, `TCP_NODELAY`) | 映像・音声・制御・タッチ・リサイズ・メトリクス・テレメトリを単一 WSS 接続上で低遅延多重化する（[仕様書 03](specs/03-streaming-transport.md)） |
-| **仮想ブラウザ / 入力** | Xvfb + Openbox + PulseAudio UNIX ソケット + Google Chrome + CDP (`127.0.0.1:9222`) | VAAPI 動画デコード + CPU 2D ラスターのハイブリッド描画と、Blink ネイティブタッチ注入を両立する（[仕様書 06](specs/06-browser-input-cdp.md)） |
+| **仮想ブラウザ / 入力** | Xvfb + Openbox + PulseAudio UNIX ソケット + Google Chrome (`--disable-gpu`) + CDP (`127.0.0.1:9222`) | ソフトウェア描画・デコード固定で Xvfb 上の GPU プロセス連続クラッシュを防ぎつつ、Blink ネイティブタッチ注入を両立する（[仕様書 06](specs/06-browser-input-cdp.md)） |
 | **メディアエンコード** | FFmpeg (`h264_nvenc` / VAAPI `radeonsi`/`iHD`/`i965`/`d3d12` / `libx264`) + `libopus` | サーバー側で Annex-B→AVCC 変換と OggOpus パースを完結させ、クライアントを軽量化する（[仕様書 05](specs/05-encoder-gpu.md)） |
 | **クライアント再生・UI** | Vanilla TypeScript + Vite + WebCodecs (`VideoDecoder` / `AudioDecoder`) + `<canvas>` 2D (`desynchronized: true`) + Web Audio API (`latencyHint: 'interactive'`) | テスラ車載 OS の走行時 `<video>` 停止ガードを回避し、小窓表示（`773×553 CSS` 基準・DPR 非ハードコード）を主対象とした軽量タッチ専用 UI を構築する（[仕様書 04](specs/04-client-playback-avsync.md), [仕様書 07](specs/07-ui-hud-settings.md)） |
 | **コンテナ・公開基盤** | Ubuntu 24.04 (`linux/amd64`) + `tini` + `no-systemd` APT Pinning (`dbus-x11`) + `INSTALL_CHROME=false` + 内蔵 `cloudflared` | ホスト Linux カーネル非依存性と Chrome 再配布規約遵守を両立し、ポート開放不要の HTTPS/WSS 公開を可能にする（[仕様書 09](specs/09-deploy-infra.md)） |
@@ -187,7 +187,7 @@ flowchart LR
 - **`SessionTokenStore`**: 暗号学的ランダム 32 バイト（64 hex 文字）、TTL `24 時間 (86,400,000 ms)`、`10 分` 周期掃討。サーバー再起動または PIN 更新時に全失効。
 - **`SessionRegistry`**: 接続ソケットとロール（`PRIMARY`, `ACTING_PRIMARY`, `SECONDARY_STREAMING`, `SECONDARY_STANDBY`）、リロード `3,000 ms` 昇格猶予タイマー、現世代 `streamEpoch` に紐づく唯一の未消費占有率基準点であるプライマリ（不在時は `ACTING_PRIMARY`）確認済み PTS（音声実再生地点）・再生モードメタデータを保持する。`streamEpoch` 更新時は基準点を即座に未受信（`null`）へリセットし、旧世代フィードバックは無視する。プライマリ切断中は同一 `streamEpoch` 上の最終確認済み PTS を基準点として維持する。
 - **`LifecycleMachine` & `PowerTimers`**: 単一電源状態と排他タイマー（`autoSleepTimer` と `holdExpireTimer` は絶対同時稼働不可、`autoSleepMinutes = 0` 下でも `BUFFER_HOLD` 中のプライマリ切断時は `holdExpireTimer` を再武装）。
-- **`RingBuffer`**: 最大 `60 秒` / `48 MiB`、映像 `CONFIG` 別スロット保持、上限超過時は最古の完全 GOP と先行音声のみ破棄（最新進行中 GOP は保護）。未消費占有率は `SessionRegistry` の現世代プライマリ確認済み PTS を唯一の基準点として `max(max(0, 最新生成 PTS - 確認済み PTS) / 60s, sumBytes(entry.ptsUs > 確認済み PTS) / 48MiB)` で算出し、現世代確認済み PTS 未受信（`null`）時は `0` とみなす。
+- **`RingBuffer`**: 最大 `60 秒` / `48 MiB`、映像 `CONFIG` 別スロット保持、上限超過時は最古の完全 GOP と先行音声のみ破棄（最新進行中 GOP は保護）。`BUFFER_HOLD` 判定の正規化占有率は `SessionRegistry` の現世代プライマリ確認済み PTS とクライアント保持量 `clientBufferedMs` からサーバー側残量 `S = max(0, totalUnconsumedMs - clientBufferedMs)` を算出し、`max(S / 10s, sumBytes(entry.ptsUs > 確認済み PTS) / (48MiB × 0.85))` で評価する（現世代確認済み PTS 未受信時は `0`）。
 - **`MetricsRingBuffer`**: `360` エントリ（10 秒間隔 × 1 時間）の純粋な差分ウィンドウ集計。
 
 ### 3.3 クライアント状態管理
@@ -209,8 +209,8 @@ stateDiagram-v2
   STARTING --> ACTIVE: ブラウザ & V/A両エンコーダ稼働確認
   STARTING --> ERROR: 起動不能
 
-  ACTIVE --> BUFFER_HOLD: プライマリ確認済みPTS基準の未消費占有率 >= 85% (autoSleepTimer停止, holdExpireTimer武装)
-  BUFFER_HOLD --> ACTIVE: プライマリ確認済みPTS基準の未消費占有率 <= 10%へ排水 / 操作 / リセット / 別プライマリ奪取(4009) / LIVE転落
+  ACTIVE --> BUFFER_HOLD: サーバー側残量 >= 10s または未消費容量 >= 48MiB×85% (autoSleepTimer停止, holdExpireTimer武装)
+  BUFFER_HOLD --> ACTIVE: 送出完了かつ全体・ローカル残量 <= 250ms / 操作 / リセット / 別プライマリ奪取(4009) / LIVE転落
   BUFFER_HOLD --> SLEEP_PAUSED: 手動Sleep (再開せず直接遷移) / holdExpireTimer満了
 
   ACTIVE --> SLEEP_PAUSED: 手動Sleep / autoSleepTimer満了
@@ -316,13 +316,13 @@ export const selectClientBufferingMode = (state: StreamingState, ctx: ClientBuff
 | **`LIVE` / `INTERACTIVE`** | `SOCKET_CONGESTED` (`targetBufferMs === 0` または `resumePtsUs` 未知) | **自状態（不変）** | `ENTER_LIVE_HYSTERESIS` のみ。**`CATCHUP` へ遷移しない**（GOP スキップで低遅延維持。AC-11 / AC-26） |
 | **`LIVE`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | `CATCHUP` | `RESET_PLAYBACK_PIPELINE` + `BROADCAST_STATE`（同一 epoch のパイプライン再初期化により保持分とリング再配送分の重複配送を遮断。仕様 04 §2.3） |
 | **`LIVE`** | `USER_INTERACTION` | `INTERACTIVE` | `ARM_INTERACTION_TIMER(4000)` |
-| **`LIVE` / `CATCHUP`** | `HOLD_THRESHOLD_REACHED` (`>= 85%`) | `BUFFER_HOLD` | `CANCEL_INTERACTION_TIMER` + `REQUEST_POWER_HOLD` + `BROADCAST_STATE` |
+| **`LIVE` / `CATCHUP`** | `HOLD_THRESHOLD_REACHED`（サーバー残量 `>= 10s` または容量 `>= 48MiB×85%`） | `BUFFER_HOLD` | `CANCEL_INTERACTION_TIMER` + `REQUEST_POWER_HOLD` + `BROADCAST_STATE` |
 | **`CATCHUP`** | `CATCHUP_DRAINED` (`targetBufferMs === 0` 時のみ発火) | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `BROADCAST_STATE`（`targetBufferMs > 0` では発火せず `CATCHUP` を維持する。仕様 03 AC-23 / AC-24） |
 | **`CATCHUP`** | `USER_INTERACTION` | `INTERACTIVE` | `FLUSH_CATCHUP_QUEUE` + `ADVANCE_EPOCH_AND_RESET` + `ARM_INTERACTION_TIMER(4000)` |
 | **`BUFFER_HOLD`** | `SESSION_ACTIVATED` (`resumeCatchup` あり) | **`BUFFER_HOLD`（維持）** | `BROADCAST_STATE`（生成停止を維持したまま既生成バッファを CATCHUP 送出） |
 | **`LIVE` / `CATCHUP` / `BUFFER_HOLD`** | `TRANSPORT_RECONNECTED` | **自状態（kind・epoch 不変）** | `RESET_PLAYBACK_PIPELINE` のみ（切断ギャップを跨いだ旧キュー・音声スケジュール・同期クロックを同一 epoch のまま再生パイプライン再初期化。`STANDBY` / `INTERACTIVE` では無効） |
 | **`BUFFER_HOLD`** | `SESSION_ACTIVATED` (`resumeCatchup` なし / 4009 奪取) | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `BROADCAST_STATE` |
-| **`BUFFER_HOLD`** | `HOLD_DRAINED` (`<= 10%`) / `STREAM_RESET` | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `BROADCAST_STATE` |
+| **`BUFFER_HOLD`** | `HOLD_DRAINED`（送出完了かつ全体・ローカル残量 `<= 250ms`） / `STREAM_RESET` | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `BROADCAST_STATE` |
 | **`BUFFER_HOLD`** | `USER_INTERACTION` | `INTERACTIVE` | `FLUSH_CATCHUP_QUEUE` + `REQUEST_POWER_RESUME` + `ADVANCE_EPOCH_AND_RESET` + `ARM_INTERACTION_TIMER(4000)` |
 | **`BUFFER_HOLD`** | `POWER_SLEEP` / `ENTER_STANDBY` | `STANDBY` | 再開チャーンを経由せず直接 `STANDBY`（`FLUSH_CATCHUP_QUEUE`） |
 | **稼働中全状態** | `STREAM_RESET` | `LIVE` | `FLUSH_CATCHUP_QUEUE` + `ADVANCE_EPOCH_AND_RESET` + `CANCEL_INTERACTION_TIMER` |
@@ -348,7 +348,7 @@ stateDiagram-v2
   LIVE --> LIVE: TRANSPORT_RECONNECTED (パイプライン再初期化)
   CATCHUP --> CATCHUP: TRANSPORT_RECONNECTED (パイプライン再初期化)
   BUFFER_HOLD --> BUFFER_HOLD: TRANSPORT_RECONNECTED (パイプライン再初期化)
-  BUFFER_HOLD --> LIVE: HOLD_DRAINED(<=10%) / STREAM_RESET / 4009奪取
+  BUFFER_HOLD --> LIVE: HOLD_DRAINED(<=250ms完全再生待ち) / STREAM_RESET / 4009奪取
   BUFFER_HOLD --> INTERACTIVE: USER_INTERACTION
   BUFFER_HOLD --> BUFFER_HOLD: SESSION_ACTIVATED(CATCHUP排水継続)
 
@@ -382,9 +382,9 @@ stateDiagram-v2
 
 ---
 
-## 5. 実装ロードマップ（依存の少ない土台から段階的に構築）
+## 5. 段階的構築リファレンス（Phase 0〜8・構築完了済み）
 
-依存関係のない下位層（`shared`）から、サーバー各ドメイン、クライアント再生エンジン、UI・インフラへと順に積み上げる。各フェーズ完了時に CI ゲート（`check` / `test` / `build`）を通過させる。
+V2 基盤は以下の順で依存関係のない下位層（`shared`）から上位層・インフラへと段階的に構築した。各フェーズの完了条件と対応仕様の参照表として保持する。
 
 | Phase | 対象領域 | 主な成果物 | 依存 | 完了条件（検証対象仕様） |
 | :--- | :--- | :--- | :--- | :--- |

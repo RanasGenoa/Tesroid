@@ -3,7 +3,7 @@ import type { Clock, ManagedProcess, ProcessRunner } from "../../infra/index.js"
 import { ENCODER_WATCHDOG_CONSTANTS } from "./gpu-detector.js";
 import type { EncodedMediaPacket } from "./ports.js";
 
-// Phase 6B 裁定 4: スライス間は kernel の狭い context 契約経由のみで参照し、スライス間の直接 import を禁止する。
+// スライス間は kernel の狭い context 契約経由のみで参照し、スライス間の直接 import を禁止する。
 export interface LifecycleGates {
   intentionallyStopped(): boolean;
   pausedForHold(): boolean;

@@ -2,7 +2,7 @@ import { nextStreamEpoch, STREAM_EPOCH_INITIAL } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
 
 // Spec: docs/specs/03-streaming-transport.md#2.1
-// 単一マスタークロック・世代・Hold 補償の唯一所有者（Phase 6B 裁定 2）。PTS の逆行は許容しない。
+// 単一マスタークロック・世代・Hold 補償の唯一所有者。PTS の逆行は許容しない。
 export class EncoderTimeline {
   private readonly clock: Clock;
   private streamEpoch = STREAM_EPOCH_INITIAL;

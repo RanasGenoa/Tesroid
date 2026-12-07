@@ -135,8 +135,8 @@ export class SettingsModalView {
     }
     this.lastTab = activeTab;
 
-    // Skip DOM teardown on unrelated AppState ticks (e.g. 1s HUD RTT/FPS updates)
-    // so scroll position and focused inputs inside the settings modal stay intact.
+    // 1 秒周期の HUD テレメトリ更新など無関係な state 変化では DOM を再構築せず、
+    // 設定モーダル内のスクロール位置とフォーカス中入力欄を維持する。
     const renderKey = this.computeRenderKey(state, activeTab);
     if (!justOpened && !this.forceRerender && renderKey === this.lastRenderKey) {
       return;

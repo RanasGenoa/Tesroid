@@ -8,13 +8,13 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 
 ## 2. 機能要件（入力・処理・出力・状態遷移）
 
-### 2.1 仮想ディスプレイ・音声・ブラウザハイブリッド描画スタック
+### 2.1 仮想ディスプレイ・音声・仮想ブラウザ描画スタック
 - **仮想オーディオ環境**:
   - 専用設定ファイル（`/etc/pulse/tesroid.pa`）を明示指定して PulseAudio を起動し、UNIX ドメインソケット（`/tmp/pulse-socket`、匿名許可）および仮想シンク（`48000Hz / stereo / s16le`、音量 `100%`・ミュート解除は `.pa` スクリプトのみで保証する）を生成する（起動待ち上限 `3,000 ms`）。あわせてコンテナイメージへ `/etc/pulse/client.conf`（`default-server = unix:/tmp/pulse-socket`、`autospawn = no`）および `/etc/pulse/daemon.conf`（4×25ms フラグメント・`flat-volumes = no`）を配置し、Chrome 音声サービスと FFmpeg 音声キャプチャの接続先とバッファ粒度を統一する。flat-volume 切替は PulseAudio `14` 以降で削除済みのため、対応 CLI オプション（`--flat-volumes` 等）は起動引数に含めない。
   - **起動前・起動後の自己修復**: 起動前に stale なソケットファイルと既存デーモン（`pulseaudio -k`）を掃除する。起動後に仮想シンクが欠落している場合は `pactl load-module` で再ロードし、既定シンク設定・音量 `100%`・ミュート解除を強制する。この自己修復を試みた後も応答しない場合のみ起動失敗とする（fail-fast は自己修復の後に適用する）。
 - **仮想ディスプレイ & ウィンドウマネージャ**:
   - 仮想 X11 ディスプレイ（`>= 1920×1080 × 24bit`、`-ac`・GLX/RANDR/RENDER 有効、リセット抑止）を起動前に古い X11 ロック掃除の上で立ち上げ、X11 UNIX ソケットの疎通確認完了後に、すべてのウィンドウを枠なし・座標 `(0, 0)` 固定・最大化/OS フルスクリーン無効化する軽量ウィンドウマネージャ（Openbox）および Chrome を起動する。
-- **Google Chrome ハイブリッド描画起動**:
+- **Google Chrome 起動構成（ソフトウェア描画固定）**:
   - 永続データディレクトリ内のプロファイル配下 `Singleton*` を**ワイルドカードで全除去**し、クラッシュ状態（`exit_type` 等）を**トップレベル `Preferences` と `Default/Preferences` の両方**について正常値へ修復した上でスタンドアロンアプリモード（`--app=<url>`）で起動する。
   - **ブラウザバイナリ実行時検出**: `google-chrome-stable` → `google-chrome` → `chromium-browser` → `chromium` の順に実行可能な最初のものを選択し、固定シンボルリンク名に依存しない。
   - **起動時初期 URL**: 環境変数 `BROWSER_URL` は廃止し、常にサーバー設定のお気に入り「ホーム」URL（未設定時は `https://www.youtube.com`）から解決する。
@@ -31,7 +31,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 - **クライアント側前処理 & 座標変換**:
   - 画面上端 **20 px 以内** のタッチ開始は車載 OS ブラウザの上端スワイプ終了ジェスチャー保護のため抑止する。
   - `6 px` のタッチスロップ、`60 ms / 20 px` の接点チャタリングデバウンス、非プライマリボタン無視、ウィンドウフォーカス喪失・キャプチャ喪失時の全タッチキャンセルを適用し、`object-fit: contain` のレターボックス/ピラーボックス余白を除外したキャンバス相対座標へ変換する。
-  - タッチ座標は**有効レイアウト寸法**（共有 `alignLayoutDimensions` を当前の `stream.maxSize` に適用した結果）空間で正規化し、フレームの `screenWidth` / `screenHeight` もこの有効寸法を保持する。クライアントは同一関数をローカルで適用して同一値を算出するため、サーバーは CDP へそのまま注入する（変換なし・同一関数による構成的一致）。`maxSize` 設定変更時は次のリサイズ報告を待たず再計算・反映する（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の即反映規定と整合）。
+  - タッチ座標は**有効レイアウト寸法**（共有 `alignLayoutDimensions` を現在の `stream.maxSize` に適用した結果）空間で正規化し、フレームの `screenWidth` / `screenHeight` もこの有効寸法を保持する。クライアントは同一関数をローカルで適用して同一値を算出するため、サーバーは CDP へそのまま注入する（変換なし・同一関数による構成的一致）。`maxSize` 設定変更時は次のリサイズ報告を待たず再計算・反映する（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の即反映規定と整合）。
   - マルチタッチアクション（`DOWN=0, UP=1, MOVE=2, CANCEL=3, POINTER_DOWN=5, POINTER_UP=6`）を送出する。
 - **サーバー側 CDP タッチ注入**:
   - Chrome DevTools Protocol（CDP）接続（`127.0.0.1:9222`、切断時は `2,000 ms` 周期で自動再接続）専用の単一経路とし、Blink エンジンへネイティブタッチイベント（`touchStart / touchMove / touchEnd / touchCancel`）を直接注入することで慣性スクロールおよび誤ドラッグ防止を実現する。
@@ -50,14 +50,14 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
   - `--no-sandbox`（コンテナ root 稼働で必須）により Chrome が「サポートされていないコマンドラインフラグ」のネイティブ infobar を表示する。これは現行 Chrome で `--disable-infobars` が廃止済みで起動引数では抑止できず、車載タッチオンリーでは閉じる操作もできないため、managed policy（`/etc/opt/chrome/policies/managed/` に `CommandLineFlagSecurityWarningsEnabled: false`）をイメージへ焼き込んで恒久抑止する。
 - **安定化フラグ `--test-type`**:
   - 起動引数に `--test-type` を常に含める。自動化モードを宣言し、コンテナ起動構成に対する Chrome ネイティブの警告 UI を恒久抑止する。managed policy による infobar 抑止と別建てで併存し、廃止済みの `--disable-infobars` を復活させない。なお GPU プロセスの連続クラッシュ（`gpu-recent-crash-count` cascade）に対する単独防御因子ではないことが統制実験で確定しており（Issue #169、2026-11-30 実測）、cascade 対策として本フラグに依存しない。
-- **書面化されていないスロットル・メトリクス群の禁止**:
-  - 起動引数に `--disable-background-timer-throttling`・`--disable-renderer-backgrounding`・`--disable-backgrounding-occluded-windows`・`--metrics-recording-only` を含まない。書き換え期に仕様根拠なく一括追加された群であり、v0.8.0 系統はこれ無しで長時間安定を実測済みである。GPU cascade 増幅の第一容疑候補として除外し、発生源の最終切り分けは §6 に記録する。
+- **不要なスロットル解除・メトリクス群の禁止**:
+  - 起動引数に `--disable-background-timer-throttling`・`--disable-renderer-backgrounding`・`--disable-backgrounding-occluded-windows`・`--metrics-recording-only` を含めない（バックグラウンド負荷増加や長時間稼働時の不安定化要因を避けるため）。
 
 ### 2.4 車載表示拡大・Web フルスクリーン・スクリプト集約 & ページ監視
 - **スクリプト注入元の単一集約**: WebAuthn 抑止・車載表示拡大・Web フルスクリーン・動画音声維持のスクリプト注入および設定反映は単一の制御箇所へ集約し、多重定義や拡大率フォールバック値の食い違いを防ぐ。
 - **表示拡大ズーム**: 許容範囲 `50%〜250%`・**既定値 `100%`**（範囲外・無効値は `100%` へフォールバック）をページ全体に適用し、Web フルスクリーン再生中も `100%` を維持する。REST API および WebSocket `SET_ZOOM` の双方で `[50, 250]` クランプと有限数値検証を一貫適用する。
 - **仮想 Web フルスクリーン**: DOM Fullscreen API をインターセプトし、OS フルスクリーンへ遷移させずビューポート全面（`100vw × 100vh`・最前面・アスペクト比維持）へ拡大する。YouTube の画面サイズ判定（2 秒後のフルスクリーンボタン無効化）をウィンドウ寸法応答で回避し、ダークテーマ/シアターモード Cookie 付与を行う。YouTube プレイヤーではフルスクリーンボタンの操作維持（`disabled` / `aria-disabled` 除去・`pointer-events` 強制・capture 位相でのボタンタップ遮断）、プレイヤー内部 `toggleFullscreen` の仮想フルスクリーンへの接続、SPA 遷移（`yt-navigate-start`）時の仮想フルスクリーン自動解除を適用し、動画領域以外の装飾（ヘッダー、サイドバー、コメント欄、ガイド、cinematics 効果、プレイヤー背景）を非表示化する。非 YouTube の一般動画要素およびコンテナ要素も同様に全画面化する。
-- **物理ウィンドウ寸法追従**: RESIZE セガおよび `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（物理ウィンドウ寸法とキャプチャ矩形を一致させ、レイアウト解像度と配信ピクセルの対応を一意に保つ）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
+- **物理ウィンドウ寸法追従**: リサイズ処理および `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（物理ウィンドウ寸法とキャプチャ矩形を一致させ、レイアウト解像度と配信ピクセルの対応を一意に保つ）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
 - **レイアウト再フロー通知**: 仮想フルスクリーンの進入/解除時および表示拡大ズーム適用後に `window.dispatchEvent(new Event("resize"))` を発行し、プレイヤー側レイアウト再計算を確実に引き起こす。YouTube では併せてプレイヤー内部状態 `setFauxFullscreen(true/false)` を同期する（拡張機能ロードには依存せず CDP 注入スクリプトで再フロー通知を実現する）。
 - **動画サイト側音量の常時最大維持**: 車載側の音量コントロールに一本化するため、コンテナ内ブラウザの動画プレイヤーは 2 秒周期の監視等により **常にミュート解除・音量 100% 固定** を維持する（動画サイト側での音量操作をさせない想定）。
 - **リアルタイムページ監視**: CDP イベントによる即時同期（`Page.frameNavigated` / `navigatedWithinDocument`（発火 400 ms 後にタイトル再取得）/ `loadEventFired` / `Page.domContentEventFired` で直ちに URL・タイトルを評価）を主経路とし、3 秒間隔の状態確認をフォールバックとして、現在 URL（`http:`/`https:` のみ）とタイトルを同期し、クライアントへ通知する（スリープ・Buffer-Hold 凍結時は監視を停止する）。
@@ -172,7 +172,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
   - **Then** 各適用後に `window` へ `resize` イベントが発火し、YouTube ホストではプレイヤー要素の `setFauxFullscreen` が進入 `true` / 解除 `false` で同期される。
 - **AC-21 (物理ウィンドウ寸法追従によるリサイズ)**:
   - **Given** CDP 接続済みブラウザと、クライアント縦長ビューポート報告から算出したアライメント済み寸法
-  - **When** RESIZE セガがビューポートを適用する
+  - **When** リサイズ処理がビューポートを適用する
   - **Then** `Browser.setWindowBounds` が `(0, 0)` 原点・同一のアライメント済み寸法で適用され、`Emulation.setDeviceMetricsOverride` は送出されない。
 - **AC-22 (ブラウザ stdout/stderr の境界付きログ捕捉)**:
   - **Given** `logs/` を持つデータディレクトリで起動したブラウザプロセス

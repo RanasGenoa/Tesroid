@@ -157,7 +157,7 @@ export class HudBarView {
     const targetFps = settings?.stream.fps ?? DEFAULT_STREAM_SETTINGS.fps;
     const currentBitrate = settings?.stream.videoBitrate ?? DEFAULT_STREAM_SETTINGS.videoBitrate;
 
-    // 1. Rebuild bar structure ONLY when structural controls change (not on 1s telemetry ticks)
+    // 構造要素のみ変化時に再構築し、1 秒周期のテレメトリ更新で入力欄のフォーカスを失わせない。
     const barKey = [
       isStandby ? "1" : "0",
       isPrimary ? "1" : "0",
@@ -182,7 +182,7 @@ export class HudBarView {
       this.lastTelemetryKey = null;
     }
 
-    // 2. Update telemetry cluster in-place without disturbing inputs or drawers
+    // テレメトリクラスタのみを局所更新し、検索欄やドロワーの DOM を維持する。
     const rttRounded = state.hud.rttMs === null ? "null" : String(Math.round(state.hud.rttMs));
     const fpsRounded = String(Math.round(state.hud.renderedFps));
     const modeLabel = formatHudModeLabel(state.hud);
@@ -204,7 +204,7 @@ export class HudBarView {
       this.lastTelemetryKey = telemetryKey;
     }
 
-    // 3. Rebuild drawer ONLY when drawer state, standby, favorites, or explicit keyboard reset changes
+    // ドロワーは開閉・お気に入り変更・送信リセット時のみ再構築し、車載 OSK の点滅を防ぐ。
     const drawerKey = this.computeDrawerKey(state, isStandby);
     const drawerJustOpened = state.hud.drawer === "keyboard" && this.lastDrawer !== "keyboard";
     this.lastDrawer = state.hud.drawer;
@@ -266,7 +266,7 @@ export class HudBarView {
       attrs: { "data-testid": "hud-bar-inner" },
     });
 
-    // Left controls (v0.8.0 cyber-instrument cluster)
+    // 左側テレメトリ・品質操作群
     const leftGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-left" },
@@ -326,7 +326,7 @@ export class HudBarView {
       ),
     );
 
-    // Right controls (nav + YouTube search + settings)
+    // 右側入力・ナビ・設定操作群
     const rightGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-right" },

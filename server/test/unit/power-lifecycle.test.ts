@@ -439,4 +439,69 @@ describe("server/domains/power (Spec 10)", () => {
 
     service.dispose();
   });
+
+  describe("Spec 10 AC-05 復帰・再起動時の副作用一貫性", () => {
+    it("AC-05: clears hold timeline comp, ring buffer, and confirmed PTS, restores dual V/A encoders, and broadcasts BROWSER_STATUS on resume and restart-browser from SLEEP_PAUSED and BUFFER_HOLD", async () => {
+      const { service, fakes } = await createPowerHarness();
+      fakes.setHasActiveSession(true);
+      await service.ensureActive();
+
+      // SLEEP_PAUSED からの resume: sleep 時にリングクリア済み・復帰時に確認済み PTS リセット・V/A 同時稼働・BROWSER_STATUS 配信
+      fakes.markBufferDirty();
+      await service.sleep();
+      expect(fakes.isBufferDirty()).toBe(false);
+      fakes.setConfirmedPtsUs(5_000_000n);
+      const resumedFromSleep = await service.resume();
+      expect(resumedFromSleep.ok).toBe(true);
+      expect(resumedFromSleep.state).toBe("ACTIVE");
+      expect(fakes.isTimelineCompActive()).toBe(false);
+      expect(fakes.isBufferDirty()).toBe(false);
+      expect(fakes.isDualRunning()).toBe(true);
+      expect(fakes.isBrowserFrozen()).toBe(false);
+      expect(fakes.getConfirmedPtsUs()).toBeNull();
+      expect(fakes.broadcastStates.at(-1)).toEqual({
+        state: "ACTIVE",
+        epoch: resumedFromSleep.streamEpoch,
+      });
+
+      // BUFFER_HOLD からの resume: Hold 補償リセット・リングクリア・V/A 同時稼働・BROWSER_STATUS 配信
+      await service.enterBufferHold();
+      expect(fakes.isTimelineCompActive()).toBe(true);
+      fakes.markBufferDirty();
+      fakes.setConfirmedPtsUs(6_000_000n);
+      const resumedFromHold = await service.resume();
+      expect(resumedFromHold.ok).toBe(true);
+      expect(resumedFromHold.state).toBe("ACTIVE");
+      expect(fakes.isTimelineCompActive()).toBe(false);
+      expect(fakes.isBufferDirty()).toBe(false);
+      expect(fakes.isDualRunning()).toBe(true);
+      expect(fakes.isBrowserFrozen()).toBe(false);
+      expect(fakes.getConfirmedPtsUs()).toBeNull();
+      expect(fakes.broadcastStates.at(-1)).toEqual({
+        state: "ACTIVE",
+        epoch: resumedFromHold.streamEpoch,
+      });
+
+      // BUFFER_HOLD からの restart-browser: 凍結解除・Hold 補償リセット・リングクリア・V/A 同時稼働・BROWSER_STATUS 配信
+      await service.enterBufferHold();
+      expect(fakes.isTimelineCompActive()).toBe(true);
+      fakes.markBufferDirty();
+      fakes.setConfirmedPtsUs(7_000_000n);
+      const restartedFromHold = await service.restartBrowser();
+      expect(restartedFromHold.ok).toBe(true);
+      expect(restartedFromHold.state).toBe("ACTIVE");
+      expect(fakes.isTimelineCompActive()).toBe(false);
+      expect(fakes.isBufferDirty()).toBe(false);
+      expect(fakes.isDualRunning()).toBe(true);
+      expect(fakes.isBrowserFrozen()).toBe(false);
+      expect(fakes.wasBrowserRestartedWhileFrozen()).toBe(false);
+      expect(fakes.getConfirmedPtsUs()).toBeNull();
+      expect(fakes.broadcastStates.at(-1)).toEqual({
+        state: "ACTIVE",
+        epoch: restartedFromHold.streamEpoch,
+      });
+
+      service.dispose();
+    });
+  });
 });

@@ -333,7 +333,7 @@ describe("仕様 04 AC-18 トランスポート再接続検知の結線", () => 
   });
 });
 
-describe("仕様 07 AC-02 付則: 1秒周期テレメトリ更新時のフォーカス・DOM保持", () => {
+describe("仕様 07 AC-13 定期テレメトリ更新時の HUD 入力欄フォーカス・DOM 保持", () => {
   it("仕様 07 AC-02 付則: PONG / FPS テレメトリ更新が発生しても仮想キーボードドロワーと YouTube 検索の <input> DOM ノードが再構築されない", async () => {
     const h = createHarness();
     await h.store.bootstrap();

@@ -173,7 +173,7 @@ Windows では WSL2 Linux ディストリビューションを手動構築せず
 
 ### 方法 B: ワンショット導入スクリプトを使う場合（Linux / 副次的な WSL2 ディストリビューション向け）
 
-Ubuntu / Debian 等の Docker 導入済みの Linux 環境で、GPU 検出から設定ファイル生成まで対話形式で自動化したい場合（および副次的に WSL2 Linux ディストリビューション内で構築したい場合は）は、以下を実行し、プロンプトで `TUNNEL_TOKEN` を貼り付けてください（※ Windows 環境の第一推奨は上記の **方法 A-1: PowerShell ＋ `docker-compose.windows.yml`** です）：
+Ubuntu / Debian 等の Docker 導入済み Linux 環境で、GPU 検出から設定ファイル生成までを対話形式で自動化したい場合（および副次的に WSL2 Linux ディストリビューション内で構築したい場合）は、以下を実行し、プロンプトで `TUNNEL_TOKEN` を貼り付けてください（※ Windows 環境の第一推奨は上記の **方法 A-1: PowerShell ＋ `docker-compose.windows.yml`** です）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/scripts/install.sh -o install.sh

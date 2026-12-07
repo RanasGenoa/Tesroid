@@ -123,4 +123,4 @@
 
 ## 6. 要確認事項
 
-未解決の確認事項はありません（すべて方針確定済み）。クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`audio/context_state`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズれ 150ms、映像待ち 500ms）、および `av_drift` 付帯診断（AC-08）・破棄理由別内訳（AC-07）は、実機計測での切り分け有効性が確認されたため正式仕様として確定する。
+未解決の確認事項はありません（すべて方針確定済み）。クライアント生成テレメトリの事象名（`audio/underrun`・`audio/resume`・`audio/context_state`・`av_sync/av_drift`・`av_sync/video_long_wait`）とその検出閾値（音ズレ 150ms、映像待ち 500ms）、および `av_drift` 付帯診断（AC-08）・破棄理由別内訳（AC-07）は正式仕様として確定済み。
