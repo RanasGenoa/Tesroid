@@ -127,7 +127,7 @@ describe("AudioPcmQueue 純粋境界: pruneBacklogKeepingCushion（仕様 04 §2
   });
 });
 
-describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（先読み窓・上限会計）", () => {
+describe("AudioPcmQueue 純粋境界: collectScheduleCandidates / trimOverCap（仕様 04 AC-14 先読み窓・上限会計）", () => {
   it("仮想カーソルが maxAheadSec に達する候補のみ pop し、duration 会計を減算する", () => {
     const queue = buildQueue([
       [0, 250_000],

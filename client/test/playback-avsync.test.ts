@@ -784,7 +784,7 @@ describe("client/media (Spec 04)", () => {
     });
   });
   describe("Spec 04 AC-03 LIVE/CATCHUP キュー分離", () => {
-    it("AC-03: separates LIVE and CATCHUP queues, keeps audio 1.0x gain 0.88 without underrun or anchor drift on repeated <40 ms jitter, enforces stall buffering vs static screen guard with 450 ms auto-release, and keeps primary mute feedback active", async () => {
+    it("AC-03: separates LIVE and CATCHUP queues, enforces stall buffering vs static screen guard with 450 ms auto-release, and keeps primary mute feedback active", async () => {
       const liveQueue = new LiveVideoQueue(4);
       const liveFrames: TrackedVideoFrame[] = [];
       for (let i = 0; i < 7; i += 1) {
@@ -908,7 +908,70 @@ describe("client/media (Spec 04)", () => {
       await flushMicrotasks();
       expect(resetCalls).toBe(0);
 
-      // AudioPlayerPipeline: 1.0x, gain 0.88, idempotent Opus reconfig, repeated <40 ms jitter without anchor drift.
+      // Network stall buffering while audio IS running (RTT spike >= 90ms + arrival gap >= 120ms) vs static screen guard.
+      const stallClock = new MasterSyncClock();
+      stallClock.recordRttSample(30);
+      stallClock.recordRttSample(30);
+      stallClock.recordRttSample(30);
+      stallClock.recordVideoArrival(0, true);
+      stallClock.recordVideoArrival(33, true);
+      // Static screen while audio is running (no RTT jump): gap >= 120ms must NOT trigger stall cushion or buffering.
+      stallClock.recordVideoArrival(333, true);
+      stallClock.notifyVideoQueueEmpty(340, true);
+      expect(stallClock.getJitterState()).toEqual({
+        adaptiveDelayMs: 0,
+        stallCushionMs: 0,
+        isBuffering: false,
+      });
+
+      // Post-recovery decay test: even when adaptiveDelayMs > 0 from earlier jitter, healthy RTT on static screen does NOT trigger buffering.
+      const decayClock = new MasterSyncClock();
+      decayClock.recordVideoArrival(0, true);
+      decayClock.recordVideoArrival(10, true);
+      decayClock.recordVideoArrival(20, true);
+      decayClock.recordVideoArrival(30, true);
+      decayClock.recordVideoArrival(250, true); // video arrival jitter gives adaptiveDelayMs > 0
+      decayClock.recordRttSample(25);
+      decayClock.recordRttSample(25);
+      decayClock.recordRttSample(25);
+      expect(decayClock.getJitterState().adaptiveDelayMs).toBeGreaterThan(0);
+      decayClock.recordVideoArrival(500, true);
+      decayClock.notifyVideoQueueEmpty(510, true);
+      expect(decayClock.getJitterState().isBuffering).toBe(false);
+
+      // True network stall with RTT increase (>= +90 ms jump) while audio IS running activates buffering and 450ms auto-release!
+      stallClock.recordRttSample(160);
+      stallClock.recordVideoArrival(500, true);
+      stallClock.notifyVideoQueueEmpty(510, true);
+      expect(stallClock.getJitterState().stallCushionMs).toBeGreaterThanOrEqual(180);
+      expect(stallClock.getJitterState().isBuffering).toBe(true);
+
+      // Verify AudioPlayerPipeline 450 ms auto-release timer unholds and resumes scheduling automatically.
+      const holdAudioHarness = new FakeAudioContextHarness();
+      const holdPlayer = new AudioPlayerPipeline({
+        clock,
+        decoderFactory: new FakeAudioDecoderFactory(),
+        audioContextFactory: holdAudioHarness.factory,
+      });
+      await holdPlayer.unlock();
+      await holdPlayer.configure(SAMPLE_OPUS_HEAD, 1);
+      holdPlayer.setHoldForVideoBuffering(true);
+      for (let i = 0; i < 9; i += 1) {
+        holdPlayer.decode(new Uint8Array([0xfc]), i * 20_000, 1);
+      }
+      expect(holdAudioHarness.scheduledSources.length).toBe(0);
+      clock.advanceBy(449);
+      expect(holdAudioHarness.scheduledSources.length).toBe(0);
+      clock.advanceBy(1);
+      expect(holdAudioHarness.scheduledSources.length).toBe(9);
+
+      controller.dispose();
+      holdPlayer.dispose();
+    });
+  });
+  describe("Spec 04 AC-07 音声アンダーラン保護と Opus 設定再送の冪等", () => {
+    it("AC-07: keeps audio 1.0x gain 0.88, handles idempotent Opus reconfig and descriptionless fallback, absorbs repeated <40 ms jitter without underrun or anchor drift, and counts >40 ms underrun", async () => {
+      const clock = new FakeClock(30_000);
       const standaloneAudioHarness = new FakeAudioContextHarness();
       const standaloneAudioFactory = new FakeAudioDecoderFactory();
       const player = new AudioPlayerPipeline({
@@ -981,66 +1044,7 @@ describe("client/media (Spec 04)", () => {
       player.decode(new Uint8Array([0xfc]), 12 * 20_000, 1);
       expect(player.getUnderrunCount()).toBe(1);
 
-      // Network stall buffering while audio IS running (RTT spike >= 90ms + arrival gap >= 120ms) vs static screen guard.
-      const stallClock = new MasterSyncClock();
-      stallClock.recordRttSample(30);
-      stallClock.recordRttSample(30);
-      stallClock.recordRttSample(30);
-      stallClock.recordVideoArrival(0, true);
-      stallClock.recordVideoArrival(33, true);
-      // Static screen while audio is running (no RTT jump): gap >= 120ms must NOT trigger stall cushion or buffering.
-      stallClock.recordVideoArrival(333, true);
-      stallClock.notifyVideoQueueEmpty(340, true);
-      expect(stallClock.getJitterState()).toEqual({
-        adaptiveDelayMs: 0,
-        stallCushionMs: 0,
-        isBuffering: false,
-      });
-
-      // Post-recovery decay test: even when adaptiveDelayMs > 0 from earlier jitter, healthy RTT on static screen does NOT trigger buffering.
-      const decayClock = new MasterSyncClock();
-      decayClock.recordVideoArrival(0, true);
-      decayClock.recordVideoArrival(10, true);
-      decayClock.recordVideoArrival(20, true);
-      decayClock.recordVideoArrival(30, true);
-      decayClock.recordVideoArrival(250, true); // video arrival jitter gives adaptiveDelayMs > 0
-      decayClock.recordRttSample(25);
-      decayClock.recordRttSample(25);
-      decayClock.recordRttSample(25);
-      expect(decayClock.getJitterState().adaptiveDelayMs).toBeGreaterThan(0);
-      decayClock.recordVideoArrival(500, true);
-      decayClock.notifyVideoQueueEmpty(510, true);
-      expect(decayClock.getJitterState().isBuffering).toBe(false);
-
-      // True network stall with RTT increase (>= +90 ms jump) while audio IS running activates buffering and 450ms auto-release!
-      stallClock.recordRttSample(160);
-      stallClock.recordVideoArrival(500, true);
-      stallClock.notifyVideoQueueEmpty(510, true);
-      expect(stallClock.getJitterState().stallCushionMs).toBeGreaterThanOrEqual(180);
-      expect(stallClock.getJitterState().isBuffering).toBe(true);
-
-      // Verify AudioPlayerPipeline 450 ms auto-release timer unholds and resumes scheduling automatically.
-      const holdAudioHarness = new FakeAudioContextHarness();
-      const holdPlayer = new AudioPlayerPipeline({
-        clock,
-        decoderFactory: new FakeAudioDecoderFactory(),
-        audioContextFactory: holdAudioHarness.factory,
-      });
-      await holdPlayer.unlock();
-      await holdPlayer.configure(SAMPLE_OPUS_HEAD, 1);
-      holdPlayer.setHoldForVideoBuffering(true);
-      for (let i = 0; i < 9; i += 1) {
-        holdPlayer.decode(new Uint8Array([0xfc]), i * 20_000, 1);
-      }
-      expect(holdAudioHarness.scheduledSources.length).toBe(0);
-      clock.advanceBy(449);
-      expect(holdAudioHarness.scheduledSources.length).toBe(0);
-      clock.advanceBy(1);
-      expect(holdAudioHarness.scheduledSources.length).toBe(9);
-
-      controller.dispose();
       player.dispose();
-      holdPlayer.dispose();
     });
   });
   describe("Spec 04 AC-04 統一マスタークロック同期と 4 秒以内収束", () => {

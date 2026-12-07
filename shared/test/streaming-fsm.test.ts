@@ -15,7 +15,7 @@ import {
 } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
 
-describe("shared/state streaming-fsm", () => {
+describe("Spec 03 共有ストリーミング状態機械 (shared/state)", () => {
   describe("Spec 03 AC-06 単一遷移関数と純粋セレクタ", () => {
     it("Spec 03 AC-06: transitions STANDBY -> LIVE or CATCHUP on SESSION_ACTIVATED with BROADCAST_STATE effect", () => {
       const standby = createInitialStreamingState(1, "UNAUTHENTICATED");

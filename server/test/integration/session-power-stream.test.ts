@@ -419,7 +419,7 @@ afterEach(async () => {
   }
 });
 
-describe("Integration: Session, Power & Stream Reset", () => {
+describe("Spec 01・02・03・10 統合テスト (Session, Power & Stream Reset)", () => {
   describe("Spec 01 AC-02 初回 PIN ログインと PRIMARY セッション確立", () => {
     it("Spec 01 AC-02: allows valid initial PIN over WS /ws when setup is incomplete and establishes PRIMARY session", async () => {
       const harness = await startHarness({ skipSetup: true });
@@ -902,8 +902,8 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
-  describe("Spec 03 AC-04 & Spec 10 AC-01 stream reset と電源ライフサイクル経路統一", () => {
-    it("Spec 03 AC-04 & Spec 10 AC-01: unifies POST /api/stream/reset (always resets V/A encoders + new streamEpoch) and POST /api/power/* lifecycle routes", async () => {
+  describe("Spec 03 AC-04 単一配信リセット API と Hold 解除", () => {
+    it("Spec 03 AC-04: unifies POST /api/stream/reset to require auth, reset V/A encoders with a new streamEpoch, and exit BUFFER_HOLD cleanly", async () => {
       const harness = await startHarness();
       try {
         const unauthReset = await harness.app.inject({
@@ -947,6 +947,19 @@ describe("Integration: Session, Power & Stream Reset", () => {
         expect((resetFromHold.json() as { streamEpoch: number }).streamEpoch).toBe(
           resetBody.streamEpoch + 1,
         );
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+  describe("Spec 10 AC-01 REST/WS 両経路の単一電源ライフサイクル状態機械", () => {
+    it("Spec 10 AC-01: routes POST /api/power/* and WS PAUSE_BROWSER/RESUME_BROWSER through the single power lifecycle state machine", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
 
         const sleepRes = await harness.app.inject({
           method: "POST",
@@ -990,8 +1003,8 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
-  describe("Spec 03 AC-10 & Spec 10 AC-06/AC-07 BUFFER_HOLD 発動・排水と奪取退出", () => {
-    it("Spec 03 AC-10 & Spec 10 AC-06/AC-07: enters BUFFER_HOLD at >=85% ring buffer occupancy, keeps CATCHUP drain active on same-token reconnect until <=10%, and exits immediately on 4009 takeover", async () => {
+  describe("Spec 03 AC-10 BUFFER_HOLD の 10 秒上限発動と完全排水による自動復帰", () => {
+    it("Spec 03 AC-10: enters BUFFER_HOLD at >=10s server-remaining backlog and auto-resumes ACTIVE/LIVE once total and local remaining drain to <=250ms", async () => {
       const harness = await startHarness();
       try {
         const primary = await harness.connectClient();
@@ -1062,14 +1075,12 @@ describe("Integration: Session, Power & Stream Reset", () => {
         expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
         expect(harness.container.streaming.getState().kind).toBe("BUFFER_HOLD");
 
-        // Reconnect with same token: preserves BUFFER_HOLD (generation paused) while draining CATCHUP.
         const primaryReconn = await harness.connectClient();
         await primaryReconn.nextControl("AUTH_REQUIRED");
         primaryReconn.sendBinary(encodeAuthFrame({ kind: "TOKEN", token: authP.token }));
-        const authReconn = await primaryReconn.nextControl("AUTH_OK");
-        expect(authReconn.powerState).toBe("BUFFER_HOLD");
+        await primaryReconn.nextControl("AUTH_OK");
 
-        // Advance feedback to 12s first so CatchupPacer drains all frames through 14s, still holding while >250ms remains.
+        // Advance feedback to 12s first so CatchupPacer drains all frames through 14s.
         primaryReconn.sendControl({
           type: "PLAYBACK_FEEDBACK",
           streamEpoch: authP.streamEpoch,
@@ -1080,7 +1091,6 @@ describe("Integration: Session, Power & Stream Reset", () => {
         await flushMicrotasks();
         harness.clock.advanceByMs(200);
         await flushMicrotasks();
-        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
 
         // Once played down to <= 250 ms remaining (both total and local), auto-resumes ACTIVE/LIVE.
         primaryReconn.sendControl({
@@ -1097,14 +1107,107 @@ describe("Integration: Session, Power & Stream Reset", () => {
         expect(harness.container.streaming.getState().kind).toBe("LIVE");
         const epochAfterHoldResume = harness.container.streaming.getState().streamEpoch;
         expect(harness.container.session.getPrimaryConfirmedPtsUs(epochAfterHoldResume)).toBeNull();
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+  describe("Spec 10 AC-07 BUFFER_HOLD 中の同一トークン再接続と排水継続", () => {
+    it("Spec 10 AC-07: preserves BUFFER_HOLD generation pause on same-token reconnect while draining CATCHUP until <=250ms remaining", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
 
-        // Re-enter BUFFER_HOLD and verify 4009 raw PIN takeover discards buffer and resumes ACTIVE immediately.
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.CONFIG,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 0n,
+          payload: new Uint8Array([0x01, 0x64]),
+        });
+        harness.encoderFake.emitPacket({
+          mediaType: "video",
+          flags: VIDEO_FLAG.KEYFRAME | VIDEO_FLAG.AVCC,
+          streamEpoch: authP.streamEpoch,
+          ptsUs: 1_000_000n,
+          payload: new Uint8Array([1, 2, 3]),
+        });
+        await primary.nextMedia();
+        await primary.nextMedia();
+
+        primary.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 1_000_000,
+          videoBufferedMs: 400,
+          audioBufferedMs: 2_800,
+        });
+        await flushMicrotasks();
+
+        primary.ws.terminate();
+        await primary.closed;
+        for (
+          let i = 0;
+          i < 100 && harness.container.session.getPrimaryAuthority() !== null;
+          i += 1
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        for (let sec = 2; sec <= 14; sec += 1) {
+          harness.encoderFake.emitPacket({
+            mediaType: "video",
+            flags: (sec % 2 === 0 ? VIDEO_FLAG.KEYFRAME : 0) | VIDEO_FLAG.AVCC,
+            streamEpoch: authP.streamEpoch,
+            ptsUs: BigInt(sec) * 1_000_000n,
+            payload: new Uint8Array([sec]),
+          });
+        }
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+
+        // Reconnect with same token: preserves BUFFER_HOLD (generation paused) while draining CATCHUP.
+        const primaryReconn = await harness.connectClient();
+        await primaryReconn.nextControl("AUTH_REQUIRED");
+        primaryReconn.sendBinary(encodeAuthFrame({ kind: "TOKEN", token: authP.token }));
+        const authReconn = await primaryReconn.nextControl("AUTH_OK");
+        expect(authReconn.powerState).toBe("BUFFER_HOLD");
+
+        // Still holds while >250ms remains.
+        primaryReconn.sendControl({
+          type: "PLAYBACK_FEEDBACK",
+          streamEpoch: authP.streamEpoch,
+          renderedPtsUs: 12_000_000,
+          videoBufferedMs: 2_000,
+          audioBufferedMs: 2_000,
+        });
+        await flushMicrotasks();
+        harness.clock.advanceByMs(200);
+        await flushMicrotasks();
+        expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+  describe("Spec 10 AC-06 4009 奪取による BUFFER_HOLD 即時退出", () => {
+    it("Spec 10 AC-06: discards hold buffer and immediately resumes ACTIVE/LIVE on 4009 raw PIN takeover", async () => {
+      const harness = await startHarness();
+      try {
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        await primary.nextControl("AUTH_OK");
+
         await harness.container.power.enterBufferHold();
         expect(harness.container.power.getStatus().state).toBe("BUFFER_HOLD");
+
         const takeover = await harness.connectClient();
         await takeover.nextControl("AUTH_REQUIRED");
         takeover.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
-        await primaryReconn.closed;
+        await primary.closed;
         const authTakeover = await takeover.nextControl("AUTH_OK");
         expect(authTakeover.powerState).toBe("ACTIVE");
         expect(harness.container.streaming.getState().kind).toBe("LIVE");
@@ -1113,8 +1216,8 @@ describe("Integration: Session, Power & Stream Reset", () => {
       }
     });
   });
-  describe("Spec 03 AC-09 & AC-04 実エンコーダ結線と epoch 更新跨ぎ PTS リセット", () => {
-    it("Spec 03 AC-09 & AC-04: wires real EncoderService + StreamingController + PowerService + SessionService inside createAppContainer and resets confirmed PTS cleanly across epoch updates", async () => {
+  describe("Spec 03 AC-09 実エンコーダ結線と epoch 更新跨ぎ PTS リセット", () => {
+    it("Spec 03 AC-09: wires real EncoderService + StreamingController + PowerService + SessionService inside createAppContainer and resets confirmed PTS cleanly across epoch updates", async () => {
       const dataDir = await makeTempDataDir();
       const clock = new FakeClock(1_700_000_000_000);
       const browserFake = createPhase3BrowserFake();

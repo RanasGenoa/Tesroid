@@ -181,7 +181,7 @@ class FakeAudioContextHarness {
   };
 }
 
-describe("Phase 5A 音声再生分割回帰ガード (audio-player split)", () => {
+describe("仕様 04 AC-02 音声再生スケジュール上限・epoch 切替回帰ガード", () => {
   const buildPipeline = () => {
     const clock = new FakeClock();
     const audioHarness = new FakeAudioContextHarness();
