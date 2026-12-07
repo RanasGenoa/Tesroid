@@ -6,6 +6,7 @@ import { ICONS, svgSpan } from "../icons.js";
 export class ViewportOverlayView {
   private readonly store: AppStore;
   private container: HTMLElement | null = null;
+  private lastRenderKey: string | null = null;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
   constructor(store: AppStore) {
@@ -15,6 +16,7 @@ export class ViewportOverlayView {
   // Spec: docs/specs/02-session-multidisplay.md#2.1
   mount(container: HTMLElement): void {
     this.container = container;
+    this.lastRenderKey = null;
     this.render(this.store.getState());
   }
 
@@ -23,6 +25,7 @@ export class ViewportOverlayView {
     if (this.container !== null) {
       this.container.replaceChildren();
     }
+    this.lastRenderKey = null;
     this.container = null;
   }
 
@@ -31,6 +34,22 @@ export class ViewportOverlayView {
     if (this.container === null) {
       return;
     }
+
+    const renderKey = [
+      state.route,
+      state.role ?? "",
+      state.powerState,
+      state.wsStatus,
+      state.localBufferSurvivalActive ? "1" : "0",
+      state.audioUnlockNeeded ? "1" : "0",
+      state.errorBanner ?? "",
+      state.health?.powerState ?? "",
+      state.health?.encoder.running ? "1" : "0",
+    ].join("|");
+    if (renderKey === this.lastRenderKey) {
+      return;
+    }
+    this.lastRenderKey = renderKey;
 
     if (state.route !== "STREAMING") {
       this.container.replaceChildren();

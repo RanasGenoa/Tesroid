@@ -49,6 +49,7 @@ export class AppModalsView {
   private reauthPinBuffer = "";
   private reauthError: string | null = null;
   private lastModalKind = "none";
+  private lastRenderKey: string | null = null;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
   constructor(store: AppStore) {
@@ -58,6 +59,7 @@ export class AppModalsView {
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
   mount(container: HTMLElement): void {
     this.container = container;
+    this.lastRenderKey = null;
     this.render(this.store.getState());
   }
 
@@ -66,6 +68,7 @@ export class AppModalsView {
     if (this.container !== null) {
       this.container.replaceChildren();
     }
+    this.lastRenderKey = null;
     this.container = null;
   }
 
@@ -82,7 +85,8 @@ export class AppModalsView {
         this.reauthError = null;
       }
       this.lastModalKind = modalKind;
-      if (modalKind === "none") {
+      this.lastRenderKey = null;
+      if (modalKind === "none" && this.container.children.length > 0) {
         this.container.replaceChildren();
       }
       return;
@@ -94,7 +98,19 @@ export class AppModalsView {
       this.reauthPinBuffer = modal.kind === "pin_reauth" ? (modal.initialPin ?? "") : "";
       this.reauthError = null;
     }
+    const sameModal = this.lastModalKind === modalKind;
     this.lastModalKind = modalKind;
+
+    // Skip DOM rebuild on unrelated 1s HUD telemetry ticks to preserve modal scroll & input state
+    const renderKey = this.computeRenderKey(state);
+    if (sameModal && renderKey === this.lastRenderKey) {
+      return;
+    }
+    this.lastRenderKey = renderKey;
+
+    const prevScrollTop = sameModal
+      ? ((this.container.querySelector(".modal-card") as HTMLElement | null)?.scrollTop ?? 0)
+      : 0;
 
     const doc = getDoc(this.container);
     const backdrop = el(doc, "div", {
@@ -323,6 +339,20 @@ export class AppModalsView {
 
     backdrop.appendChild(card);
     this.container.replaceChildren(backdrop);
+    if (prevScrollTop > 0) {
+      card.scrollTop = prevScrollTop;
+    }
+  }
+
+  private computeRenderKey(state: AppState): string {
+    const kind = state.activeModal.kind;
+    if (kind === "power_control") {
+      return `${kind}|${isPrimaryAuthorityRole(state.role) ? "1" : "0"}`;
+    }
+    if (kind === "pin_reauth") {
+      return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}`;
+    }
+    return kind;
   }
 
   private handleReauthKey(key: string): void {

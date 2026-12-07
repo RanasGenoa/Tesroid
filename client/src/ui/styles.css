@@ -909,6 +909,11 @@ textarea {
   opacity: 0.72;
 }
 
+.hud-bar-slot {
+  height: 100%;
+  width: 100%;
+}
+
 .hud-bar__inner {
   height: 100%;
   width: 100%;

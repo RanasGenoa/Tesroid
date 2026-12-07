@@ -67,11 +67,17 @@ function hudPillBtn(
 export class HudBarView {
   private readonly store: AppStore;
   private container: HTMLElement | null = null;
+  private barSlotEl: HTMLElement | null = null;
+  private drawerSlotEl: HTMLElement | null = null;
+  private telemetryClusterEl: HTMLElement | null = null;
+  private lastBarKey: string | null = null;
+  private lastTelemetryKey: string | null = null;
+  private lastDrawerKey: string | null = null;
   private lastDrawer: HudDrawerState = "none";
   private keyboardDraft = "";
+  private keyboardRevision = 0;
   private youtubeQueryDraft = "";
   private favoriteError: string | null = null;
-  private shouldFocusKeyboard = false;
   private readonly kernel: HudBarKernel;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
@@ -88,7 +94,10 @@ export class HudBarView {
         this.youtubeQueryDraft = value;
       },
       favoriteError: () => this.favoriteError,
-      rerender: () => this.render(this.store.getState()),
+      rerender: () => {
+        this.keyboardRevision += 1;
+        this.render(this.store.getState());
+      },
       addCurrentPage: (state, favorites) => this.handleAddCurrentPage(state, favorites),
     };
   }
@@ -96,6 +105,7 @@ export class HudBarView {
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
   mount(container: HTMLElement): void {
     this.container = container;
+    this.resetDomRefs();
     this.render(this.store.getState());
   }
 
@@ -104,6 +114,7 @@ export class HudBarView {
     if (this.container !== null) {
       this.container.replaceChildren();
     }
+    this.resetDomRefs();
     this.container = null;
   }
 
@@ -116,37 +127,144 @@ export class HudBarView {
     if (state.route !== "STREAMING") {
       this.lastDrawer = "none";
       this.favoriteError = null;
-      this.container.replaceChildren();
+      if (this.barSlotEl !== null || this.drawerSlotEl !== null) {
+        this.container.replaceChildren();
+        this.resetDomRefs();
+      }
       this.container.className = "hud-bar is-hidden";
       return;
     }
 
     const doc = getDoc(this.container);
-    const prevKbInput = this.container.querySelector('[data-testid="virtual-keyboard-input"]');
-    const hadKbFocus = prevKbInput !== null && doc.activeElement === prevKbInput;
-    if (
-      (state.hud.drawer === "keyboard" && this.lastDrawer !== "keyboard") ||
-      (state.hud.drawer === "keyboard" && hadKbFocus)
-    ) {
-      this.shouldFocusKeyboard = true;
-    }
     if (state.hud.drawer !== "favorites") {
       this.favoriteError = null;
     }
-    this.lastDrawer = state.hud.drawer;
 
-    this.container.className = state.hud.dimmed ? "hud-bar hud-bar--dimmed" : "hud-bar";
+    const nextContainerClass = state.hud.dimmed ? "hud-bar hud-bar--dimmed" : "hud-bar";
+    if (this.container.className !== nextContainerClass) {
+      this.container.className = nextContainerClass;
+    }
 
-    const barInner = el(doc, "div", {
-      className: "hud-bar__inner",
-      attrs: { "data-testid": "hud-bar-inner" },
-    });
+    if (this.barSlotEl === null || this.drawerSlotEl === null) {
+      this.barSlotEl = el(doc, "div", { className: "hud-bar-slot" });
+      this.drawerSlotEl = el(doc, "div", { className: "hud-drawer-slot" });
+      this.container.replaceChildren(this.barSlotEl, this.drawerSlotEl);
+    }
 
     const isStandby = state.role === "SECONDARY_STANDBY";
     const isPrimary = isPrimaryAuthorityRole(state.role);
     const settings = state.settings;
     const targetFps = settings?.stream.fps ?? DEFAULT_STREAM_SETTINGS.fps;
     const currentBitrate = settings?.stream.videoBitrate ?? DEFAULT_STREAM_SETTINGS.videoBitrate;
+
+    // 1. Rebuild bar structure ONLY when structural controls change (not on 1s telemetry ticks)
+    const barKey = [
+      isStandby ? "1" : "0",
+      isPrimary ? "1" : "0",
+      settings === null ? "0" : "1",
+      String(targetFps),
+      String(currentBitrate),
+      state.hud.drawer,
+      state.hud.isYouTubePage ? "1" : "0",
+    ].join("|");
+
+    if (barKey !== this.lastBarKey) {
+      const nextBarInner = this.buildBarInner(
+        doc,
+        state,
+        isStandby,
+        isPrimary,
+        targetFps,
+        currentBitrate,
+      );
+      this.barSlotEl.replaceChildren(nextBarInner);
+      this.lastBarKey = barKey;
+      this.lastTelemetryKey = null;
+    }
+
+    // 2. Update telemetry cluster in-place without disturbing inputs or drawers
+    const rttRounded = state.hud.rttMs === null ? "null" : String(Math.round(state.hud.rttMs));
+    const fpsRounded = String(Math.round(state.hud.renderedFps));
+    const modeLabel = formatHudModeLabel(state.hud);
+    const modeMod = hudModeBadgeModifier(state.hud);
+    const telemetryKey = [
+      state.wsStatus,
+      state.hud.signalLevel,
+      rttRounded,
+      modeLabel,
+      modeMod,
+      isPrimary ? "1" : "0",
+      state.hud.isStaticScreen ? "1" : "0",
+      fpsRounded,
+      String(targetFps),
+    ].join("|");
+
+    if (this.telemetryClusterEl !== null && telemetryKey !== this.lastTelemetryKey) {
+      this.updateTelemetryCluster(doc, this.telemetryClusterEl, state, isPrimary, targetFps);
+      this.lastTelemetryKey = telemetryKey;
+    }
+
+    // 3. Rebuild drawer ONLY when drawer state, standby, favorites, or explicit keyboard reset changes
+    const drawerKey = this.computeDrawerKey(state, isStandby);
+    const drawerJustOpened = state.hud.drawer === "keyboard" && this.lastDrawer !== "keyboard";
+    this.lastDrawer = state.hud.drawer;
+
+    if (drawerKey !== this.lastDrawerKey) {
+      const prevKbInput = this.drawerSlotEl.querySelector('[data-testid="virtual-keyboard-input"]');
+      const hadKbFocus = prevKbInput !== null && doc.activeElement === prevKbInput;
+
+      if (state.hud.drawer === "keyboard") {
+        const nextDrawer = buildKeyboardDrawer(this.kernel, doc, isStandby);
+        this.drawerSlotEl.replaceChildren(nextDrawer);
+        if (drawerJustOpened || hadKbFocus) {
+          const kbInput = nextDrawer.querySelector(
+            '[data-testid="virtual-keyboard-input"]',
+          ) as HTMLInputElement | null;
+          kbInput?.focus();
+        }
+      } else if (state.hud.drawer === "favorites") {
+        this.drawerSlotEl.replaceChildren(buildFavoritesDrawer(this.kernel, doc, state));
+      } else {
+        this.drawerSlotEl.replaceChildren();
+      }
+      this.lastDrawerKey = drawerKey;
+    }
+  }
+
+  private resetDomRefs(): void {
+    this.barSlotEl = null;
+    this.drawerSlotEl = null;
+    this.telemetryClusterEl = null;
+    this.lastBarKey = null;
+    this.lastTelemetryKey = null;
+    this.lastDrawerKey = null;
+  }
+
+  private computeDrawerKey(state: AppState, isStandby: boolean): string {
+    if (state.hud.drawer === "none") {
+      return "none";
+    }
+    if (state.hud.drawer === "keyboard") {
+      return `keyboard|${isStandby ? "1" : "0"}|${this.keyboardRevision}`;
+    }
+    const favs = state.settings?.favorites ?? [];
+    const favSig = favs.map((f) => `${f.id}:${f.title}:${f.url}:${f.isHome ? 1 : 0}`).join(",");
+    return `favorites|${isStandby ? "1" : "0"}|${state.settings === null ? "0" : "1"}|${this.favoriteError ?? ""}|${favSig}`;
+  }
+
+  private buildBarInner(
+    doc: Document,
+    state: AppState,
+    isStandby: boolean,
+    isPrimary: boolean,
+    targetFps: number,
+    currentBitrate: number,
+  ): HTMLElement {
+    const settings = state.settings;
+    const barInner = el(doc, "div", {
+      className: "hud-bar__inner",
+      attrs: { "data-testid": "hud-bar-inner" },
+    });
 
     // Left controls (v0.8.0 cyber-instrument cluster)
     const leftGroup = el(doc, "div", {
@@ -171,35 +289,9 @@ export class HudBarView {
 
     leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
-    const fpsText = state.hud.isStaticScreen
-      ? "静止中"
-      : `${Math.round(state.hud.renderedFps)} FPS`;
-    const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
-
-    const telemetryCluster = el(doc, "div", { className: "hud-telemetry-cluster" }, [
-      buildSignalBadge(doc, state),
-      touchButton(
-        doc,
-        formatHudModeLabel(state.hud),
-        () => {
-          void this.store.requestStreamReset();
-        },
-        {
-          className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
-          disabled: !isPrimary,
-          attrs: { "data-action": "stream-reset", "data-testid": "hud-live-btn" },
-        },
-      ),
-      el(doc, "span", {
-        className: state.hud.isStaticScreen
-          ? "hud-badge"
-          : fpsHealthy
-            ? "hud-badge fps--ok"
-            : "hud-badge fps--warn",
-        text: fpsText,
-        attrs: { "data-testid": "hud-fps-badge" },
-      }),
-    ]);
+    const telemetryCluster = el(doc, "div", { className: "hud-telemetry-cluster" });
+    this.updateTelemetryCluster(doc, telemetryCluster, state, isPrimary, targetFps);
+    this.telemetryClusterEl = telemetryCluster;
     leftGroup.appendChild(telemetryCluster);
 
     leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
@@ -329,31 +421,53 @@ export class HudBarView {
 
     barInner.appendChild(leftGroup);
     barInner.appendChild(rightGroup);
+    return barInner;
+  }
 
-    const nodes: HTMLElement[] = [barInner];
-    if (state.hud.drawer === "keyboard") {
-      nodes.push(buildKeyboardDrawer(this.kernel, doc, isStandby));
-    } else if (state.hud.drawer === "favorites") {
-      nodes.push(buildFavoritesDrawer(this.kernel, doc, state));
-    }
-
-    this.container.replaceChildren(...nodes);
-
-    if (this.shouldFocusKeyboard) {
-      this.shouldFocusKeyboard = false;
-      const kbInput = this.container.querySelector(
-        '[data-testid="virtual-keyboard-input"]',
-      ) as HTMLInputElement | null;
-      kbInput?.focus();
-    }
+  private updateTelemetryCluster(
+    doc: Document,
+    cluster: HTMLElement,
+    state: AppState,
+    isPrimary: boolean,
+    targetFps: number,
+  ): void {
+    const fpsText = state.hud.isStaticScreen
+      ? "静止中"
+      : `${Math.round(state.hud.renderedFps)} FPS`;
+    const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
+    cluster.replaceChildren(
+      buildSignalBadge(doc, state),
+      touchButton(
+        doc,
+        formatHudModeLabel(state.hud),
+        () => {
+          void this.store.requestStreamReset();
+        },
+        {
+          className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
+          disabled: !isPrimary,
+          attrs: { "data-action": "stream-reset", "data-testid": "hud-live-btn" },
+        },
+      ),
+      el(doc, "span", {
+        className: state.hud.isStaticScreen
+          ? "hud-badge"
+          : fpsHealthy
+            ? "hud-badge fps--ok"
+            : "hud-badge fps--warn",
+        text: fpsText,
+        attrs: { "data-testid": "hud-fps-badge" },
+      }),
+    );
   }
 
   private async handleAddCurrentPage(
-    state: AppState,
+    _state: AppState,
     favorites: readonly FavoriteItem[],
   ): Promise<void> {
-    const url = state.hud.currentUrl ?? "";
-    const title = state.hud.currentTitle?.trim() || url;
+    const latest = this.store.getState();
+    const url = latest.hud.currentUrl ?? "";
+    const title = latest.hud.currentTitle?.trim() || url;
     const id = `fav-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const result = addFavorite(favorites, { id, title, url });
     if (!result.ok) {

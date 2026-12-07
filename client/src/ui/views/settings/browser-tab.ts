@@ -186,12 +186,13 @@ export function renderBrowserTab(
             doc,
             "＋ 現在のページを追加",
             () => {
+              const latestHud = ctx.store.getState().hud;
               void handleAddFavorite(
                 ctx,
                 tab,
                 favorites,
-                state.hud.currentTitle?.trim() || state.hud.currentUrl || "",
-                state.hud.currentUrl ?? "",
+                latestHud.currentTitle?.trim() || latestHud.currentUrl || "",
+                latestHud.currentUrl ?? "",
               );
             },
             {
