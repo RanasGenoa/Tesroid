@@ -1,6 +1,7 @@
 import type { HealthResponse } from "@tesroid/shared";
 import { type AppState, type AppStore, isPrimaryAuthorityRole } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 
 export class ViewportOverlayView {
   private readonly store: AppStore;
@@ -49,16 +50,19 @@ export class ViewportOverlayView {
             attrs: { "data-testid": "overlay-rear-standby" },
           },
           [
-            el(doc, "h2", { text: "後席待機中" }),
-            el(doc, "p", { text: "前席（プライマリ）が接続すると自動で視聴を開始します。" }),
-            touchButton(
-              doc,
-              "切断",
-              () => {
-                this.store.disconnectExplicit();
-              },
-              { className: "btn btn--danger", attrs: { "data-action": "standby-disconnect" } },
-            ),
+            el(doc, "div", { className: "notice-card" }, [
+              svgSpan(doc, ICONS.monitor),
+              el(doc, "h2", { text: "後席待機中" }),
+              el(doc, "p", { text: "前席（プライマリ）が接続すると自動で視聴を開始します。" }),
+              touchButton(
+                doc,
+                "切断",
+                () => {
+                  this.store.disconnectExplicit();
+                },
+                { className: "btn btn--danger", attrs: { "data-action": "standby-disconnect" } },
+              ),
+            ]),
           ],
         ),
       );
@@ -79,19 +83,6 @@ export class ViewportOverlayView {
           void this.store.resumeSystem();
         });
       }
-      overlay.appendChild(
-        el(doc, "div", { className: "spinner", attrs: { "data-testid": "overlay-spinner" } }),
-      );
-      overlay.appendChild(el(doc, "h2", { text: "スリープ中" }));
-      overlay.appendChild(
-        el(doc, "p", {
-          text: isPrimary
-            ? "画面または「復帰」をタップしてブラウザを再開します。"
-            : "プライマリ端末による復帰を待っています。",
-        }),
-      );
-      // 仕様 07 AC-07B: スリープ中も Browser/配信の稼働状態バッジをヘルス API 実データで示す。
-      overlay.appendChild(this.buildStatusRow(doc, state.health));
       const actions = el(doc, "div", { className: "row-actions" });
       if (isPrimary) {
         actions.appendChild(
@@ -115,7 +106,21 @@ export class ViewportOverlayView {
           { className: "btn btn--danger", attrs: { "data-action": "sleep-disconnect" } },
         ),
       );
-      overlay.appendChild(actions);
+
+      // 仕様 07 AC-07B: スリープ中も Browser/配信の稼働状態バッジをヘルス API 実データで示す。
+      overlay.appendChild(
+        el(doc, "div", { className: "notice-card" }, [
+          el(doc, "div", { className: "spinner", attrs: { "data-testid": "overlay-spinner" } }),
+          el(doc, "h2", { text: "スリープ中" }),
+          el(doc, "p", {
+            text: isPrimary
+              ? "画面または「復帰」をタップしてブラウザを再開します。"
+              : "プライマリ端末による復帰を待っています。",
+          }),
+          this.buildStatusRow(doc, state.health),
+          actions,
+        ]),
+      );
       this.container.replaceChildren(overlay);
       return;
     }
@@ -132,10 +137,12 @@ export class ViewportOverlayView {
             attrs: { "data-testid": "overlay-starting" },
           },
           [
-            el(doc, "div", { className: "spinner", attrs: { "data-testid": "overlay-spinner" } }),
-            el(doc, "h2", { text: "起動中..." }),
-            el(doc, "p", { text: "ブラウザとエンコーダを起動しています。" }),
-            statusRow,
+            el(doc, "div", { className: "notice-card" }, [
+              el(doc, "div", { className: "spinner", attrs: { "data-testid": "overlay-spinner" } }),
+              el(doc, "h2", { text: "起動中..." }),
+              el(doc, "p", { text: "仮想ブラウザとエンコーダを起動しています。" }),
+              statusRow,
+            ]),
           ],
         ),
       );
@@ -152,8 +159,11 @@ export class ViewportOverlayView {
             attrs: { "data-testid": "overlay-restarting" },
           },
           [
-            el(doc, "h2", { text: "復帰 / 再起動中..." }),
-            el(doc, "p", { text: "ブラウザと配信を再起動しています。" }),
+            el(doc, "div", { className: "notice-card" }, [
+              el(doc, "div", { className: "spinner" }),
+              el(doc, "h2", { text: "復帰 / 再起動中..." }),
+              el(doc, "p", { text: "仮想ブラウザと配信を再起動しています。" }),
+            ]),
           ],
         ),
       );
@@ -170,31 +180,37 @@ export class ViewportOverlayView {
             attrs: { "data-testid": "overlay-error" },
           },
           [
-            el(doc, "h2", { text: "エラーが発生しました" }),
-            el(doc, "p", {
-              text: state.errorBanner ?? "ブラウザまたはエンコーダで異常が発生しました。",
-            }),
-            el(doc, "div", { className: "row-actions" }, [
-              ...(isPrimary
-                ? [
-                    touchButton(
-                      doc,
-                      "ブラウザを再起動",
-                      () => {
-                        void this.store.restartBrowser();
-                      },
-                      { className: "btn btn--primary", attrs: { "data-action": "error-restart" } },
-                    ),
-                  ]
-                : []),
-              touchButton(
-                doc,
-                "切断",
-                () => {
-                  this.store.disconnectExplicit();
-                },
-                { className: "btn btn--danger", attrs: { "data-action": "error-disconnect" } },
-              ),
+            el(doc, "div", { className: "notice-card" }, [
+              svgSpan(doc, ICONS.alertLarge),
+              el(doc, "h2", { text: "エラーが発生しました" }),
+              el(doc, "p", {
+                text: state.errorBanner ?? "ブラウザまたはエンコーダで異常が発生しました。",
+              }),
+              el(doc, "div", { className: "row-actions" }, [
+                ...(isPrimary
+                  ? [
+                      touchButton(
+                        doc,
+                        "ブラウザを再起動",
+                        () => {
+                          void this.store.restartBrowser();
+                        },
+                        {
+                          className: "btn btn--primary",
+                          attrs: { "data-action": "error-restart" },
+                        },
+                      ),
+                    ]
+                  : []),
+                touchButton(
+                  doc,
+                  "切断",
+                  () => {
+                    this.store.disconnectExplicit();
+                  },
+                  { className: "btn btn--danger", attrs: { "data-action": "error-disconnect" } },
+                ),
+              ]),
             ]),
           ],
         ),
@@ -212,16 +228,22 @@ export class ViewportOverlayView {
             attrs: { "data-testid": "overlay-disconnected" },
           },
           [
-            el(doc, "h2", { text: "再接続中..." }),
-            el(doc, "p", { text: "サーバーとの接続を復旧しています。" }),
-            touchButton(
-              doc,
-              "切断",
-              () => {
-                this.store.disconnectExplicit();
-              },
-              { className: "btn btn--danger", attrs: { "data-action": "disconnect-from-overlay" } },
-            ),
+            el(doc, "div", { className: "notice-card" }, [
+              el(doc, "div", { className: "spinner" }),
+              el(doc, "h2", { text: "再接続中..." }),
+              el(doc, "p", { text: "サーバーとの接続を復旧しています。" }),
+              touchButton(
+                doc,
+                "切断",
+                () => {
+                  this.store.disconnectExplicit();
+                },
+                {
+                  className: "btn btn--danger",
+                  attrs: { "data-action": "disconnect-from-overlay" },
+                },
+              ),
+            ]),
           ],
         ),
       );
@@ -229,17 +251,20 @@ export class ViewportOverlayView {
     }
 
     if (state.audioUnlockNeeded && isPrimary) {
+      const unlockBtn = el(
+        doc,
+        "button",
+        {
+          className: "btn btn--primary",
+          attrs: { type: "button", "data-action": "unlock-audio" },
+        },
+        [svgSpan(doc, ICONS.volume2), el(doc, "span", { text: "タップして音声再生を有効化" })],
+      );
+      unlockBtn.addEventListener("click", () => {
+        void this.store.unlockAudioOnGesture();
+      });
       this.container.replaceChildren(
-        el(doc, "div", { className: "audio-unlock-banner" }, [
-          touchButton(
-            doc,
-            "代理昇格: タップして音声再生を有効化",
-            () => {
-              void this.store.unlockAudioOnGesture();
-            },
-            { className: "btn btn--primary", attrs: { "data-action": "unlock-audio" } },
-          ),
-        ]),
+        el(doc, "div", { className: "audio-unlock-banner" }, [unlockBtn]),
       );
       return;
     }
@@ -267,16 +292,30 @@ export class ViewportOverlayView {
     const browserOn = health !== null && health.powerState === "ACTIVE";
     const encoderRunning = health?.encoder.running === true;
     return el(doc, "div", { className: "overlay-status-row" }, [
-      el(doc, "span", {
-        className: browserOn ? "hud-badge status-badge--on" : "hud-badge status-badge--off",
-        text: `Browser: ${browserLabel}`,
-        attrs: { "data-testid": "overlay-badge-browser" },
-      }),
-      el(doc, "span", {
-        className: encoderRunning ? "hud-badge status-badge--on" : "hud-badge status-badge--off",
-        text: `配信: ${encoderRunning ? "送信中" : "待機中"}`,
-        attrs: { "data-testid": "overlay-badge-encoder" },
-      }),
+      el(
+        doc,
+        "span",
+        {
+          className: browserOn ? "hud-badge status-badge--on" : "hud-badge status-badge--off",
+          attrs: { "data-testid": "overlay-badge-browser" },
+        },
+        [
+          el(doc, "span", { className: "status-dot" }),
+          el(doc, "span", { text: `Browser: ${browserLabel}` }),
+        ],
+      ),
+      el(
+        doc,
+        "span",
+        {
+          className: encoderRunning ? "hud-badge status-badge--on" : "hud-badge status-badge--off",
+          attrs: { "data-testid": "overlay-badge-encoder" },
+        },
+        [
+          el(doc, "span", { className: "status-dot" }),
+          el(doc, "span", { text: `配信: ${encoderRunning ? "送信中" : "待機中"}` }),
+        ],
+      ),
     ]);
   }
 }

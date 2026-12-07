@@ -8,13 +8,61 @@ import {
   hudModeBadgeModifier,
   isPrimaryAuthorityRole,
 } from "../../state/index.js";
-import { el, getDoc, iconButton, touchButton } from "../dom.js";
+import { el, getDoc, svgIconButton, touchButton } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
 import { buildFavoritesDrawer } from "./hud-favorites-drawer.js";
 import { buildKeyboardDrawer } from "./hud-keyboard-drawer.js";
 import { buildSignalBadge } from "./hud-signal-badge.js";
 import { buildYouTubeSearchForm } from "./hud-youtube-form.js";
+
+function hudIconBtn(
+  doc: Document,
+  ariaLabel: string,
+  iconSvg: string,
+  onClick: () => void,
+  options?: {
+    readonly className?: string;
+    readonly attrs?: Readonly<Record<string, string>>;
+    readonly disabled?: boolean;
+  },
+): HTMLButtonElement {
+  return svgIconButton(doc, ariaLabel, iconSvg, onClick, {
+    ...options,
+    className: options?.className ?? "hud-btn hud-icon-btn",
+  });
+}
+
+function hudPillBtn(
+  doc: Document,
+  iconSvg: string,
+  label: string,
+  onClick: () => void,
+  options?: {
+    readonly className?: string;
+    readonly attrs?: Readonly<Record<string, string>>;
+    readonly disabled?: boolean;
+  },
+): HTMLButtonElement {
+  const btn = el(
+    doc,
+    "button",
+    {
+      className: options?.className ?? "hud-btn hud-pill-btn",
+      attrs: {
+        type: "button",
+        ...(options?.attrs ?? {}),
+      },
+    },
+    [svgSpan(doc, iconSvg), el(doc, "span", { text: label })],
+  );
+  if (options?.disabled) {
+    btn.disabled = true;
+  }
+  btn.addEventListener("click", onClick);
+  return btn;
+}
 
 export class HudBarView {
   private readonly store: AppStore;
@@ -100,27 +148,36 @@ export class HudBarView {
     const targetFps = settings?.stream.fps ?? DEFAULT_STREAM_SETTINGS.fps;
     const currentBitrate = settings?.stream.videoBitrate ?? DEFAULT_STREAM_SETTINGS.videoBitrate;
 
-    // Left controls (6 items)
+    // Left controls (v0.8.0 cyber-instrument cluster)
     const leftGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-left" },
     });
 
     leftGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "電源",
-        '<path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/>',
+        ICONS.power,
         () => {
           this.store.openModal({ kind: "power_control" });
         },
-        { className: "hud-btn", attrs: { "data-action": "open-power" } },
+        {
+          className: "hud-btn hud-stop-btn",
+          attrs: { "data-action": "open-power" },
+        },
       ),
     );
 
-    leftGroup.appendChild(buildSignalBadge(doc, state));
+    leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
-    leftGroup.appendChild(
+    const fpsText = state.hud.isStaticScreen
+      ? "静止中"
+      : `${Math.round(state.hud.renderedFps)} FPS`;
+    const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
+
+    const telemetryCluster = el(doc, "div", { className: "hud-telemetry-cluster" }, [
+      buildSignalBadge(doc, state),
       touchButton(
         doc,
         formatHudModeLabel(state.hud),
@@ -133,13 +190,6 @@ export class HudBarView {
           attrs: { "data-action": "stream-reset", "data-testid": "hud-live-btn" },
         },
       ),
-    );
-
-    const fpsText = state.hud.isStaticScreen
-      ? "静止中"
-      : `${Math.round(state.hud.renderedFps)} FPS`;
-    const fpsHealthy = state.hud.renderedFps >= targetFps * 0.8;
-    leftGroup.appendChild(
       el(doc, "span", {
         className: state.hud.isStaticScreen
           ? "hud-badge"
@@ -149,17 +199,20 @@ export class HudBarView {
         text: fpsText,
         attrs: { "data-testid": "hud-fps-badge" },
       }),
-    );
+    ]);
+    leftGroup.appendChild(telemetryCluster);
+
+    leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
     leftGroup.appendChild(
-      touchButton(
+      hudPillBtn(
         doc,
+        ICONS.zap,
         `${targetFps} FPS`,
         () => {
           void this.store.cycleFps();
         },
         {
-          className: "hud-btn",
           disabled: settings === null,
           attrs: { "data-action": "cycle-fps", "data-testid": "hud-fps-toggle" },
         },
@@ -167,51 +220,53 @@ export class HudBarView {
     );
 
     leftGroup.appendChild(
-      touchButton(
+      hudPillBtn(
         doc,
+        ICONS.signal,
         formatBitrateLabel(currentBitrate),
         () => {
           void this.store.cycleBitrate();
         },
         {
-          className: "hud-btn",
           disabled: settings === null,
           attrs: { "data-action": "cycle-bitrate", "data-testid": "hud-bitrate-toggle" },
         },
       ),
     );
 
-    // Right controls (6 items)
+    // Right controls (nav + YouTube search + settings)
     const rightGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-right" },
     });
 
     rightGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "キーボード",
-        '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="7" cy="10" r="0.6"/><circle cx="12" cy="10" r="0.6"/><circle cx="17" cy="10" r="0.6"/><path d="M8 14h8"/>',
+        ICONS.keyboard,
         () => {
           this.store.toggleDrawer("keyboard");
         },
         {
-          className: state.hud.drawer === "keyboard" ? "hud-btn btn--primary" : "hud-btn",
+          className:
+            state.hud.drawer === "keyboard"
+              ? "hud-btn hud-icon-btn btn--primary"
+              : "hud-btn hud-icon-btn",
           attrs: { "data-action": "toggle-keyboard", "data-testid": "hud-keyboard-btn" },
         },
       ),
     );
 
     rightGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "戻る",
-        '<path d="M15 6l-6 6 6 6"/>',
+        ICONS.back,
         () => {
           this.store.navigateBack();
         },
         {
-          className: "hud-btn",
           disabled: isStandby,
           attrs: { "data-action": "history-back" },
         },
@@ -219,15 +274,14 @@ export class HudBarView {
     );
 
     rightGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "ホームへ戻る",
-        '<path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/>',
+        ICONS.home,
         () => {
           this.store.navigateHome();
         },
         {
-          className: "hud-btn",
           disabled: isStandby,
           attrs: { "data-action": "navigate-home" },
         },
@@ -235,34 +289,39 @@ export class HudBarView {
     );
 
     rightGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "お気に入り",
-        '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6-5.4-2.9-5.4 2.9 1.1-6L3.2 9.4l6.1-.8z"/>',
+        ICONS.star,
         () => {
           this.store.toggleDrawer("favorites");
         },
         {
-          className: state.hud.drawer === "favorites" ? "hud-btn btn--primary" : "hud-btn",
+          className:
+            state.hud.drawer === "favorites"
+              ? "hud-btn hud-icon-btn btn--primary"
+              : "hud-btn hud-icon-btn",
           attrs: { "data-action": "toggle-favorites", "data-testid": "hud-favorites-btn" },
         },
       ),
     );
 
     if (state.hud.isYouTubePage) {
+      rightGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
       rightGroup.appendChild(buildYouTubeSearchForm(this.kernel, doc, isStandby));
     }
 
+    rightGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
+
     rightGroup.appendChild(
-      iconButton(
+      hudIconBtn(
         doc,
         "設定",
-        '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+        ICONS.settings,
         () => {
           this.store.openSettingsWithAuthCheck();
         },
         {
-          className: "hud-btn",
           attrs: { "data-action": "open-settings", "data-testid": "hud-settings-btn" },
         },
       ),

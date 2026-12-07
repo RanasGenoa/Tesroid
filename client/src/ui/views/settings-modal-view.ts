@@ -1,6 +1,7 @@
 import { type EncoderBackend, isValidPin, normalizeDisplayScaleForUi } from "@tesroid/shared";
 import type { AppState, AppStore, SettingsTabId } from "../../state/index.js";
-import { el, getDoc, touchButton } from "../dom.js";
+import { el, getDoc } from "../dom.js";
+import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
 import { type PickerValue, TouchPickerHost, type TouchPickerOption } from "../touch-picker.js";
 import {
@@ -144,39 +145,54 @@ export class SettingsModalView {
       attrs: { "data-testid": "settings-modal" },
     });
 
+    const closeBtn = el(
+      doc,
+      "button",
+      {
+        className: "btn modal-close-btn",
+        attrs: { type: "button", "aria-label": "閉じる", "data-action": "close-settings" },
+      },
+      [svgSpan(doc, ICONS.close)],
+    );
+    closeBtn.addEventListener("click", () => this.store.closeModal());
+
     card.appendChild(
       el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "strong", { text: "設定・管理コンソール" }),
-        touchButton(doc, "閉じる", () => this.store.closeModal(), {
-          className: "btn",
-          attrs: { "data-action": "close-settings" },
-        }),
+        el(doc, "span", { className: "screen-topbar__title" }, [
+          svgSpan(doc, ICONS.settings),
+          el(doc, "span", { text: "Tesroid v2 設定・管理コンソール" }),
+        ]),
+        closeBtn,
       ]),
     );
 
-    const tabs: readonly { readonly id: SettingsTabId; readonly label: string }[] = [
-      { id: "browser", label: "Web ブラウザ" },
-      { id: "general", label: "一般・配信設定" },
-      { id: "metrics", label: "品質メトリクス" },
+    const tabs: readonly {
+      readonly id: SettingsTabId;
+      readonly label: string;
+      readonly icon: string;
+    }[] = [
+      { id: "browser", label: "Webブラウザ", icon: ICONS.globe },
+      { id: "general", label: "一般 & PIN", icon: ICONS.settings },
+      { id: "metrics", label: "品質統計", icon: ICONS.activity },
     ];
     const tabBar = el(doc, "div", {
       className: "tab-bar",
       attrs: { "data-testid": "settings-tabs" },
     });
     for (const tab of tabs) {
-      tabBar.appendChild(
-        touchButton(
-          doc,
-          tab.label,
-          () => {
-            this.store.openModal({ kind: "settings", activeTab: tab.id });
-          },
-          {
-            className: activeTab === tab.id ? "btn tab-btn--active" : "btn",
-            attrs: { "data-settings-tab": tab.id },
-          },
-        ),
+      const btn = el(
+        doc,
+        "button",
+        {
+          className: activeTab === tab.id ? "btn tab-btn tab-btn--active" : "btn tab-btn",
+          attrs: { type: "button", "data-settings-tab": tab.id },
+        },
+        [svgSpan(doc, tab.icon), el(doc, "span", { text: tab.label })],
       );
+      btn.addEventListener("click", () => {
+        this.store.openModal({ kind: "settings", activeTab: tab.id });
+      });
+      tabBar.appendChild(btn);
     }
     card.appendChild(tabBar);
 
