@@ -1,9 +1,4 @@
-import {
-  calculateVideoFeedDepthLimit,
-  isValidStreamEpoch,
-  STREAM_EPOCH_INITIAL,
-  VIDEO_FEED_DEPTH_CONSTANTS,
-} from "@tesroid/shared";
+import { calculateVideoFeedDepthLimit, VIDEO_FEED_DEPTH_CONSTANTS } from "@tesroid/shared";
 import {
   type ClientClock,
   type ClientTimerHandle,
@@ -16,6 +11,11 @@ import type {
   VideoDecoderFactory,
   VideoFrameLike,
 } from "./ports.js";
+import {
+  initialVideoDecoderState,
+  transitionVideoDecoderState,
+  type VideoDecoderLifecycleState,
+} from "./video-decoder-state.js";
 
 const MAX_PENDING_KEY_FLAGS = 256;
 
@@ -99,19 +99,14 @@ export class VideoDecoderPipeline {
   private readonly clock: ClientClock;
   private readonly decoderFactory: VideoDecoderFactory;
 
-  private activeEpoch: number = STREAM_EPOCH_INITIAL;
-  private decoderGen = 0;
-  private resetSequence = 0;
+  private lifecycle: VideoDecoderLifecycleState = initialVideoDecoderState();
   private decoder: VideoDecoderAdapter | null = null;
-  private configured = false;
   // 投入ゲート（pre-decode planFeeds）が読む総 in-flight 実測。WebCodecs は出力フレーム
   // 生成時に decodeQueueSize を減算し delivery（onOutput）は後続タスクで走るため、
   // decodeQueueSize 単独では出力パイプライン分だけ過小計上になる（仕様 04 §2.1、AC-26）。
   private outstandingFeeds = 0;
   // 入力 PTS → key フラグの対応。デコーダ出力の GOP 境界判定にのみ用いる（仕様 04 AC-13）。
   private readonly pendingKeyFlags = new Map<number, boolean>();
-  private disposed = false;
-  private lastConfigBytes: Uint8Array | null = null;
   private recoveryTimer: ClientTimerHandle | null = null;
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
@@ -123,11 +118,11 @@ export class VideoDecoderPipeline {
 
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   async configure(avccConfigBytes: Uint8Array, streamEpoch: number): Promise<boolean> {
-    if (this.disposed || streamEpoch < this.activeEpoch) {
+    if (this.lifecycle.kind === "DISPOSED" || streamEpoch < this.lifecycle.epoch) {
       return false;
     }
 
-    if (streamEpoch > this.activeEpoch) {
+    if (streamEpoch > this.lifecycle.epoch) {
       this.reset(streamEpoch);
     }
 
@@ -137,19 +132,22 @@ export class VideoDecoderPipeline {
     }
 
     if (
-      streamEpoch === this.activeEpoch &&
-      this.configured &&
+      this.lifecycle.kind === "CONFIGURED" &&
+      streamEpoch === this.lifecycle.epoch &&
       this.decoder !== null &&
       this.decoder.state === "configured" &&
-      bytesEqual(this.lastConfigBytes, avccConfigBytes)
+      bytesEqual(this.lifecycle.lastConfigBytes, avccConfigBytes)
     ) {
       return true;
     }
 
     const configCopy = new Uint8Array(avccConfigBytes);
-    this.lastConfigBytes = configCopy;
+    this.lifecycle = transitionVideoDecoderState(this.lifecycle, {
+      type: "BEGIN_PROBE",
+      configBytes: configCopy,
+    });
+    const probeGen = this.lifecycle.gen;
 
-    const probeGen = ++this.decoderGen;
     const candidates = buildProbeCandidates(parsed);
     let selected: VideoDecoderConfigProbe | null = null;
 
@@ -160,7 +158,11 @@ export class VideoDecoderPipeline {
       } catch {
         supported = false;
       }
-      if (this.disposed || probeGen !== this.decoderGen || streamEpoch !== this.activeEpoch) {
+      if (
+        this.lifecycle.kind === "DISPOSED" ||
+        probeGen !== this.lifecycle.gen ||
+        streamEpoch !== this.lifecycle.epoch
+      ) {
         return false;
       }
       if (supported) {
@@ -170,19 +172,26 @@ export class VideoDecoderPipeline {
     }
 
     if (selected === null) {
+      this.lifecycle = transitionVideoDecoderState(this.lifecycle, {
+        type: "PROBE_FAILED",
+        probeGen,
+      });
       return false;
     }
 
     safeCloseDecoder(this.decoder);
     this.decoder = null;
-    this.configured = false;
     this.outstandingFeeds = 0;
 
     const boundEpoch = streamEpoch;
 
     const adapter = this.decoderFactory.create({
       onOutput: (frame) => {
-        if (this.disposed || probeGen !== this.decoderGen || boundEpoch !== this.activeEpoch) {
+        if (
+          this.lifecycle.kind === "DISPOSED" ||
+          probeGen !== this.lifecycle.gen ||
+          boundEpoch !== this.lifecycle.epoch
+        ) {
           try {
             frame.close();
           } catch {
@@ -208,7 +217,10 @@ export class VideoDecoderPipeline {
     try {
       adapter.configure(selected);
       this.decoder = adapter;
-      this.configured = true;
+      this.lifecycle = transitionVideoDecoderState(this.lifecycle, {
+        type: "PROBE_SUCCEEDED",
+        probeGen,
+      });
       return true;
     } catch (err) {
       safeCloseDecoder(adapter);
@@ -220,16 +232,15 @@ export class VideoDecoderPipeline {
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   decode(avccPayload: Uint8Array, ptsUs: number, isKeyframe: boolean, streamEpoch: number): void {
     if (
-      this.disposed ||
-      !this.configured ||
+      this.lifecycle.kind !== "CONFIGURED" ||
       this.decoder === null ||
       this.decoder.state !== "configured" ||
-      streamEpoch !== this.activeEpoch
+      streamEpoch !== this.lifecycle.epoch
     ) {
       return;
     }
 
-    const gen = this.decoderGen;
+    const gen = this.lifecycle.gen;
     this.pendingKeyFlags.set(ptsUs, isKeyframe);
     while (this.pendingKeyFlags.size > MAX_PENDING_KEY_FLAGS) {
       const oldestKey = this.pendingKeyFlags.keys().next().value;
@@ -249,8 +260,7 @@ export class VideoDecoderPipeline {
   // Spec: docs/specs/04-client-playback-avsync.md#2.1（AC-33）
   isReadyToDecode(): boolean {
     return (
-      !this.disposed &&
-      this.configured &&
+      this.lifecycle.kind === "CONFIGURED" &&
       this.decoder !== null &&
       this.decoder.state === "configured"
     );
@@ -269,53 +279,46 @@ export class VideoDecoderPipeline {
   // Spec: docs/specs/04-client-playback-avsync.md#2.1
   reset(newStreamEpoch: number, options?: { readonly rebaseline?: boolean }): void {
     this.cancelRecoveryTimer();
-    this.resetSequence += 1;
-    this.decoderGen += 1;
     this.pendingKeyFlags.clear();
     this.outstandingFeeds = 0;
-    const rebaseline = options?.rebaseline === true && isValidStreamEpoch(newStreamEpoch);
-    if (rebaseline || newStreamEpoch > this.activeEpoch) {
-      this.activeEpoch = newStreamEpoch;
-      this.lastConfigBytes = null;
-    } else if (newStreamEpoch === this.activeEpoch) {
-      this.activeEpoch = newStreamEpoch;
-    }
+    this.lifecycle = transitionVideoDecoderState(this.lifecycle, {
+      type: "RESET",
+      newStreamEpoch,
+      rebaseline: options?.rebaseline,
+    });
     safeCloseDecoder(this.decoder);
     this.decoder = null;
-    this.configured = false;
   }
 
   // Spec: docs/specs/04-client-playback-avsync.md#3
   dispose(): void {
-    this.disposed = true;
     this.cancelRecoveryTimer();
-    this.resetSequence += 1;
-    this.decoderGen += 1;
     this.pendingKeyFlags.clear();
+    this.lifecycle = transitionVideoDecoderState(this.lifecycle, { type: "DISPOSE" });
     safeCloseDecoder(this.decoder);
     this.decoder = null;
-    this.configured = false;
-    this.lastConfigBytes = null;
   }
 
   private handleDecoderError(error: Error, errorGen: number): void {
-    if (this.disposed || errorGen !== this.decoderGen) {
+    if (this.lifecycle.kind === "DISPOSED" || errorGen !== this.lifecycle.gen) {
       return;
     }
-    this.decoderGen += 1;
     this.pendingKeyFlags.clear();
     this.outstandingFeeds = 0;
     safeCloseDecoder(this.decoder);
     this.decoder = null;
-    this.configured = false;
+    this.lifecycle = transitionVideoDecoderState(this.lifecycle, {
+      type: "DECODER_ERROR",
+      errorGen,
+    });
     this.callbacks.onDecoderError(error);
     this.armRecoveryTimer();
   }
 
   private armRecoveryTimer(): void {
     this.cancelRecoveryTimer();
-    const recoveryEpoch = this.activeEpoch;
-    const recoveryResetSeq = this.resetSequence;
+    const recoveryEpoch = this.lifecycle.epoch;
+    const recoveryResetSeq = this.lifecycle.resetSequence;
     this.recoveryTimer = this.clock.setTimeout(() => {
       this.recoveryTimer = null;
       void this.runErrorRecovery(recoveryEpoch, recoveryResetSeq);
@@ -324,19 +327,20 @@ export class VideoDecoderPipeline {
 
   private async runErrorRecovery(recoveryEpoch: number, recoveryResetSeq: number): Promise<void> {
     if (
-      this.disposed ||
-      this.activeEpoch !== recoveryEpoch ||
-      this.resetSequence !== recoveryResetSeq
+      this.lifecycle.kind === "DISPOSED" ||
+      this.lifecycle.epoch !== recoveryEpoch ||
+      this.lifecycle.resetSequence !== recoveryResetSeq
     ) {
       return;
     }
-    if (this.lastConfigBytes !== null) {
-      await this.configure(this.lastConfigBytes, recoveryEpoch);
+    if (this.lifecycle.lastConfigBytes !== null) {
+      await this.configure(this.lifecycle.lastConfigBytes, recoveryEpoch);
     }
+    const current = this.lifecycle as VideoDecoderLifecycleState;
     if (
-      this.disposed ||
-      this.activeEpoch !== recoveryEpoch ||
-      this.resetSequence !== recoveryResetSeq
+      current.kind === "DISPOSED" ||
+      current.epoch !== recoveryEpoch ||
+      current.resetSequence !== recoveryResetSeq
     ) {
       return;
     }
