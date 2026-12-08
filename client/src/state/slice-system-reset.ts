@@ -25,25 +25,42 @@ function extractRemainingAttempts(
 export class SystemResetSlice {
   private pollTimer: ClientTimerHandle | null = null;
   private pollStartedAtMs = 0;
+  private inFlight = false;
 
   constructor(private readonly ctx: SystemResetSliceContext) {}
 
   async submitLegacyReset(pin?: string): Promise<boolean> {
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    const result = await this.ctx.deps.rest.resetLegacyData(pin);
-    if (this.ctx.isDisposed()) {
+    if (this.inFlight || this.ctx.getState().route === "RESTARTING") {
       return false;
     }
-    return this.handleResetApiResult(result);
+    this.inFlight = true;
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    try {
+      const result = await this.ctx.deps.rest.resetLegacyData(pin);
+      if (this.ctx.isDisposed()) {
+        return false;
+      }
+      return this.handleResetApiResult(result);
+    } finally {
+      this.inFlight = false;
+    }
   }
 
   async submitFactoryReset(pin: string): Promise<boolean> {
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    const result = await this.ctx.deps.rest.factoryReset(pin);
-    if (this.ctx.isDisposed()) {
+    if (this.inFlight || this.ctx.getState().route === "RESTARTING") {
       return false;
     }
-    return this.handleResetApiResult(result);
+    this.inFlight = true;
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    try {
+      const result = await this.ctx.deps.rest.factoryReset(pin);
+      if (this.ctx.isDisposed()) {
+        return false;
+      }
+      return this.handleResetApiResult(result);
+    } finally {
+      this.inFlight = false;
+    }
   }
 
   async retryRestartCheck(): Promise<void> {
@@ -60,6 +77,10 @@ export class SystemResetSlice {
   }
 
   private handleResetApiResult(result: RestApiResult<SystemResetResponse>): boolean {
+    // 既に再起動待機へ遷移済みの場合は、遅延到着した失敗応答で待機画面のエラーバナーを上書きしない。
+    if (this.ctx.getState().route === "RESTARTING") {
+      return false;
+    }
     if (!result.ok) {
       const remaining = extractRemainingAttempts(result);
       if (remaining !== null) {

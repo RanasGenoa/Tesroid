@@ -67,6 +67,7 @@ export class AppModalsView {
   private container: HTMLElement | null = null;
   private reauthPinBuffer = "";
   private reauthError: string | null = null;
+  private factoryResetSubmitting = false;
   private lastModalKind = "none";
   private lastRenderKey: string | null = null;
 
@@ -102,6 +103,7 @@ export class AppModalsView {
       if (this.lastModalKind !== modalKind) {
         this.reauthPinBuffer = "";
         this.reauthError = null;
+        this.factoryResetSubmitting = false;
       }
       this.lastModalKind = modalKind;
       this.lastRenderKey = null;
@@ -119,6 +121,7 @@ export class AppModalsView {
       const modal = state.activeModal;
       this.reauthPinBuffer = modal.kind === "pin_reauth" ? (modal.initialPin ?? "") : "";
       this.reauthError = null;
+      this.factoryResetSubmitting = false;
     }
     const sameModal = this.lastModalKind === modalKind;
     this.lastModalKind = modalKind;
@@ -273,8 +276,11 @@ export class AppModalsView {
           keyAttr: "data-factory-reset-key",
           cancelAction: "factory-reset-cancel",
           submitAction: "factory-reset-execute",
-          submitLabel: "完全リセットして再起動",
+          submitLabel: this.factoryResetSubmitting
+            ? "リセットを実行中..."
+            : "完全リセットして再起動",
           submitClass: "btn btn--danger",
+          submitDisabled: this.factoryResetSubmitting,
           onSubmit: () => this.submitFactoryReset(),
         });
         break;
@@ -290,6 +296,7 @@ export class AppModalsView {
           submitAction: "reauth-submit",
           submitLabel: "認証",
           submitClass: "btn btn--primary",
+          submitDisabled: false,
           onSubmit: () => this.submitReauth(),
         });
         break;
@@ -316,6 +323,7 @@ export class AppModalsView {
       readonly submitAction: string;
       readonly submitLabel: string;
       readonly submitClass: string;
+      readonly submitDisabled: boolean;
       readonly onSubmit: () => Promise<void>;
     },
   ): void {
@@ -376,20 +384,22 @@ export class AppModalsView {
       );
     }
     card.appendChild(keypad);
+    const submitBtn = touchButton(
+      doc,
+      opts.submitLabel,
+      () => {
+        void opts.onSubmit();
+      },
+      { className: opts.submitClass, attrs: { "data-action": opts.submitAction } },
+    );
+    submitBtn.disabled = opts.submitDisabled;
     card.appendChild(
       el(doc, "div", { className: "row-actions" }, [
         touchButton(doc, "キャンセル", () => this.store.closeModal(), {
           className: "btn btn--secondary",
           attrs: { "data-action": opts.cancelAction },
         }),
-        touchButton(
-          doc,
-          opts.submitLabel,
-          () => {
-            void opts.onSubmit();
-          },
-          { className: opts.submitClass, attrs: { "data-action": opts.submitAction } },
-        ),
+        submitBtn,
       ]),
     );
   }
@@ -400,12 +410,15 @@ export class AppModalsView {
       return `${kind}|${isPrimaryAuthorityRole(state.role) ? "1" : "0"}`;
     }
     if (kind === "pin_reauth" || kind === "factory_reset_confirm") {
-      return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}`;
+      return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}|${this.factoryResetSubmitting ? "1" : "0"}`;
     }
     return kind;
   }
 
   private handleReauthKey(key: string): void {
+    if (this.factoryResetSubmitting) {
+      return;
+    }
     this.reauthError = null;
     if (key === "クリア") {
       this.reauthPinBuffer = "";
@@ -432,15 +445,24 @@ export class AppModalsView {
   }
 
   private async submitFactoryReset(): Promise<void> {
+    if (this.factoryResetSubmitting) {
+      return;
+    }
     if (!isValidPin(this.reauthPinBuffer)) {
       this.reauthError = "PIN は 4〜8 桁の半角数字で入力してください";
       this.render(this.store.getState());
       return;
     }
     this.reauthError = null;
-    const ok = await this.store.submitFactoryReset(this.reauthPinBuffer);
-    if (!ok) {
-      this.reauthPinBuffer = "";
+    this.factoryResetSubmitting = true;
+    this.render(this.store.getState());
+    try {
+      const ok = await this.store.submitFactoryReset(this.reauthPinBuffer);
+      if (!ok) {
+        this.reauthPinBuffer = "";
+      }
+    } finally {
+      this.factoryResetSubmitting = false;
       this.render(this.store.getState());
     }
   }

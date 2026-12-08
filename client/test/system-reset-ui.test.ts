@@ -136,4 +136,49 @@ describe("仕様 07 AC-18 (設定モーダル「一般・配信」タブから�
       h.dispose();
     }
   });
+
+  it("blocks duplicate factory-reset submissions on rapid double-tap and keeps RESTARTING errorBanner clean", async () => {
+    const h = createHarness({
+      initialSession: { token: "tok-1", role: "PRIMARY" },
+    });
+    try {
+      await h.store.bootstrap();
+      h.authenticateWs("PRIMARY", h.rest.settingsData, "tok-1");
+      h.store.openModal({ kind: "settings", activeTab: "general" });
+      await Promise.resolve();
+
+      h.settingsModalRoot.querySelector('[data-action="settings-factory-reset"]')?.click();
+      for (const digit of ["4", "3", "2", "1"]) {
+        h.appModalRoot.querySelector(`[data-factory-reset-key="${digit}"]`)?.click();
+      }
+
+      const deferred: { resolve: (() => void) | null } = { resolve: null };
+      const origFactoryReset = h.rest.factoryReset.bind(h.rest);
+      h.rest.factoryReset = (pin: string) =>
+        new Promise((resolve) => {
+          deferred.resolve = () => {
+            void origFactoryReset(pin).then(resolve);
+          };
+        });
+
+      const executeBtn = h.appModalRoot.querySelector('[data-action="factory-reset-execute"]');
+      executeBtn?.click();
+      // 送信中はボタン無効化され、直後の連打やストア直接呼び出しも 2 回目を送らない
+      const disabledBtn = h.appModalRoot.querySelector('[data-action="factory-reset-execute"]');
+      expect(disabledBtn?.disabled).toBe(true);
+      disabledBtn?.click();
+      await h.store.submitFactoryReset("4321");
+
+      deferred.resolve?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(h.rest.calls.filter((c) => c === "POST /api/system/factory-reset")).toHaveLength(1);
+      expect(h.store.getState().route).toBe("RESTARTING");
+      expect(h.store.getState().errorBanner).toBeNull();
+    } finally {
+      h.dispose();
+    }
+  });
 });
