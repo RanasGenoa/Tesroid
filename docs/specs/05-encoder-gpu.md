@@ -30,6 +30,8 @@
 ### 2.2 マルチ GPU 自動検出 & 段階フォールバック
 - **動作モード (`ENCODER_MODE`)**: `auto`（既定） / `nvenc` / `vaapi` / `software`。
   - コンテナ起動スクリプトを含め `ENCODER_MODE=nvenc` を正式に受理し、固定モード指定時は他バックエンドへ自動降格せず失敗理由を明確に警告・リトライする。
+- **サーバー起動時の先行バックエンド検出**:
+  - サーバー初期化時（初回セットアップ未完了・`STOPPED` 状態を含む）に `detectBackend()` を先行実行し、最初のエンコーダ起動前であっても `GET /api/health` の `encoder.backend` および `POST /api/setup` のプリセット適合検証が実機のバックエンドを参照できるようにする。起動時プローブが失敗・例外終了した場合はサーバー起動を中断せず安全に継続する。
 - **起動時バックエンド選択優先順位（`auto` モード時）**:
   1. **NVIDIA (`h264_nvenc`)**: NVIDIA デバイス露出確認（`NVIDIA_VISIBLE_DEVICES` が `none`/`void` 以外で非空、または `/dev/nvidiactl` / `/dev/nvidia0` 存在）の上、稼働時と同一の低遅延構成（`-preset p1 -tune ull -zerolatency 1 -repeat-headers 1`、入力 `256×144:r=1`、`-pix_fmt yuv420p`）で 1 フレームの `h264_nvenc` 実エンコードプローブ（8 秒タイムアウト）に成功した場合は **最優先で NVENC を採用** する。
   2. **AMD (VAAPI `radeonsi`)**: `/dev/dri/renderD*` を走査し、AMD ベンダ（`0x1002`）ノード上で `vainfo`（3 秒タイムアウト）の同一行に `VAProfileH264...VAEntrypointEncSlice` が存在する場合に採用する。
@@ -128,6 +130,10 @@
   - **Given** 稼働中の `EncoderTimeline`
   - **When** `peekMasterPtsUs()` を呼び出した直後に `computeMasterPtsUs()` を呼ぶ（別ケース: マスタークロック未開始で呼ぶ）
   - **Then** `peekMasterPtsUs()` は `lastVideoPtsUs` の単調床もマスタークロック初期化も変更せず、直後の `computeMasterPtsUs()` の値は peek を呼ばなかった場合と同一である。未開始時は null を返し、音声はこの間アンカーを設定しない。
+- **AC-12 (サーバー起動時の先行バックエンド検出とプローブ失敗時の起動継続)**:
+  - **Given** 未セットアップ状態（`STOPPED`）のサーバーとハードウェアエンコーダ利用可能環境（別ケース: 起動時プローブが失敗する環境）
+  - **When** サーバー初期化を実行した直後に `GET /api/health` と `POST /api/setup` を呼び出す
+  - **Then** 初回エンコーダ起動前であっても検出済みバックエンドが `GET /api/health` の `encoder.backend` と `POST /api/setup` のサーバー負荷プリセット適合検証へ反映され、起動時プローブが失敗してもサーバー初期化自体は中断せず完了する。
 ---
 
 ## 6. 要確認事項

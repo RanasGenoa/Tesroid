@@ -97,7 +97,11 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   async initialize(): Promise<void> {
     await this.deps.auth.assertNotLockedAtStartup();
     await this.deps.settings.load();
-    await this.deps.encoder.detectBackend().catch(() => undefined);
+    try {
+      await this.deps.encoder.detectBackend();
+    } catch {
+      // Spec 05 §2.2 / AC-12: 起動時プローブ失敗はサーバー起動を中断せず安全に継続する。
+    }
     await this.deps.telemetry.initialize();
     this.deps.auth.startTokenSweep();
     this.stats.start();
