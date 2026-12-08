@@ -1,6 +1,7 @@
 import {
   type AlignedDimensions,
   type EncoderBackend,
+  FRAME_SIZE,
   type StreamSettings,
   VIDEO_FLAG,
 } from "@tesroid/shared";
@@ -61,11 +62,14 @@ export interface VideoContext {
 export class VideoEncoderProcess {
   private readonly deps: VideoProcessDeps;
   private readonly ctx: VideoContext;
-  private readonly h264Parser = new H264AvccParser();
+  private readonly h264Parser = new H264AvccParser({
+    headerReserveBytes: FRAME_SIZE.MEDIA_HEADER_BYTES,
+  });
 
   private videoProc: ManagedProcess | null = null;
   private restartingVideo = false;
   private videoStartedAtMs = 0;
+  private lastVideoFrameAtMs = 0;
   private videoReceivedFrame = false;
 
   private videoWatchdogTimer: TimerHandle | null = null;
@@ -88,6 +92,7 @@ export class VideoEncoderProcess {
     this.clearVideoWatchdogTimer();
     this.h264Parser.reset();
     this.videoStartedAtMs = this.deps.clock.monotonicMs();
+    this.lastVideoFrameAtMs = this.videoStartedAtMs;
     this.videoReceivedFrame = false;
 
     const args = buildVideoFfmpegArgs({
@@ -129,12 +134,13 @@ export class VideoEncoderProcess {
             streamEpoch: this.ctx.timeline.currentEpoch(),
             ptsUs: 0n,
             payload: unit.data,
+            ...(unit.frameBuffer !== undefined ? { frameBuffer: unit.frameBuffer } : {}),
           });
           continue;
         }
         this.videoReceivedFrame = true;
+        this.lastVideoFrameAtMs = this.deps.clock.monotonicMs();
         this.ctx.backend.noteFrameOutput();
-        this.armVideoWatchdog();
         const flags = VIDEO_FLAG.AVCC | (unit.isKeyframe ? VIDEO_FLAG.KEYFRAME : 0);
         this.ctx.emit({
           mediaType: "video",
@@ -142,6 +148,7 @@ export class VideoEncoderProcess {
           streamEpoch: this.ctx.timeline.currentEpoch(),
           ptsUs: this.ctx.timeline.computeMasterPtsUs(),
           payload: unit.data,
+          ...(unit.frameBuffer !== undefined ? { frameBuffer: unit.frameBuffer } : {}),
         });
       }
     });
@@ -251,7 +258,7 @@ export class VideoEncoderProcess {
     }, delayMs);
   }
 
-  private armVideoWatchdog(): void {
+  private armVideoWatchdog(delayMs: number = ENCODER_WATCHDOG_CONSTANTS.videoStallTimeoutMs): void {
     this.clearVideoWatchdogTimer();
     if (
       this.ctx.gates.intentionallyStopped() ||
@@ -269,8 +276,15 @@ export class VideoEncoderProcess {
       ) {
         return;
       }
+      const elapsedMs = this.deps.clock.monotonicMs() - this.lastVideoFrameAtMs;
+      if (elapsedMs < ENCODER_WATCHDOG_CONSTANTS.videoStallTimeoutMs) {
+        this.armVideoWatchdog(
+          Math.max(1, ENCODER_WATCHDOG_CONSTANTS.videoStallTimeoutMs - elapsedMs),
+        );
+        return;
+      }
       void this.ctx.facade.requestVideoRestart();
-    }, ENCODER_WATCHDOG_CONSTANTS.videoStallTimeoutMs);
+    }, delayMs);
   }
 
   private clearVideoWatchdogTimer(): void {

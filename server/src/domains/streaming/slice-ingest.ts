@@ -4,10 +4,12 @@ import {
   AUDIO_FLAG,
   CHANNEL_ID,
   encodeMediaFrame,
+  FRAME_SIZE,
   isCurrentStreamEpoch,
   selectQueueKind,
   shouldPauseGeneration,
   VIDEO_FLAG,
+  writeMediaFrameHeader,
 } from "@tesroid/shared";
 import type { EncodedMediaPacket } from "../encoder/ports.js";
 import type { SessionServicePort } from "../session/ports.js";
@@ -53,13 +55,28 @@ export class IngestRouter {
     }
 
     const isConfig = isConfigPacket(packet);
-    const frameBytes = encodeMediaFrame({
-      channel: packet.mediaType === "video" ? CHANNEL_ID.VIDEO : CHANNEL_ID.AUDIO,
-      flags: packet.flags,
-      streamEpoch: packet.streamEpoch,
-      ptsUs: packet.ptsUs,
-      payload: packet.payload,
-    });
+    const channel = packet.mediaType === "video" ? CHANNEL_ID.VIDEO : CHANNEL_ID.AUDIO;
+    let frameBytes: Uint8Array;
+    if (
+      packet.frameBuffer !== undefined &&
+      packet.frameBuffer.byteLength === FRAME_SIZE.MEDIA_HEADER_BYTES + packet.payload.byteLength
+    ) {
+      writeMediaFrameHeader(packet.frameBuffer, {
+        channel,
+        flags: packet.flags,
+        streamEpoch: packet.streamEpoch,
+        ptsUs: packet.ptsUs,
+      });
+      frameBytes = packet.frameBuffer;
+    } else {
+      frameBytes = encodeMediaFrame({
+        channel,
+        flags: packet.flags,
+        streamEpoch: packet.streamEpoch,
+        ptsUs: packet.ptsUs,
+        payload: packet.payload,
+      });
+    }
     const entry: BufferedMediaEntry = {
       mediaType: packet.mediaType,
       flags: packet.flags,

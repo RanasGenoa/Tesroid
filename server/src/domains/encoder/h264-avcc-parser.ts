@@ -2,6 +2,11 @@ export interface ParsedH264Unit {
   readonly kind: "CONFIG" | "ACCESS_UNIT";
   readonly isKeyframe: boolean;
   readonly data: Uint8Array;
+  readonly frameBuffer?: Uint8Array;
+}
+
+export interface H264AvccParserOptions {
+  readonly headerReserveBytes?: number;
 }
 
 interface StartCodeSpan {
@@ -63,12 +68,17 @@ function matchLeadingStartCodeLength(buf: Uint8Array): number {
 }
 
 export class H264AvccParser {
+  private readonly headerReserveBytes: number;
   private pending: Uint8Array = new Uint8Array(0);
   private lastSps: Uint8Array | null = null;
   private lastPps: Uint8Array | null = null;
   private configPending = false;
   private currentSlices: Uint8Array[] = [];
   private currentAuIsKeyframe = false;
+
+  constructor(options?: H264AvccParserOptions) {
+    this.headerReserveBytes = Math.max(0, Math.round(options?.headerReserveBytes ?? 0));
+  }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.1
   push(chunk: Uint8Array): readonly ParsedH264Unit[] {
@@ -200,20 +210,23 @@ export class H264AvccParser {
     if (this.lastSps === null || this.lastPps === null) {
       return;
     }
-    const config = new Uint8Array(8 + this.lastSps.byteLength + this.lastPps.byteLength);
-    let offset = 0;
-    config.set(START_CODE_4B, offset);
+    const reserve = this.headerReserveBytes;
+    const payloadBytes = 8 + this.lastSps.byteLength + this.lastPps.byteLength;
+    const frameBuffer = new Uint8Array(reserve + payloadBytes);
+    let offset = reserve;
+    frameBuffer.set(START_CODE_4B, offset);
     offset += 4;
-    config.set(this.lastSps, offset);
+    frameBuffer.set(this.lastSps, offset);
     offset += this.lastSps.byteLength;
-    config.set(START_CODE_4B, offset);
+    frameBuffer.set(START_CODE_4B, offset);
     offset += 4;
-    config.set(this.lastPps, offset);
+    frameBuffer.set(this.lastPps, offset);
 
     units.push({
       kind: "CONFIG",
       isKeyframe: false,
-      data: config,
+      data: reserve > 0 ? frameBuffer.subarray(reserve) : frameBuffer,
+      ...(reserve > 0 ? { frameBuffer } : {}),
     });
     this.configPending = false;
   }
@@ -228,20 +241,22 @@ export class H264AvccParser {
       totalBytes += 4 + slice.byteLength;
     }
 
-    const avcc = new Uint8Array(totalBytes);
-    const view = new DataView(avcc.buffer, avcc.byteOffset, avcc.byteLength);
-    let offset = 0;
+    const reserve = this.headerReserveBytes;
+    const frameBuffer = new Uint8Array(reserve + totalBytes);
+    const view = new DataView(frameBuffer.buffer, frameBuffer.byteOffset, frameBuffer.byteLength);
+    let offset = reserve;
     for (const slice of this.currentSlices) {
       view.setUint32(offset, slice.byteLength, false);
       offset += 4;
-      avcc.set(slice, offset);
+      frameBuffer.set(slice, offset);
       offset += slice.byteLength;
     }
 
     units.push({
       kind: "ACCESS_UNIT",
       isKeyframe: this.currentAuIsKeyframe,
-      data: avcc,
+      data: reserve > 0 ? frameBuffer.subarray(reserve) : frameBuffer,
+      ...(reserve > 0 ? { frameBuffer } : {}),
     });
 
     this.currentSlices = [];

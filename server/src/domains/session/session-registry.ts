@@ -23,6 +23,8 @@ interface StoredPrimaryFeedback {
 export class SessionRegistry {
   private readonly deps: SessionRegistryDeps;
   private readonly sessions = new Map<SessionConnectionId, ClientSessionRecord>();
+  private cachedPrimaryAuthority: ClientSessionRecord | null = null;
+  private cachedStreamingSecondaries: readonly ClientSessionRecord[] = [];
   private reloadGraceTimer: TimerHandle | null = null;
   private primaryFeedback: StoredPrimaryFeedback | null = null;
 
@@ -34,6 +36,7 @@ export class SessionRegistry {
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   register(session: ClientSessionRecord): void {
     this.sessions.set(session.id, session);
+    this.rebuildRoleCaches();
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.3
@@ -43,6 +46,7 @@ export class SessionRegistry {
       return null;
     }
     this.sessions.delete(sessionId);
+    this.rebuildRoleCaches();
     return existing;
   }
 
@@ -57,6 +61,7 @@ export class SessionRegistry {
       role,
     };
     this.sessions.set(sessionId, updated);
+    this.rebuildRoleCaches();
     return updated;
   }
 
@@ -78,27 +83,29 @@ export class SessionRegistry {
 
   // Spec: docs/specs/02-session-multidisplay.md#2.1
   getPrimaryAuthority(): ClientSessionRecord | null {
-    let acting: ClientSessionRecord | null = null;
-    for (const session of this.sessions.values()) {
-      if (session.role === "PRIMARY") {
-        return session;
-      }
-      if (session.role === "ACTING_PRIMARY" && acting === null) {
-        acting = session;
-      }
-    }
-    return acting;
+    return this.cachedPrimaryAuthority;
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.1
   getStreamingSecondaries(): readonly ClientSessionRecord[] {
-    const results: ClientSessionRecord[] = [];
+    return this.cachedStreamingSecondaries;
+  }
+
+  private rebuildRoleCaches(): void {
+    let primary: ClientSessionRecord | null = null;
+    let acting: ClientSessionRecord | null = null;
+    const secondaries: ClientSessionRecord[] = [];
     for (const session of this.sessions.values()) {
-      if (session.role === "SECONDARY_STREAMING") {
-        results.push(session);
+      if (session.role === "PRIMARY" && primary === null) {
+        primary = session;
+      } else if (session.role === "ACTING_PRIMARY" && acting === null) {
+        acting = session;
+      } else if (session.role === "SECONDARY_STREAMING") {
+        secondaries.push(session);
       }
     }
-    return results;
+    this.cachedPrimaryAuthority = primary ?? acting;
+    this.cachedStreamingSecondaries = secondaries;
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.1

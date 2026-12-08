@@ -1,4 +1,4 @@
-import { AUDIO_FLAG } from "@tesroid/shared";
+import { AUDIO_FLAG, FRAME_SIZE } from "@tesroid/shared";
 import type { Clock, ManagedProcess, ProcessRunner, TimerHandle } from "../../infra/index.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import {
@@ -40,7 +40,9 @@ export interface AudioContext {
 export class AudioEncoderProcess {
   private readonly deps: AudioProcessDeps;
   private readonly ctx: AudioContext;
-  private readonly opusParser = new OggOpusParser();
+  private readonly opusParser = new OggOpusParser({
+    headerReserveBytes: FRAME_SIZE.MEDIA_HEADER_BYTES,
+  });
 
   private audioProc: ManagedProcess | null = null;
   private restartingAudio = false;
@@ -85,6 +87,7 @@ export class AudioEncoderProcess {
         return;
       }
       const packets = this.opusParser.push(chunk);
+      let audioPacketCount = 0;
       for (const packet of packets) {
         if (packet.kind === "CONFIG") {
           this.cachedOpusHead = new Uint8Array(packet.data);
@@ -94,19 +97,24 @@ export class AudioEncoderProcess {
             streamEpoch: this.ctx.timeline.currentEpoch(),
             ptsUs: 0n,
             payload: packet.data,
+            ...(packet.frameBuffer !== undefined ? { frameBuffer: packet.frameBuffer } : {}),
           });
+        } else {
+          audioPacketCount += 1;
         }
       }
-      const audioPackets = packets.filter((packet) => packet.kind !== "CONFIG");
-      if (audioPackets.length === 0) {
+      if (audioPacketCount === 0) {
         return;
       }
       const masterPtsUs = this.ctx.timeline.peekMasterPtsUs();
       let indexInChunk = 0;
-      for (const packet of audioPackets) {
+      for (const packet of packets) {
+        if (packet.kind === "CONFIG") {
+          continue;
+        }
         const transition = transitionAudioClock(this.audioClock, {
           type: "AUDIO_PACKET_ARRIVED",
-          packetsInChunk: audioPackets.length,
+          packetsInChunk: audioPacketCount,
           packetIndexInChunk: indexInChunk,
           masterPtsUs,
         });
@@ -121,6 +129,7 @@ export class AudioEncoderProcess {
           streamEpoch: this.ctx.timeline.currentEpoch(),
           ptsUs: transition.effect.ptsUs,
           payload: packet.data,
+          ...(packet.frameBuffer !== undefined ? { frameBuffer: packet.frameBuffer } : {}),
         });
       }
     });

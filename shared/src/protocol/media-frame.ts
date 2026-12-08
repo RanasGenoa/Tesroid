@@ -5,11 +5,14 @@ export type StreamEpoch = number;
 
 export type MediaChannel = typeof CHANNEL_ID.VIDEO | typeof CHANNEL_ID.AUDIO;
 
-export interface MediaFrame {
+export interface MediaFrameHeader {
   readonly channel: MediaChannel;
   readonly flags: number;
   readonly streamEpoch: StreamEpoch;
   readonly ptsUs: bigint;
+}
+
+export interface MediaFrame extends MediaFrameHeader {
   readonly payload: Uint8Array;
 }
 
@@ -24,31 +27,42 @@ export function isValidStreamEpoch(epoch: number): boolean {
   return Number.isInteger(epoch) && epoch >= STREAM_EPOCH_INITIAL && epoch <= MAX_UINT32;
 }
 
-// Spec: docs/specs/03-streaming-transport.md#2.1
-export function encodeMediaFrame(frame: MediaFrame): Uint8Array {
-  if (!isValidMediaChannel(frame.channel)) {
-    throw new ProtocolError("UNKNOWN_CHANNEL", `Unsupported media channel: ${frame.channel}`);
+// Spec: docs/specs/03-streaming-transport.md#2.1 / #3
+export function writeMediaFrameHeader(target: Uint8Array, header: MediaFrameHeader): void {
+  if (!isValidMediaChannel(header.channel)) {
+    throw new ProtocolError("UNKNOWN_CHANNEL", `Unsupported media channel: ${header.channel}`);
   }
-  if (!Number.isInteger(frame.flags) || frame.flags < 0 || frame.flags > 0xff) {
-    throw new ProtocolError("INVALID_BINARY_FRAME", `Invalid media flags: ${frame.flags}`);
+  if (!Number.isInteger(header.flags) || header.flags < 0 || header.flags > 0xff) {
+    throw new ProtocolError("INVALID_BINARY_FRAME", `Invalid media flags: ${header.flags}`);
   }
   if (
-    !Number.isInteger(frame.streamEpoch) ||
-    frame.streamEpoch < 0 ||
-    frame.streamEpoch > MAX_UINT32
+    !Number.isInteger(header.streamEpoch) ||
+    header.streamEpoch < 0 ||
+    header.streamEpoch > MAX_UINT32
   ) {
-    throw new ProtocolError("INVALID_BINARY_FRAME", `Invalid streamEpoch: ${frame.streamEpoch}`);
+    throw new ProtocolError("INVALID_BINARY_FRAME", `Invalid streamEpoch: ${header.streamEpoch}`);
   }
-  if (typeof frame.ptsUs !== "bigint" || frame.ptsUs < MIN_INT64 || frame.ptsUs > MAX_INT64) {
+  if (typeof header.ptsUs !== "bigint" || header.ptsUs < MIN_INT64 || header.ptsUs > MAX_INT64) {
     throw new ProtocolError("INVALID_BINARY_FRAME", "Invalid Int64 ptsUs value");
   }
+  if (target.byteLength < FRAME_SIZE.MEDIA_HEADER_BYTES) {
+    throw new ProtocolError(
+      "FRAME_TOO_SHORT",
+      `Target buffer length ${target.byteLength} is shorter than ${FRAME_SIZE.MEDIA_HEADER_BYTES} bytes`,
+    );
+  }
 
+  const view = new DataView(target.buffer, target.byteOffset, FRAME_SIZE.MEDIA_HEADER_BYTES);
+  view.setUint8(0, header.channel);
+  view.setUint8(1, header.flags);
+  view.setUint32(2, header.streamEpoch, false);
+  view.setBigInt64(6, header.ptsUs, false);
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.1
+export function encodeMediaFrame(frame: MediaFrame): Uint8Array {
   const output = new Uint8Array(FRAME_SIZE.MEDIA_HEADER_BYTES + frame.payload.byteLength);
-  const view = new DataView(output.buffer, output.byteOffset, output.byteLength);
-  view.setUint8(0, frame.channel);
-  view.setUint8(1, frame.flags);
-  view.setUint32(2, frame.streamEpoch, false);
-  view.setBigInt64(6, frame.ptsUs, false);
+  writeMediaFrameHeader(output, frame);
   output.set(frame.payload, FRAME_SIZE.MEDIA_HEADER_BYTES);
   return output;
 }
