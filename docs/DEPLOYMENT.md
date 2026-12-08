@@ -1,4 +1,4 @@
-# Tesroid デプロイメント & 運用ガイド（高度な設定・保守）(docs/DEPLOYMENT.md)
+# Tesroid デプロイメント & 運用ガイド（高度な設定・保守）
 
 本書は、Tesroid システムを **ローカルビルド構成・NAS 環境（TrueNAS SCALE 等）・日常運用／保守** でデプロイ・管理するための詳細ガイドです。
 
@@ -17,22 +17,22 @@ Tesroid は、仮想 X11 画面キャプチャとハードウェア支援エン�
 
 ### ハードウェア要件
 - **CPU アーキテクチャ**: `x86_64` (`amd64`) 専用
-- **GPU / エンコーダ (VAAPI ハードウェア優先・`libx264` 自動フォールバック対応)**:
+- **GPU / エンコーダ（出力ストリームのハードウェアエンコード）**:
   - **Intel Quick Sync Video (VAAPI)**: 第5世代 Core (Broadwell) 以降は `iHD` (`intel-media-va-driver-non-free`)、それ以前の旧世代（Haswell 等）は `i965` (`i965-va-driver-shaders`) に対応。起動時に `vainfo` プローブで自動判定します。
-  - **AMD Radeon GPU (VAAPI)**: `radeonsi` に対応（コンテナベースを Ubuntu 24.04 / Mesa `25.2.x` へ刷新し、RDNA 4 を含む Radeon 系列の VAAPI に対応。起動時にベンダー ID `0x1002` を自動判定、または `.env` で `LIBVA_DRIVER_NAME=radeonsi` を指定）。
-  - **Windows (Docker Desktop / WSL2 D3D12)**: [`docker-compose.windows.yml`](../docker-compose.windows.yml) により `/dev/dxg` + `/usr/lib/wsl` を用いた D3D12 ブリッジ構成に対応。ただし Docker Desktop 既定の VM で `vgem`（`/dev/dri/renderD*`）が露出されない環境や、AMD RX 9070 XT の WSL D3D12 UMD のように `VideoProc` のみで H.264 VAAPI エンコード非対応の環境では、`ENCODER_MODE=auto`（既定値）により自動的に **`libx264` ソフトウェアエンコード** へフォールバックします。
-  - **マルチ GPU 環境**: Linux ホストで複数 GPU が存在する場合、`/dev/dri/renderD*` を自動走査し、NVIDIA (`0x10de`) より Intel (`0x8086`) / AMD (`0x1002`) のレンダーノードを優先選択します。
-  - **NVIDIA GPU (NVENC)**: NVIDIA Container Toolkit（Linux）または Docker Desktop の GPU サポート（Windows WSL2）で GPU を露出する構成に対応。[`docker-compose.nvidia.yml`](../docker-compose.nvidia.yml)（`deploy.resources.reservations.devices` driver: nvidia、`/dev/dri` 非マウント）を使用します。NVIDIA のみの環境では VAAPI プローブ失敗後、FFmpeg `h264_nvenc` の 1 フレーム実エンコードプローブに成功した場合のみ NVENC（`-preset p1 -tune ll -zerolatency`）を選択し、失敗時は `libx264` へ自動降格します。`.env` で `ENCODER_MODE=nvenc` の明示固定も可能です（Issue #36 Phase 3、実機検証は未了）。
-  - **エンコーダ フォールバック連鎖**: 起動時に `vainfo` で `VAProfileH264 + VAEntrypointEncSlice` を厳密検証し、対応ドライバが無い場合は NVIDIA デバイス露出時の `h264_nvenc` 実エンコードプローブを経て、CPU (`libx264`) で起動します。稼働中に FFmpeg が即死した場合のみ `-low_power` 解除 → GPU CSC (`scale_vaapi`) 解除（HW エンコードは維持）→ `libx264` ソフトウェアエンコードの順に段階降格し、発生した降格は `/api/health` の `lastFallback` に記録されます。安定重視で CPU 固定を望む環境では `.env` で `ENCODER_MODE=software` を指定できます。
+  - **AMD Radeon GPU (VAAPI)**: `radeonsi` に対応（コンテナは Ubuntu 24.04 / Mesa `25.2.x` ベースで RDNA 4 を含む Radeon 系列の VAAPI に対応。起動時にベンダー ID `0x1002` を自動判定、または `.env` で `LIBVA_DRIVER_NAME=radeonsi` を指定）。
+  - **Windows (Docker Desktop / WSL2 D3D12)**: [`docker-compose.windows.yml`](../docker-compose.windows.yml) により `/dev/dxg` + `/usr/lib/wsl` を用いた D3D12 ブリッジ構成に対応します。ただし Docker Desktop 既定の VM で `vgem`（`/dev/dri/renderD*`）が露出されない環境や、AMD RX 9070 XT の WSL D3D12 UMD のように H.264 VAAPI エンコード非対応の環境では、`ENCODER_MODE=auto`（既定値）により自動的に **`libx264` ソフトウェアエンコード** へフォールバックします。
+  - **NVIDIA GPU (NVENC)**: NVIDIA Container Toolkit（Linux）または Docker Desktop の GPU サポート（Windows WSL2）で GPU を露出する構成に対応します。[`docker-compose.nvidia.yml`](../docker-compose.nvidia.yml)（`deploy.resources.reservations.devices` driver: nvidia）を使用します。NVIDIA デバイス露出時は FFmpeg `h264_nvenc` の実エンコードプローブを最優先で実行し、成功すれば NVENC を選択、失敗時は VAAPI プローブを経て `libx264` へ自動降格します。`.env` で `ENCODER_MODE=nvenc` の明示固定も可能です（実装済み・実機検証は未了）。
+  - **エンコーダのフォールバック連鎖**: 起動時は NVIDIA デバイス露出時の `h264_nvenc` 実エンコードプローブを最優先とし、非対応時は `vainfo` で `VAProfileH264 + VAEntrypointEncSlice` を厳密検証して VAAPI（AMD `radeonsi` → Intel `iHD`/`i965` / WSL2 `d3d12`）を選択し、いずれも不可の場合に CPU (`libx264`) で起動します。稼働中に FFmpeg が即死した場合は段階的に software エンコードへ降格し、発生した降格は `/api/health` の `encoder.lastFallbackReason` / `encoder.lastFallbackAt` に記録されます。安定重視で CPU 固定を望む環境では `.env` で `ENCODER_MODE=software` を指定できます。
+  - **Chrome 内の動画デコードについて**: コンテナ内 Chrome は Xvfb 環境での GPU プロセス連続クラッシュを避けるため、`--disable-gpu` により **描画・動画デコードともソフトウェア固定** で動作します（仕様書 06 §2.1）。ハードウェアで高速化されるのは FFmpeg による **出力ストリームのエンコード側** です。
 - **動作確認済み GPU / 環境リスト**:
   | GPU / 環境 | アーキテクチャ / 方式 | ドライバ / バックエンド | ステータス | 備考 |
   | :--- | :--- | :--- | :--- | :--- |
-  | **Intel UHD Graphics 630** | Coffee Lake (第8/9世代 Core) | `iHD` (VAAPI) | ✅ 動作確認済み | 開発基準環境（1280x720@30/60fps 安定動作） |
-  | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | ✅ 動作確認済み | 省電力 iGPU 環境（[#46](https://github.com/RanasGenoa/Tesroid/issues/46) のパフォーマンス調整・軽量プリセット等により安定動作） |
-  | **旧世代 Intel iGPU** | Haswell 以前 (Core i5-4590 / Intel HD Graphics 4600 等) | `i965` (`i965-va-driver-shaders`) | ✅ 動作確認済み | HD Graphics 4600 実機で H.264 ハードウェアエンコード動作確認。起動時に `vainfo` プローブで `iHD` 非対応時に自動選択（`.env` で `LIBVA_DRIVER_NAME=i965` の明示指定も可） |
-  | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | ✅ 動作確認済み | `vgem` 不在および RX 9070 XT WSL UMD 制限のため `ENCODER_MODE=auto` により `libx264` で 1280x720@30fps リアルタイム動作を確認 |
-  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | ✅ 動作確認済み | RX 9070 XT (Navi 48) + Linux amdgpu (VCN v5) 実機で検証済: `radeonsi` / `renderD128` 自動判定、H.264 `EncSlice` プロファイル検出、`scale_vaapi` GPU CSC で VCN エンコード 20 倍超速度、Chrome ハードウェア動画デコード確認（XR 環境では Xvfb 安定性のため 2D ラスタは CPU 維持のまま動画のみ HW） |
-  | **NVIDIA GPU (GeForce RTX 等)** | Linux + NVIDIA Container Toolkit / Windows Docker Desktop (WSL2) | `h264_nvenc` (NVENC) | 🧪 実装済み（実機検証未了） | `docker-compose.nvidia.yml` で NVENC パイプライン対応（Issue #36 Phase 3）。コミュニティから RTX 4060 Laptop + WSL2 環境での動作報告あり（未検証・参考情報）。実機での安定性確認は次フェーズ |
+  | **Intel UHD Graphics 630** | Coffee Lake (第8/9世代 Core) | `iHD` (VAAPI) | 動作確認済み | 開発基準環境（1280x720@30/60fps 安定動作） |
+  | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | 動作確認済み | 省電力 iGPU 環境（パフォーマンス調整・軽量プリセット等により安定動作） |
+  | **旧世代 Intel iGPU** | Haswell 以前 (Core i5-4590 / Intel HD Graphics 4600 等) | `i965` (`i965-va-driver-shaders`) | 動作確認済み | HD Graphics 4600 実機で H.264 ハードウェアエンコード動作確認。起動時に `vainfo` プローブで `iHD` 非対応時に自動選択（`.env` で `LIBVA_DRIVER_NAME=i965` の明示指定も可） |
+  | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | 動作確認済み | `vgem` 不在および RX 9070 XT WSL UMD 制限のため `ENCODER_MODE=auto` により `libx264` で 1280x720@30fps リアルタイム動作を確認 |
+  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT (Navi 48) + Linux amdgpu (VCN) 実機で検証済: `radeonsi` / `renderD128` 自動判定、H.264 `EncSlice` プロファイル検出、`scale_vaapi` GPU CSC による VCN エンコード 20 倍超速度 |
+  | **NVIDIA GPU (GeForce RTX 等)** | Linux + NVIDIA Container Toolkit / Windows Docker Desktop (WSL2) | `h264_nvenc` (NVENC) | 実装済み（実機未検証） | `docker-compose.nvidia.yml` で NVENC パイプライン対応。コミュニティから RTX 4060 Laptop + WSL2 環境での動作報告あり（参考情報・実機での長時間安定性検証は未実施） |
 - **メモリ**: 2GB 以上推奨（コンテナ内 Google Chrome + FFmpeg + PulseAudio + Node.js が稼働）
 - **ストレージ**: コンテナイメージ用（約 2GB）+ ブラウザプロファイル・設定永続化用（1GB〜）
 
@@ -46,7 +46,7 @@ Tesroid は、仮想 X11 画面キャプチャとハードウェア支援エン�
 
 ### 注意が必要な環境・非推奨の環境
 
-Tesroid は低遅延・省CPU負荷を実現するため、VAAPI ハードウェアエンコードを第一推奨としつつ、非対応環境では `ENCODER_MODE=auto` による `libx264` ソフトウェアフォールバックで動作します。以下の環境は運用面またはコスト面で注意が必要です：
+Tesroid は低遅延・省CPU負荷を実現するため、VAAPI ハードウェアエンコードを第一推奨しつつ、非対応環境では `ENCODER_MODE=auto` による `libx264` ソフトウェアフォールバックで動作します。以下の環境は運用面またはコスト面で注意が必要です：
 
 1. **格安 VPS / GPU なしクラウド VM（動作可能・非推奨）**:
    - `ENCODER_MODE=auto` / `software` により `libx264` ソフトウェアエンコードへ自動フォールバックして起動・配信できます。
@@ -123,16 +123,17 @@ Ubuntu、Debian、ミニ PC、x86_64 NAS、および Windows（Docker Desktop fo
    docker compose -f docker-compose.prebuilt.yml logs -f
    curl -s http://127.0.0.1:9001/api/health
    ```
+   `/api/health` が `{"ok":true,...}` を返したら起動完了です。
 
 ### 2-B. ワンショット導入スクリプト（x86_64 Linux 向け・副次 WSL2 ディストリ対応）
 
 Ubuntu / Debian 等の x86_64 Linux 環境（ミニ PC・自宅サーバー等）および副次的に WSL2 Linux ディストリビューション内では、[`scripts/install.sh`](../scripts/install.sh) を使うことで環境チェックから起動までを対話式で一括実行できます（※ Windows 環境では上記 **2-A の PowerShell + `docker-compose.windows.yml`** が第一推奨です）。
 
 **スクリプトが自動で行う処理**:
-- OS・CPU アーキテクチャ（`x86_64`）の確認とマルチ GPU 走査（`/sys/class/drm/renderD*/device/vendor` を確認し NVIDIA `0x10de` より Intel/AMD を優先、WSL2 では `/dev/dxg` + `/usr/lib/wsl` を検出、GPU 不在時は `ENCODER_MODE=software` 継続を確認）
-- Docker Engine / Docker Compose の確認・未導入時のインストール（Ubuntu / Debian 等）
-- 実行ユーザーの `render` / `video` / `docker` グループへの追加（Linux DRI 環境時）
-- 対話プロンプトでの設定入力（インストール先ディレクトリ、公開ポート既定 `9001`、任意の `TUNNEL_TOKEN`、`LIBVA_DRIVER_NAME`［`auto`（空欄）/ `iHD` / `i965` / `radeonsi` / `d3d12`］）
+- OS・CPU アーキテクチャ（`x86_64`）の確認と GPU 検出（`nvidia-smi` ＋ Docker `nvidia` runtime で `ENCODER_MODE=nvenc` を最優先、次に `/dev/dri/renderD*` 走査で `vaapi` / `auto`、GPU 不在時 `software`）
+- Docker Engine / Docker Compose v2 の確認（未導入時はエラー終了するため、あらかじめ導入してください）
+- DRI ノード所有グループの権限確認（root 実行時に `usermod` で自動追加、非 root では実行コマンドの案内のみ表示）
+- 対話プロンプトでの設定入力（公開ポート既定 `9001`、タイムゾーン既定 `Asia/Tokyo`、ブラウザロケール既定 `ja-JP`、任意の `TUNNEL_TOKEN`）
 - `ghcr.io/ranasgenoa/tesroid:latest` を使った環境別 `docker-compose.yml` と `.env` の生成・コンテナ起動
 
 ```bash
@@ -143,13 +144,13 @@ bash install.sh
 
 ### 2-C. ソースコードからローカルビルドする場合（開発者・カスタム向け）
 
-### ステップ 1: リポジトリのクローン
+#### ステップ 1: リポジトリのクローン
 ```bash
-git clone https://github.com/<YOUR_ORG_OR_USER>/Tesroid.git
+git clone https://github.com/RanasGenoa/Tesroid.git
 cd Tesroid
 ```
 
-### ステップ 2: ホスト側の GPU / Docker 環境の確認
+#### ステップ 2: ホスト側の GPU / Docker 環境の確認
 - **Linux (Intel / AMD) の場合**: ホストで GPU デバイス `/dev/dri` が利用可能であることを確認します：
   ```bash
   # デバイスの存在確認
@@ -161,36 +162,37 @@ cd Tesroid
   ```
 - **Windows (Docker Desktop) の場合**: PowerShell で `docker info` が正常応答することを確認してください（`/dev/dri` やグループ追加は不要です）。
 
-### ステップ 3: 環境変数の準備 (`.env`)
-テンプレートから設定ファイルをコピーし、必要に応じてポート番号や初期 URL を変更します：
+#### ステップ 3: 環境変数の準備 (`.env`)
+テンプレートから設定ファイルをコピーし、必要に応じてポート番号などを調整します：
 ```bash
 cp .env.example .env
 ```
 
-主要な環境変数：
+主要な環境変数（[`../.env.example`](../.env.example) 参照）：
 - `TESROID_PORT`: ホスト上で公開するポート番号（デフォルト: `9001`）
-- `BROWSER_URL`: コンテナ起動時に開く初期 URL（デフォルト: `https://www.youtube.com`）
-- `DISPLAY_WIDTH` / `DISPLAY_HEIGHT`: 仮想ディスプレイ解像度（デフォルト: `1280` / `720`）
-- `FPS`: フレームレート（デフォルト: `30`）
-- `VIDEO_BITRATE`: ビデオビットレート（デフォルト: `1000k`）
-- `ENCODER_MODE`: エンコーダモード（`auto`: VAAPI 優先・不可時 `libx264` 自動フォールバック / `vaapi`: VAAPI 強制 / `software`: `libx264` 固定、デフォルト: `auto`）
+- `PORT`: コンテナ内のサーバーリッスンポート（デフォルト: `8080`）
+- `DATA_DIR`: コンテナ内の永続データディレクトリ（デフォルト: `/data`）
+- `DISPLAY` / `LOCALE` / `TZ`: 仮想 X11 ディスプレイ・ブラウザ UI のロケール / タイムゾーン（デフォルト: `:99` / `ja-JP` / `Asia/Tokyo`）
+- `ENCODER_MODE`: エンコーダモード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`、デフォルト: `auto`）
 - `VAAPI_DEVICE`: VAAPI レンダーノード（未指定時はコンテナ起動時に Intel/AMD ノードを自動選択、D3D12/`software` 時は空欄可）
 - `LIBVA_DRIVER_NAME`: VAAPI ドライバ（空欄または `auto` で自動判定。手動指定: Intel Broadwell 以降 `iHD` / 旧世代 Intel `i965` / AMD `radeonsi` / Windows D3D12 `d3d12`）
 - `TUNNEL_TOKEN`: Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動、未設定時は無効）
+- `TELEMETRY_LOG_DIR`: テレメトリログ出力先（未指定時は `${DATA_DIR}/telemetry`）
+- `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・デフォルト: `10`）
 
-### ステップ 4: Docker Compose でコンテナ起動
+#### ステップ 4: Docker Compose でコンテナ起動
 ```bash
 # Linux: イメージのローカルビルドとバックグラウンド起動
 docker compose up -d --build
 ```
-Windows（PowerShell）でローカルビルド版を起動する場合は、[`docker-compose.windows.yml`](../docker-compose.windows.yml) 内のコメントアウトされた `build:` 設定を有効化する（または `docker build -t ghcr.io/ranasgenoa/tesroid:latest .` 後に `docker compose -f docker-compose.windows.yml up -d` を実行する）ことで起動できます。
+Windows（PowerShell）でローカルビルド版を起動する場合は、リポジトリルートで `docker build -t ghcr.io/ranasgenoa/tesroid:latest .` を実行した後、`docker compose -f docker-compose.windows.yml up -d` で起動できます。
 
-### ステップ 5: 動作確認
+#### ステップ 5: 動作確認
 コンテナが正常に起動し、ヘルスチェックに応答するか確認します：
 ```bash
 # ヘルスチェック
 curl -s http://127.0.0.1:9001/api/health
-# 応答例: {"status":"ok", ...}
+# 応答例: {"ok":true,"uptimeSec":...,"powerState":...,"encoder":{...},"streaming":{...}}
 
 # 起動ログの確認
 docker compose logs -f
@@ -207,7 +209,7 @@ TrueNAS SCALE などの GUI コンテナ管理環境でカスタムアプリと�
 ### 1. イメージのローカルビルド
 SSH 等で NAS ホスト上でイメージをビルドします（Google Chrome の再配布規約により、ホスト上で直接ビルドします）：
 ```bash
-git clone https://github.com/<YOUR_ORG_OR_USER>/Tesroid.git /opt/tesroid
+git clone https://github.com/RanasGenoa/Tesroid.git /opt/tesroid
 cd /opt/tesroid
 docker build -t tesroid-tesroid:latest .
 ```
@@ -266,23 +268,35 @@ git pull origin main
 # 2. ローカルイメージを再ビルド
 docker build -t tesroid-tesroid:latest .
 
-# 3. TrueNAS CLI / WebUI で App を再起動
-midclt call app.stop 'tesroid'
-midclt call app.start 'tesroid'
+# 3. TrueNAS CLI / WebUI で App を再起動（docker compose は直実行せず midclt を使用）
+midclt call app.stop tesroid
+midclt call app.start tesroid
 
 # 4. ヘルスチェック確認
 curl -s http://127.0.0.1:9001/api/health
 ```
 
+### V0.8.0（V0.X 系）からのアップグレード手順
+V2 では永続データ構造が変更されています（旧 `/data/config.json` → 新 `/data/settings.json`、旧 `/data/browser-profile` → 新 `/data/chrome-profile`）。
+
+1. 既存ボリューム（`/data`）をマウントしたまま V2 コンテナへ更新・起動すると、Tesroid が V0.X データの残留を自動検知して軽量待機モード（Chrome / エンコーダ未起動）で立ち上がります。
+2. ブラウザでアクセスすると **「旧バージョン (V0.X) の保存データを検出しました」** 画面が表示されます。
+3. セキュリティ保護のため、旧 V0.X で設定していた PIN を入力して **「データを初期化して再起動」** をタップします（`config.json` が未設定または破損している場合は同意トグルで承認）。
+4. Tesroid 管理データ（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）のみが安全に削除され（ユーザーが独自に置いた他ファイルは保持）、コンテナが自動再起動して初回オンボードガイドへ自動遷移します。
+5. オンボードガイドから新しい PIN・プリセットを設定し、必要に応じて YouTube 等へ再ログインしてください。
+
 ### 初期セットアップの再検証（永続化データの初期化）
-未設定状態からの初期 PIN 設定やオンボーディングウィザードを再検証したい場合は、コンテナ停止中に永続データディレクトリ（ホストパス `/mnt/<POOL>/tesroid-data` 等）内の設定ファイル・プロファイルを退避または消去してください：
+通常稼働中であれば、ブラウザ上の **設定モーダル ➔「一般・配信」タブ最下部 ➔「保存データを完全リセット」** から、現在の PIN を入力して安全に全データを削除・コンテナ再起動し、オンボードガイドからやり直すことができます。
+
+CLI から手動で初期化したい場合は、コンテナ停止中に永続データディレクトリ（ホストパス `/mnt/<POOL>/tesroid-data` 等）内の設定ファイル・プロファイルを退避または消去してください：
 
 ```bash
 # コンテナまたは App を停止した状態で実行
 # （マウントポイントを維持するため内部のファイルのみ削除）
 find /mnt/<POOL>/tesroid-data -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 
-# 再起動後、/api/status で isSetupCompleted: false になっていることを確認
+# 再起動後、/api/status の isSetupCompleted が false になっていることを確認
+curl -s http://127.0.0.1:9001/api/status
 ```
 
 ---
@@ -301,8 +315,7 @@ find /mnt/<POOL>/tesroid-data -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 ## 6. 日常運用・保守・トラブルシューティング
 
 ### 1. セキュリティロックアウトの解除 (10回連続PIN失敗時)
-ブルートフォース攻撃から保護するため、PIN を連続 10 回誤入力するとサーバープロセスが緊急停止（`exit 1`）し、永続ボリューム内に `lockout.json` が作成されます。
-解除するには `lockout.json` を削除してコンテナを再起動してください：
+ブルートフォース攻撃から保護するため、PIN を連続 10 回誤入力するとサーバープロセスが緊急停止（`exit 1`）し、永続ボリューム内に `lockout.json` が作成されます。解除するには `lockout.json` を削除してコンテナを再起動してください：
 
 ```bash
 # Docker Compose でホストパス (./data:/data) をマウントしている場合
@@ -311,34 +324,37 @@ rm -f ./data/lockout.json
 docker compose start
 
 # 名前付き Docker Volume (tesroid-data) を使用している場合
-docker run --rm -v tesroid_tesroid-data:/data alpine rm -f /data/lockout.json
+# （ボリューム名は compose プロジェクト名依存のため `docker volume ls` で確認）
+docker run --rm -v <プロジェクト名>_tesroid-data:/data alpine rm -f /data/lockout.json
 docker compose restart
 ```
 
 ### 2. ブラウザプロファイルの永続化と初期化
-コンテナ内の `/data/browser-profile` が永続化されているため、ログイン状態や Cookie は再起動後も保持されます。ブラウザ状態を完全に初期化したい場合は、コンテナ停止中にプロファイルディレクトリを削除してください。
+コンテナ内の `/data/chrome-profile` が永続化されているため、ログイン状態や Cookie は再起動後も保持されます。設定とあわせて完全初期化したい場合は設定モーダル「一般・配信」タブの「保存データを完全リセット」を利用するか、プロファイルのみ初期化したい場合はコンテナ停止中に `/data/chrome-profile` を削除してください。
 
 ### 3. VAAPI / エンコーダバックエンドの動作診断
-現在アクティブなエンコーダバックエンド（`vaapi` か `software` (`libx264`) か）と自動フォールバック履歴は `/api/health` で確認できます：
+現在アクティブなエンコーダバックエンド（`vaapi` / `nvenc` か `software` (`libx264`) か）と自動フォールバック履歴は `/api/health` で確認できます：
 ```bash
 curl -s http://127.0.0.1:9001/api/health
+# encoder.backend / encoder.mode / encoder.x264Preset / encoder.vaapiDriver
+# encoder.lastFallbackReason / encoder.lastFallbackAt でフォールバック履歴を確認
 ```
 コンテナ内部で DRM VAAPI デバイスが正しく認識されているか確認するコマンド（`DISPLAY=:99` の Xvfb を誤ってプローブしないよう `--display drm --device` を明示指定します。マルチ GPU で `renderD129` 等を使う場合は対象デバイスへ置き換えてください）：
 ```bash
-docker exec -it tesroid-server vainfo --display drm --device /dev/dri/renderD128
+docker compose exec tesroid vainfo --display drm --device /dev/dri/renderD128
 # 出力に VAProfileH264Main / VAEntrypointEncSlice 等が表示されていれば VAAPI エンコード対応
 ```
 > [!NOTE]
-> Windows Docker Desktop 環境では既定で `/dev/dri` (`vgem`) が存在しない（または GPU の WSL D3D12 UMD が `VideoProc` のみで H.264 エンコード非対応）場合、`/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。
+> Windows Docker Desktop 環境では既定で `/dev/dri` (`vgem`) が存在しない（または GPU の WSL D3D12 UMD が H.264 エンコード非対応）場合、`/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。
 
 パフォーマンスプリセットと CPU フォールバックの継承挙動（実機検証に基づく仕様）：
 
-- 設定画面で保存したプリセット（`high` / `balanced` / `low_power` / `cpu_balanced` / `cpu_low_power` / `custom`）は `/data/config.json` に永続化され、コンテナ再起動後は保存値がそのまま起動時設定として継承されます（CPUプリセットの libx264 `-preset` 内部既定値も含む。`/api/health` の `encoder.x264Preset` で確認できます）。
-- GPU 非対応環境で最初から、または稼働中の段階降格により `software` バックエンドで動作する場合、エンコーダは安全側の既定値（`libx264 -preset ultrafast` + 保存済みの解像度上限）で稼働し、**保存済みのパフォーマンスプリセットが CPUプリセットへ自動的に書き換えられることはありません**。CPU 専環境で明示的な負荷低減を望む場合は、設定画面で `CPU・標準` / `CPU・軽量` を選択してください（CPU 稼働中は詳細設定の VAAPI 依存項目はグレーアウトされ、設定画面の状態パネルに使用中のエンコーダ情報が併記されます）。
+- 設定画面で保存したプリセット（`high` / `balanced` / `low_power` / `cpu_balanced` / `cpu_low_power` / `custom`）は `/data/settings.json` に永続化され、コンテナ再起動後は保存値がそのまま起動時設定として継承されます（CPUプリセットの libx264 `-preset` 内部既定値も含みます。`/api/health` の `encoder.x264Preset` で確認できます）。
+- GPU 非対応環境で最初から、または稼働中の段階降格により `software` バックエンドで動作する場合、エンコーダは安全側の既定値（保存済みの `x264Preset`［既定 `veryfast`］+ 保存済みの解像度上限）で稼働し、**保存済みのパフォーマンスプリセットが CPU プリセットへ自動的に書き換えられることはありません**。CPU 専用環境で明示的な負荷低減を望む場合は、設定画面で `標準 CPU` / `省電力 CPU` を選択してください（CPU 稼働中は詳細設定の VAAPI 依存項目はグレーアウトされ、設定画面の状態パネルに使用中のエンコーダ情報が併記されます）。
 
 ### 4. コンテナログのリアルタイム確認
 ```bash
 docker compose logs -f --tail 50
-# または
-docker logs -f --tail 50 tesroid-server
+# またはコンテナ名を指定して確認
+docker logs -f --tail 50 <コンテナ名>
 ```

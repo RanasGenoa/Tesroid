@@ -1,182 +1,156 @@
-# Tesroid - Developer & AI Agent Guide (AGENTS.md)
+# AGENTS.md — Tesroid 開発・AI エージェント規約
 
-本ドキュメントは、Tesroid の開発・保守・機能拡張を行う **開発者および AI コーディングエージェント** 向けのアーキテクチャ設計・開発規約ガイドラインです。
-
----
-
-## 1. プロジェクト概要 & アーキテクチャ
-
-Tesroid は、単一 Docker コンテナ内で稼働する **VAAPI ハードウェア支援 Google Chrome** の画面と音声を、**テスラ車載ブラウザへ WebCodecs (`<canvas>`) + Web Audio API + 単一多重化 WebSocket 経由で超低遅延ストリーミング・タッチ操作するシステム** です。
-
-```text
-[ Tesla Browser (Client) ]
-        │  HTTPS / WSS (Port 9001 / 443)
-        │  (WebCodecs VideoDecoder -> <canvas> ゼロコピー描画 + Web Audio API)
-        ▼
-[ Docker Host (Linux / VPS / NAS / Windows Docker Desktop) ]
-  └── [ Container: tesroid-server (Ubuntu 24.04 / Single Container) ]
-        ├── GPU Access    : /dev/dri/renderD* (Intel iHD/i965, AMD radeonsi) or /dev/dxg (Windows D3D12)
-        ├── Xvfb & Openbox: 仮想ディスプレイ (:99, デフォルト 1280x720)
-        ├── PulseAudio    : 仮想シンク (unix:/tmp/pulse-socket, virtual_sink)
-        ├── Google Chrome : ハードウェアアクセラレーション (VAAPI VP9/H.264デコード / 不可時は自動SW)
-        ├── FFmpeg        : VAAPI h264_vaapi (ゼロ遅延) / libx264 フォールバック + libopus
-        └── Node.js Fastify: WebSocketストリーミング + CDP/xdotool入力注入 + 電源管理
-```
-
-- **クライアント (`client/`)**: Vanilla TypeScript + Vite。`<video>` タグを使わず、WebCodecs の `VideoDecoder` で H.264 を直接 `<canvas>` に描画（テスラのDレンジ走行時動画停止ガードを回避）。
-- **サーバー (`server/`)**: Node.js (Fastify) + WebSocket + FFmpeg VAAPI / `libx264` + X11/CDP。
+> 本ファイルは AI コーディングエージェント（`.cursorrules` / `CLAUDE.md` / Antigravity 等）共通の絶対遵守ルールブックである。
+> 要件・設計の唯一の正典は [`docs/specs/`](docs/specs/) および [`docs/architecture.md`](docs/architecture.md) とする。
 
 ---
 
-## 2. ビルド・テスト・デプロイ手順
+## 1. 絶対遵守事項（仕様駆動・根本解決・同時削除）
 
-### ローカル開発 & テスト
-コードを変更した際は、必ずリント・型チェック、単体テスト、および TypeScript ビルドが通ることを確認してください：
+すべての機能追加・仕様変更・不具合修正において、以下 4 点を例外なく絶対遵守する：
 
-```bash
-# Biome リント・フォーマット & TypeScript 型チェック (client & server)
-npm run check
-
-# コード自動修正 & フォーマット (Safe Fix)
-npm run lint:fix
-
-# 全テストスイート実行 (client/test & server/test)
-npm test
-
-# クライアント & サーバーのプロダクションビルド検証
-npm run build
-```
-
-### コンテナの起動・確認
-```bash
-# Docker Compose によるローカルイメージビルド & 起動
-npm run docker:up
-# または
-docker compose up -d --build
-
-# ログ確認
-npm run docker:logs
-```
-
-### 本番環境・NAS での更新デプロイ
-本番環境や NAS での最新版更新手順、および永続化データの初期化方法については [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#4-リモートホストnas-上での更新--再デプロイ手順) を参照してください。
+- **機能追加・仕様変更の仕様書先行更新と AC 原子性原則**: 機能追加・仕様変更は必ず [`docs/specs/`](docs/specs/)（必要に応じ [`docs/architecture.md`](docs/architecture.md)）の更新案を先に提示し、合意を得てから実装する。運用形態は次のいずれかとする：
+  - **大規模・新規設計**: 仕様 PR を先行マージし、続く実装 PR 本文に先行仕様 PR 番号（例: `Refs #124`）を明記する。
+  - **小規模な仕様漏れ補完**: 同一 PR 内で仕様書・テスト・実装を同時更新する。
+  - **AC 原子性原則（1 AC = 1 観測可能な振る舞い）**: 受け入れ条件（AC）は「1 Given / 1 When / 1 Then」を基本単位とし、独立した新規要件を既存 AC の `When`/`Then` へ `／` や `And` で継ぎ足してコンテナ化してはならない（目安: 1 AC あたり 300 文字・独立シナリオ 2 件以内）。新規要件や別軸の不変条件は必ず独立した新 AC 番号を採番する。
+- **不具合修正の原因分類と根本解決**: 不具合修正は実装前に「仕様違反（実装ミス）」か「仕様漏れ（エッジケース追加）」かを判定し、ワークアラウンドではなく根本原因を直す（「仕様漏れ」に該当する場合は、先に仕様書の更新案を提示し合意を得てから実装する）。
+- **緊急修正・暫定仕様の記録義務**: 本番緊急対応でも「仕様漏れの判定 → 仕様書更新案の提示」を省略できない。実装を先行させる場合は同一 PR 内に対象仕様書の `§6 要確認事項` へ暫定記録を追加することを必須とし、仕様書に触れない hotfix のマージを禁止する。また、暫定値（UI タップ領域等）や設計上のトレードオフによる未確定仕様を PR 本文だけに留めず、必ず対象仕様書の `§6 要確認事項`（または仕様本文）へ反映する。
+- **仕様変更に伴う旧資産の同時削除**: 仕様変更により不要になった旧コード・旧テスト・修正経緯コメントは必ず同時に削除する。
 
 ---
 
-## 3. ディレクトリ構造 & 主要モジュール
+## 2. 実装前ワークフロー（設計確認の義務）
 
-```text
-Tesroid/
-├── AGENTS.md                   # 本ドキュメント (開発・設計ガイドライン)
-├── CONTRIBUTING.md             # コントリビューション・ブランチ運用ガイド
-├── README.md                   # プロジェクト概要・クイックスタート
-├── LICENSE                     # MIT ライセンス
-├── THIRD_PARTY_NOTICES.md      # サードパーティライセンス表記・再配布注意事項
-├── Dockerfile                  # マルチステージビルド (Ubuntu 24.04 + Chrome + マルチGPU VAAPI)
-├── docker-compose.yml          # 標準 Docker Compose 定義 (Linux ローカルビルド)
-├── docker-compose.prebuilt.yml # 事前ビルドイメージ用 Docker Compose 定義 (Linux)
-├── docker-compose.windows.yml  # Docker Desktop for Windows 用 Compose 定義 (/dev/dxg)
-├── docs/
-│   ├── DEPLOYMENT.md           # デプロイメント・運用ガイド
-│   ├── NETWORK.md              # リバースプロキシ・HTTPS・Cloudflare Tunnel 設定ガイド
-│   └── OPTIMIZATION_KNOWLEDGE.md # 描画・低遅延ストリーミング・CDPタッチ技術仕様
-├── client/                     # フロントエンド (TypeScript + Vite)
-│   ├── src/
-│   │   ├── core/               # WebCodecs デコーダ、キャンバス描画、A/V同期、ジッターバッファ
-│   │   ├── input/              # タッチ座標変換、エッジガード
-│   │   ├── transport/          # バイナリプロトコル、WebSocket 自動再接続クライアント
-│   │   └── views/              # フルスクリーンPIN入力、ストリーミングHUD、設定モーダル
-│   └── test/                   # クライアント Vitest テスト
-└── server/                     # バックエンド (Node.js Fastify + FFmpeg VAAPI)
-    ├── extension/              # 車載表示ズーム & Webフルスクリーン最適化 Chrome 拡張
-    ├── src/
-    │   ├── browser/manager.ts  # Xvfb, Openbox, Chrome, PulseAudio プロセス & 省電力管理
-    │   ├── encoder/            # FFmpeg VAAPI エンコーダ & 再接続キャッチアップバッファ
-    │   ├── input/xdotool.ts    # CDP ネイティブタッチ (`CdpTouchBridge`) & xdotool フォールバック
-    │   ├── ws/                 # WebSocket ハンドラー、バイナリ多重化 (0x01: VIDEO, 0x02: AUDIO)
-    │   └── routes/             # REST API (setup, settings, browser, health, metrics)
-    └── test/                   # サーバー Vitest テスト
-```
+コードを追加・変更する前に、**必ず以下の手順をこの順序で実施すること**：
+
+1. **正典の参照**: 対象機能に関係する [`docs/specs/*.md`](docs/specs/)（要件・エッジケース・受け入れ条件 AC）と [`docs/architecture.md`](docs/architecture.md)（レイヤー・モジュール境界・依存マトリクス）を読む。
+2. **設計方針の事前確認**: 実装に着手する前に、以下 4 点を頭の中または作業計画で明示的に確定する。
+   - どのレイヤー・ドメインのどのモジュールに置くか
+   - 越えるべき Port 境界と依存方向（逆方向依存やドメイン跨ぎ直参照がないか）
+   - `shared` へ置くべき単一正典（型・定数・計算・検証）と重複しないか、また状態遷移を伴う場合は既存の単一遷移関数（電源 FSM / ストリーミング状態 FSM 等）へイベントとして集約できているか（**周辺実装より先に状態・イベント・副作用・遷移関数のスタブを切る**）
+   - 検証すべき対象 AC はどれか
+3. **仕様との矛盾・未定義発見時の停止原則**: 仕様と矛盾する挙動や未定義ケースを発見した場合、コード側の場当たり的なワークアラウンドで回避してはならない。先に [`docs/specs/`](docs/specs/) または [`docs/architecture.md`](docs/architecture.md) の更新案をユーザーへ提示し、合意を得てから実装する。
+4. **最小実装とゲート検証**: 設計に沿って最小限かつ自己完結したコード・テストを実装し、品質ゲートをすべて通す。
 
 ---
 
-## 4. 開発・修正時の重要ナレッジ
+## 3. 厳格なコーディング規約（継ぎ足し・肥大化防止）
 
-- **テスラ車載ブラウザの `<video>` 制約**:
-  クライアント側で `<video>` 要素は絶対に使用しないでください（Dレンジ走行時に OS 側で強制停止されるため）。映像描画は常に `client/src/core/canvas-renderer.ts` の `<canvas>` + WebCodecs API を経由してください。
-- **省電力・一時停止 (`SIGSTOP` / `SIGCONT`)**:
-  WebSocket クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` して CPU/GPU 使用率を 0% に解放し、再接続・認証時に `SIGCONT` で即座に復帰します。
-- **セキュリティロックアウト**:
-  PIN 入力を 10 回連続で失敗するとサーバープロセスが `exit 1` で緊急停止し、`lockout.json` に記録されます。
-- **WebAuthn / パスキーネイティブダイアログ抑止**:
-  Docker/Xvfb 環境には物理・プラットフォーム認証器が存在せず、Chrome ネイティブの WebAuthn ダイアログが出ると車載タッチ操作で閉じられず操作不能になります。`server/extension/content.js` および CDP による WebAuthn インターセプトで即時フォールバックさせています。
-- **マルチ GPU VAAPI・`/etc/libva.conf` 優先順位・D3D12 スコープ**:
-  - `libva` は環境変数 `LIBVA_DRIVER_NAME` より `/etc/libva.conf` を優先するため、`/etc/libva.conf` に `LIBVA_DRIVER_NAME=iHD` 等をハードコードしてはなりません（コメントのみ維持し、実行時自動判定または環境変数で `iHD` / `i965` / `radeonsi` / `d3d12` を切り替えます）。
-  - Windows Docker Desktop / WSL2 環境で D3D12 を使う場合も、Chrome の Xvfb 安定描画（CPU Skia + `llvmpipe`）を維持するため `GALLIUM_DRIVER=d3d12` をグローバルに付与せず、FFmpeg の `d3d12` プローブ / サブプロセスのみに限定します。`d3d12` VAAPI エンコード非対応または `/dev/dri/renderD*` 不在時は `ENCODER_MODE=auto` により `libx264` ソフトウェアエンコードへ自動フォールバックします。
-- **ホスト環境に依存しないポータビリティ最優先方針 & コンテナパッケージ追加・更新時のガードレール (Issue #93)**:
-  - Tesroid は **「特定の Linux カーネルバージョンやディストリビューションに極力依存せず、あらゆるホスト環境（一般的な Linux、QNAP / Synology / TrueNAS / Unraid 等の NAS OS、旧世代 LTS カーネル、Windows Docker Desktop / WSL2 等）で広くそのまま動作すること」** を設計原則とします。
-  - Docker コンテナはホスト OS のカーネルを共有するため、Ubuntu 24.04 等の新しいユーザーランドに含まれるシステム管理パッケージ（`systemd` v255+ / `libsystemd-shared` の `systemd-tmpfiles`, `systemd-sysusers` 等）が Linux 6.6+ 固有の最新システムコール（`fchmodat2(..., AT_EMPTY_PATH)` 等）を発行すると、NAS 等のカスタムカーネルや古い seccomp / OverlayFS 環境が `ENOSYS`（未実装）ではなく `ENOENT` 等の想定外エラーを返し、フォールバック不能となって `dpkg --configure`（`postinst`）やランタイムが即死します。
-  - したがって、コンテナのベースイメージ更新や `Dockerfile` のパッケージ追加・変更を行う際は、「ホストカーネルへの依存を最小化し、標準的な POSIX システムコールのみで完結させる」ために以下のガードレールを必ず守ってください：
-    1. **`--no-install-recommends` の徹底と仮想パッケージの非カーネル依存・軽量代替指定**: OR 依存（例: `default-dbus-session-bus | dbus-session-bus`）が `dbus-user-session` → `libpam-systemd` → `systemd` を暗黙的に引き込まないよう、`dbus-x11` を明示指定します。
-    2. **APT Pinning (`/etc/apt/preferences.d/no-systemd`) の維持**: `systemd`, `systemd-sysv`, `systemd-standalone-sysusers`, `systemd-standalone-tmpfiles`, `libpam-systemd`, `dbus-user-session`, `udev` を `Pin-Priority: -1` でブロックし、単一プロセスのアプリケーションコンテナにホストカーネルと強く結合した init / デバイス管理デーモン群が混入することを防止します。
-    3. **パッケージ追加時の依存ツリー & `postinst` 事前監査**: 新規パッケージを追加する際は `apt-get install -s` で意図しないシステムデーモンや `libsystemd-shared` が引き込まれないこと、および `/var/lib/dpkg/info/*.postinst` が特定の新しい Linux カーネル機能・システムコール（`fchmodat2`, `openat2`, `mount_setattr` 等）に依存していないことを確認してください。
-- **詳細な最適化仕様の参照**:
-  コンテナ内 Chrome 安定化、ヒステリシス・バックプレッシャー、PulseAudio UNIX ソケット構成、CDP ネイティブタッチの詳細は [docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md) に網羅されています。コア処理を変更する前に必ず参照してください。
+### 3.1 構造的解決の原則
+- **ワークアラウンド・症状パッチの厳禁**: 不具合に対して「特定 ms だけ弾く特別ゲート」「後付けのストラグラーフラグ」「特定呼び出し箇所だけの迂回分岐」を継ぎ足してはならない。原因を上位の設計機構（`streamEpoch` による世代隔離、単一 `power` 状態機械、単一遷移関数によるストリーミング状態機械、単一音声マスタークロック、`LIVE`/`CATCHUP` キュー分離、Port 境界）で構造的に解決する。
+- **ストリーミング状態のカプセル化と単一遷移関数集約（Stub-First & No Boolean Soup）**:
+  - `STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD` の状態を複数の独立 boolean フラグ（`isCatchup`, `isStandby`, `isInteractive`, `isHolding` 等）で表現・分散保持してはならない。必ず不正な組み合わせを表現不能にする排他的判別ユニオン（`StreamingState`）でカプセル化する。
+  - 状態遷移は **1 つの純粋遷移関数** `transitionStreamingState(state, event) => { nextState, effects }`（`assertNever` による完全網羅チェック付き）に集約し、WS ハンドラ・タイマー・入力注入・UI・エンコーダ連携側へ遷移条件や複合 `if` 分岐を散在させてはならない。
+  - 状態遷移を伴う機能・変更に着手する際は、**周辺実装を書く前に必ず「状態型・イベント型・副作用型・単一遷移関数スタブ」と遷移表を先に切り**、テーブル駆動の純粋単体テストで遷移不変条件を固めてから副作用実行シェルを接続する。
+  - 状態依存の判定（キュー選択、入力許可、HUD 表示等）は `shared/src/state/` が提供する純粋セレクタまたは `assertNever` 付き `switch (state.kind)` に限定する。
+- **単一情報源（SSOT）**: プロトコル定数、設定スキーマ、既定値、許容境界、品質 3 択/プリセット定義、寸法アライメント式は [`shared/`](shared/) に唯一定義する。`server/` や `client/` に同等の定数・計算式を二重定義してはならない。
+- **依存方向と疎結合の厳守**: [`docs/architecture.md`](docs/architecture.md) §2 の依存マトリクスを破らない。ドメイン間の連携は必ず `app/` で配線された狭い Port インターフェース経由とし、グローバル可変シングルトンを作らない。
+- **TypeScript 規律・モジュール責務上限**: `strict: true` を維持する。`any`・`@ts-ignore`・`@ts-expect-error`・安全でない型アサーションを安易に使わない。純粋計算ロジックと I/O（fs・child_process・DOM・WebSocket）を分離し、1 ファイルが **400〜500 行** を超える変更を行う場合は機能追加より先に責務単位（スライス／サブモジュール）での分割を計画・実施する。また `StreamingState` 以外のモジュール（音声プレイヤー・オーバーレイ監視等）でも、排他的なライフサイクル状態を無秩序な独立 boolean フラグ群へ増殖させない。
 
----
+### 3.2 コメント規約（コメント肥大化・陳腐化の禁止）
+- **「What」は書かない**: コードやシンボル名から自明な処理内容の説明コメントは書かない。
+- **書いてよいのは「Why（不変条件）」のみ**: ハードウェア制約、車載ブラウザ仕様、カーネル互換性、非自明なアルゴリズム上の理由に限り、1〜2 行で簡潔に記述する。
+- **絶対禁止コメント**:
+  - 修正経緯・履歴コメント（例: `以前は〜だった`, `Issue #123 修正`, `PR #45 対応`, `Phase 2 で変更`, `互換性維持のため暫定`）
+  - 取り消したコードのコメントアウト残置
+  - 所有者・対処方針のない `TODO` / `FIXME` の放置
+  - 変更経緯や背景は Git コミットメッセージおよび PR 本文に記録する。
 
-## 5. 開発時のアンチパターン（厳禁事項）
-
-1. **Xvfb 環境で `--enable-gpu-rasterization` や `--enable-zero-copy` を追加しない**:
-   Mesa llvmpipe と VAAPI デコーダが競合し、コンポジタがデッドロックして画面下部が黒くフリーズします。2D DOM は常に Chrome の高速 CPU ラスター（Skia SIMD）で描画してください。
-2. **WebSocket バックプレッシャーで単一閾値のフレームドロップを行わない**:
-   IDR キーフレーム送信時に一時的にソケットバッファが跳ね上がるため、必ず高低水位ヒステリシス（High: 768KB, Low: 128KB）を維持してください。
-3. **タッチ入力を `mousedown 1` マウスエミュレーションに戻さない**:
-   微小移動で画像ドラッグやテキスト選択が誤爆します。必ず `server/src/input/xdotool.ts` の `CdpTouchBridge`（CDP `Input.dispatchTouchEvent`）を優先使用してください。
-4. **ビルド済みコンテナイメージ（Google Chrome 同梱）をパブリックレジストリへ公開しない**:
-   `Dockerfile` はビルド時に Google Chrome 公式パッケージを取得します。再配布規約を遵守し、ソースコードおよび `Dockerfile` のみを提供してください。
-5. **WebAuthn / パスキーのネイティブ UI 抑止を外さない**:
-   Docker/Xvfb 環境には物理・プラットフォーム認証器がなく、Chrome ネイティブダイアログ（"No passkeys available"）が表示されると車載タッチ操作で閉じられず操作不能になります。WebAuthn インターセプト（`content.js` / CDP）を維持してください。
-6. **車載文字入力を `<canvas>` への直接タッチに依存させない**:
-   テスラ車載 Chromium は `<canvas>` タッチでは OS ソフトウェアキーボードを起動しません。必ず DOM `<input>`（`user-select: text`）を備えた HUD 仮想キーボードバーを経由した CDP 入力注入を行ってください。
-7. **クライアント側 (`client/`) で物理キーボードやマウス操作を前提とした機能・UIを実装しない**:
-   テスラ車載ディスプレイは **完全タッチオンリー環境** であり、運転席から物理キーボードやマウスは使用できません。`Escape` キーによるモーダル閉じ、キーボードショートカット、`keydown` リスナーへの依存、および `hover` 前提 UI・右クリックメニュー・マウスポインタ前提ドラッグなど、タッチのみで完結しない操作を `client/` に実装・要求することを厳禁とします。リモート側へのキー・文字入力は必ずタッチ操作可能な HUD 仮想キーボード `<input>` 経由の CDP 注入のみで行ってください。
-8. **`Dockerfile` で `/etc/apt/preferences.d/no-systemd` や `dbus-x11` を削除し、`systemd` / `dbus-user-session` / `udev` 等のホストカーネル依存システムパッケージを引き込まない**:
-   QNAP Container Station 等の NAS カスタムカーネル（Linux 5.10 系等）では、Ubuntu 24.04 の `systemd` v255 (`libsystemd-shared`) が発行する Linux 6.6+ システムコール（`fchmodat2(..., AT_EMPTY_PATH)` 等）が `ENOSYS` ではなく `ENOENT` を返し、`dpkg --configure` が失敗してビルド不能になります（Issue #93）。コンテナへのパッケージ追加時は常にホストカーネル後方互換性を確認してください。
+### 3.3 テスト規約（モック乱用・内部結合の禁止）
+- **振る舞いベース・最小限**: テストは [`docs/specs/`](docs/specs/) 各仕様書の「セクション 5: 受け入れ条件（AC）」に基づき、外部から観測可能な振る舞い（入力に対する出力・状態遷移・プロトコル/HTTP 応答）のみを検証する。
+- **AC 追跡可能性（1 AC = 1 `describe` 原則）**: 新規テストファイルは最上位 `describe` 名、既存テストファイルへの追記は該当 `describe` ブロック名に対応仕様書の単一 AC 番号を含める（例: `describe("仕様 03 AC-04 ...")`）。1 AC ごとに不要なファイル乱立を強制しない一方、`describe("仕様 07 AC-07A〜C/08/09 ...")` のように複数 AC を 1 ブロックへ束ねたり同一見出しを複数ファイルへ複製したりすることを禁止する。振る舞いを変更する PR では本文に「AC ↔ テストファイル」対応表を記載し、対応 AC のない変更はスコープクリープとしてレビューで FAIL とする（純粋な `chore` / `docs` / 振る舞い不変の `refactor` は対応表を不要とする）。
+- **絶対禁止テスト**:
+  - **内部実装のモック乱用**: 同一プロセス内のドメインモジュールやヘルパー関数を `vi.mock` 等で差し替えること（差し替えを許すのは外部 OS/I/O 境界の Port Fake と `Clock` のみ）。
+  - **内部実装への結合**: private 状態の確認や、`toHaveBeenCalledTimes(n)`・呼び出し順序などの手順テスト。
+  - **過剰・重複テスト**: TypeScript の型で既に保証される自明なテスト、同じ仕様を複数レイヤーで重複検証するテスト、エッジケースの無意味な水増し。
 
 ---
 
-## 6. AI エージェント行動規範 & ブランチ・リリース運用ルール (AI Agent Rules)
+## 4. 絶対厳禁事項（仕様由来のアーキテクチャ不変条件）
 
-AI エージェント（Antigravity, Cursor, Gemini, Claude 等）が自律的またはペアプログラミングで作業を行う際、**以下のルールを最優先で遵守** してください。
+1. **`<video>` タグの完全禁止（[仕様書 04](docs/specs/04-client-playback-avsync.md)）**: クライアントのソース・ビルド成果物に `<video>` 要素を記述・動的生成してはならない。映像描画は常に `<canvas>`（`{ alpha: false, desynchronized: true }`）+ WebCodecs のみとし、デコード済みフレームは `close()` で 100% 解放する。
+2. **完全タッチオンリー制約（[仕様書 01](docs/specs/01-auth-security.md), [07](docs/specs/07-ui-hud-settings.md)）**: `client/` に物理キーボード前提 UI（`Escape` キー閉じ、ショートカット、`keydown` 依存）やマウス前提 UI（`hover` 専用露出、右クリック、ポインタドラッグ）、およびネイティブ `window.prompt()` / `window.confirm()` を実装してはならない。文字入力は常に HUD 仮想キーボードの編集可能 `<input>` 経由の CDP 注入のみとする。
+3. **車載 `localStorage` 設定保存禁止（[仕様書 01](docs/specs/01-auth-security.md), [07](docs/specs/07-ui-hud-settings.md)）**: 設定・拡大率・バッファ深度・テレメトリ有無・お気に入り等はすべてサーバー保存に一元化する。ブラウザ `sessionStorage` に保持してよいのはタブ内再接続用 `token` と `role` のみとする。
+4. **Xvfb Chrome コンポジタ保護（[仕様書 06](docs/specs/06-browser-input-cdp.md)）**: Chrome 起動引数に `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` を絶対に付与しない。また単一注入元による WebAuthn/パスワード保存/翻訳のネイティブバブル抑止を外さない。
+5. **タッチ入力方式（[仕様書 06](docs/specs/06-browser-input-cdp.md)）**: 常設タッチ入力をマウスエミュレーションや X11 フォールバック（`xdotool` 等）へ戻してはならない。入力注入は CDP（`Input.dispatchTouchEvent` 等）専用とし、CDP 未接続時の入力は安全に破棄する。
+6. **GPU・ドライバ環境変数の境界（[仕様書 05](docs/specs/05-encoder-gpu.md), [09](docs/specs/09-deploy-infra.md)）**: `/etc/libva.conf` に特定ドライバ名を直書きしない。起動スクリプトで未指定 `LIBVA_DRIVER_NAME` へ勝手な既定値を注入しない。`GALLIUM_DRIVER=d3d12` は FFmpeg / `vainfo` サブプロセスのみに限定し Chrome へ絶対付与しない。
+7. **コンテナ基盤・配布規約・秘匿性（[仕様書 09](docs/specs/09-deploy-infra.md)）**: `Dockerfile` の `no-systemd` APT Pinning（`Pin-Priority: -1`）・`dbus-x11`・`--no-install-recommends` を削除してはならない。Google Chrome 同梱イメージをパブリックレジストリへ公開（`INSTALL_CHROME=false` 違反）してはならない。`TUNNEL_TOKEN` をコマンドライン引数へ渡したり子プロセス環境へ残存させてはならない。
+8. **電源・配信・セッション不変条件（[仕様書 02](docs/specs/02-session-multidisplay.md), [03](docs/specs/03-streaming-transport.md), [10](docs/specs/10-power-lifecycle.md)）**:
+   - `autoSleepTimer` と `holdExpireTimer` を同時稼働させない（`autoSleepMinutes = 0` でも `BUFFER_HOLD` 中のプライマリ切断時は `holdExpireTimer` を再武装する）。
+   - `ACTIVE` 復帰時は必ず映像・音声双方のエンコーダ稼働を保証する。
+   - `INTERACTIVE`・`SECONDARY_STREAMING`・`targetBufferMs === 0` のプライマリではソケット輻輳で `CATCHUP` へ遷移させず、ヒステリシスの GOP スキップで低遅延を維持する。`LIVE` かつ `targetBufferMs > 0` のプライマリでは高水位超過時に `CATCHUP` へのタイムシフト移行を行い、無欠落連続再生を優先する（仕様 03 §2.3/§2.4、AC-11・AC-25・AC-26）。
+   - セカンダリ回線輻輳をプライマリおよびエンコーダへ波及させず、通常セカンダリへ音声パケットを送らない。
+   - `STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD` のストリーミング状態を独立 boolean フラグ群で表現したり遷移条件を複数箇所へ散在させたりしない（必ず単一純粋遷移関数と純粋セレクタへ集約する）。
+9. **機密情報・環境固有情報の非コミット（[仕様書 01](docs/specs/01-auth-security.md), [09](docs/specs/09-deploy-infra.md)）**: 平文 PIN・トークン・API キー・SSH 鍵・プライベート固定 IP・ローカル絶対パスをリポジトリやログへ出力・コミットしない。
 
-### 1. 保護ブランチへの直接コミット・プッシュ厳禁
-- **`main` および `release/*` ブランチへ直接コミットまたは直接プッシュ（Direct push）することは厳禁** です。
-- 新機能の実装やバグ修正を行う際は、必ず最新の `main` から派生したトピックブランチ（`feat/...`, `fix/...`, `test/...`, `refactor/...`, `docs/...`）を作成して作業してください。
-- 作業完了後はトピックブランチから `main` ブランチへ向けた **Pull Request (PR)** を作成し、ユーザー（オーナー）に確認を求めてください。
+---
 
-### 2. リリースタグ・バージョニング規則の遵守
-- リリースタグ `v<MAJOR>.<MINOR>.<PATCH>` の作成は、**ユーザーから明示的なリリース指示があった場合のみ** 行ってください。
-- タグ付与前には必ず CONTRIBUTING.md §1「リリースタグ付与時のバージョン同期手順」に従い、`package.json`（root / client / server）と各 `package-lock.json` の `"version"` をタグと同じ値へ同期する PR をマージした上で、タグを付与してください。
-- バージョン採番は **SemVer 2.0.0** に厳格に従ってください：
-  - `MAJOR`: WebSocket プロトコル仕様破壊、必須環境の大幅刷新
-  - `MINOR`: 新機能追加、設定拡張、HUD改善
-  - `PATCH`: バグ修正、安定性改善、ドキュメント更新
-- テスラ実車検証を行うフェーズでは、プレリリースタグ（例: `v0.2.0-rc.1`）を活用してください。
+## 5. Git・ブランチ・品質ゲート運用
 
-### 3. テスト実行とビルド検証の義務
-- コードを変更した後は、コミットまたは PR 作成前に **必ず以下のコマンドを実行し、全件 PASS を確認** してください：
-  - `npm run check`: Biome リント・フォーマット検証および TypeScript 厳格型チェック
-  - `npm test`: クライアント・サーバーの全単体・結合テスト
-  - `npm run build`: クライアント・サーバー双方のプロダクションビルド
+- **保護・統合ブランチへの直接 push 禁止**: `main`、`restart/*`、および `release/*` への直接コミット・直接プッシュを厳禁とする。作業は必ずトピックブランチ（`feat/...`, `fix/...`, `docs/...`, `refactor/...`, `chore/...`）で行い、PR 経由で統合する。
+- **リリースタグ運用**: リリースタグ `v<MAJOR>.<MINOR>.<PATCH>`（SemVer 2.0.0）はユーザーの明示指示があるときのみ付与し、付与前にすべての `package.json` / `package-lock.json` のバージョンを一致させる。
+- **コミット・PR 前必須ゲート**: パッケージ基盤整備（Phase 0）以降、すべてのコード変更はコミットおよび PR 作成前に `npm run check`（Biome + `tsc --noEmit`）、`npm test`、`npm run build` の全 PASS を必須とする。
+- **AI レビュー応答原則**: AI PR レビューでは `CHANGES_REQUESTED`（ブロッカー指摘 Critical / High）のみ対応必須とする。`LGTM` 時の「任意の参考メモ」（Medium / Low）に対する自動的な修正ラウンド反復やフォローアップ Issue の乱立は禁止し、オーナーが明示的に採用・起票を指示した場合のみ対応する。
 
-### 4. 機密情報・特定環境固有パラメータのコミット防止
-- 平文パスワード、SSH 鍵、個人アクセストークン、プライベート IP アドレス（固定IP）、ホスト固有パスをコードやドキュメントに直書きしてコミットしてはなりません。
-- 特定環境向けの情報は必ず `.gitignore` 対象（`PRIVATE_ENVIRONMENT.md` または `.env`）に記述し、公開ドキュメント上はプレースホルダー（`<SERVER_IP>`, `<SSH_USER>` 等）を使用してください。
+---
 
-### 5. 車載アーキテクチャ制約の厳守
-- クライアント側で `<video>` 要素は絶対に追加しないでください（テスラ D レンジ動画停止ガードを回避するため）。
-- 映像描画は常に `client/src/core/canvas-renderer.ts` の `<canvas desynchronized>` + WebCodecs API を経由してください。
-- 画面タッチ操作は `CdpTouchBridge` による CDP ネイティブタッチ（`Input.dispatchTouchEvent`）を維持してください。
-- テスラ車載画面は完全タッチオンリー環境のため、`client/` で物理キーボード（`Escape` キー閉じ、ショートカット、`keydown` 依存）やマウス操作（`hover` 専用 UI、右クリック、マウスドラッグ）を前提とした実装を行わないでください。リモート入力はタッチ操作可能な HUD 仮想キーボード `<input>` + CDP 注入に限定してください。
+## 6. DDD × SDD 運用規約（2 トラック制・用語集・コンテキスト境界）
 
+> 本節は §1〜§5 の方針を AI エージェントで運用するための手続定義であり、要件・設計の正典（[`docs/specs/`](docs/specs/) と [`docs/architecture.md`](docs/architecture.md)）および §1〜§5 の絶対規則に優先するものではない。正典と矛盾する場合は常に正典が勝つ。
+
+### 6.1 変更規模別 2 トラック制
+
+すべての変更に重厚なモデリング書類を強制せず、変更規模に応じて以下の 2 トラックを使い分ける。
+
+| トラック | 対象となる変更 | 必須成果物・手順 | `docs/domain/`・`docs/plans/` |
+| :--- | :--- | :--- | :--- |
+| **軽量トラック**（通常開発の標準） | 不具合修正（仕様違反・仕様漏れ）、既存コンテキスト内の機能補完・UI 改善、インフラ / CI 調整 | 原因分類 →（必要時）`docs/specs/` 先行更新・合意 → AC ベース TDD 実装＋旧資産同時削除 → §5 品質ゲート → PR | **作成不要** |
+| **フル DDD トラック**（大型・構造変更のみ） | 新規コンテキスト追加、既存集約・状態機械（電源 FSM / `StreamingState` 等）の再設計、複数ドメイン跨ぎの新機能、`docs/plans/` を起こす大型計画、オーナー明示指示案件 | 1. `docs/domain/<context>.md` 作成・更新（境界・用語・不変条件・責務分割）<br>2. （必要時）使い捨て `spike`（本流に接続しない）<br>3. `docs/specs/` 先行更新（AC 原子性厳守）＋`docs/plans/<NNN>-<topic>.md` 作成<br>4. AC ベース TDD（状態遷移は Stub-First）＋旧資産同時削除<br>5. §5 品質ゲート＋§6.4 レビュー → PR | **必須**（`docs/domain/` 欠落のまま実装着手禁止） |
+
+### 6.2 ユビキタス言語用語集
+
+適用対象は **コアドメイン（配信・電源・セッション・同期）の概念に限定** し、UI 部品やインフラアダプタの実装クラス名は含めない。新規用語は合意後に本表へ追加する（コード実在識別子を検証して記載）。**禁止別名**はコード・コメント・ドキュメント・PR 本文のいずれにも使用しない。
+
+| 業務用語 | コード上の英語名（正典） | 定義 | 禁止別名 |
+| :--- | :--- | :--- | :--- |
+| ストリーム世代 ID | `streamEpoch` | エンコーダ再起動・電源復帰・配信リセット・寸法変更のたびに単調増加する `UInt32BE` の世代識別子 | `generationId`, `epochId` |
+| ストリーミング状態 | `StreamingState`（`STANDBY` / `INTERACTIVE` / `LIVE` / `CATCHUP` / `BUFFER_HOLD`） | 排他的判別ユニオン。遷移契約は [`architecture.md` §3.5](docs/architecture.md) | `isLive` 等の bool 群, `buffering`（CATCHUP の別称として） |
+| セッションロール | `PRIMARY` / `ACTING_PRIMARY` / `SECONDARY_STREAMING` / `SECONDARY_STANDBY` | 配信権威の排他と後席待機の役割（[仕様書 02](docs/specs/02-session-multidisplay.md)） | `main`, `sub`, `master` |
+| 配信リセット | stream reset（`POST /api/stream/reset`） | V/A 両エンコーダとクライアント両デコーダをリセットする単一経路 | `restart`（ブラウザ再起動は browser restart と呼ぶ） |
+| 生成一時停止 | `BUFFER_HOLD` | サーバー側残量 `>= 10 秒`（または未消費容量 `>= 48 MiB × 85%`）で発動する生成停止状態（送出完了かつ全体・ローカル残量 `<= 250 ms` または操作・リセット・奪取で解除） | `pause`, `stall` |
+| 音声滞留方針 | `AudioBacklogPolicy`（`LIVE_BOUND` / `ACCUMULATE`） | 音声バックログを underrun 復帰で剪定するか無欠落蓄積するかの排他的方針。ストリーミング状態セレクタからの純粋射影で決定する | `audioBacklogMode`, `isLiveBound` 等の bool 化 |
+
+### 6.3 境界づけられたコンテキスト一覧と責務
+
+各コンテキストの責務・配置・内部構造の正典は [`docs/architecture.md`](docs/architecture.md) §1.2〜§2.3 とする（本節は重複せず、コンテキストと公開契約の対応のみ列挙する）。フル DDD トラックにおける内部モデル詳細は `docs/domain/<context>.md` に置く。
+
+| コンテキスト | ディレクトリ | 他コンテキストへ見える公開契約のみ |
+| :--- | :--- | :--- |
+| 共有正典 | `shared/src/` | protocol / settings / geometry / state の純型・純関数（ランタイム依存ゼロ） |
+| 認証 | `server/src/domains/auth` | 認証 REST、トークン検証契約、ロックアウト状態 |
+| 設定 | `server/src/domains/settings` | `SettingsRepository` Port |
+| セッション | `server/src/domains/session` | `PowerSessionPort`、ロール状態の制御 JSON DTO |
+| 電源ライフサイクル | `server/src/domains/power` | `/api/power/*`、`PowerBrowserPort` 等消費側契約、電源状態ブロードキャスト |
+| 仮想ブラウザ | `server/src/domains/browser` | `PowerBrowserPort`、CDP 入力 Port、単一ページスクリプト注入 |
+| エンコーディング | `server/src/domains/encoder` | `PowerEncoderPort`、AVCC / OggOpus 媒体フレーム出力 |
+| ストリーミング配信 | `server/src/domains/streaming` | WS 多重化フレーム仕様、`PowerStreamingPort`、バッファ状態セレクタ |
+| 観測性 | `server/src/domains/observability` | `/api/metrics/*`・`/api/telemetry/*` 契約、純粋集計型 |
+| クライアント再生エンジン | `client/src/media`, `client/src/input` | 内部完結。UI へは `client/state`（AppStore）制御面経由のみ |
+| クライアント UI | `client/src/ui`, `client/src/state` | 内部完結。設定はサーバー DTO のみで永続化しない |
+
+### 6.4 DDD アーキテクチャ制約と検証レイヤーの役割分担
+
+- **層間依存**: 新規 import は [`architecture.md` §2.1](docs/architecture.md) 依存マトリクスで照合可能なもののみ許可する。
+- **集約操作**: 状態変更は集約ルートおよび単一遷移関数へのイベント投入経由のみ（§3.1 の単一遷移関数集約に従う。bool 状態フラグの新設はレビューで即 FAIL）。
+- **テスト先行**: 新しい外部観測可能挙動は、仕様 AC に基づく失敗テストを先に書いてから実装する。状態遷移を伴う設計は §3.1 の Stub-First 順序が優先する。
+- **検証レイヤー（自己申告ゲートを廃止し、実効 2 層で担保する）**:
+  1. **機械ゲート（CI で自動強制）**: Biome、`tsc --noEmit`、Vitest、`test/guardrails/invariants.test.ts`（層間 import・禁止 API・車載 DOM・コンテナ規約の自動検査）
+  2. **設計・意味論レビュー（AI PR レビュー＋オーナー）**: 集約境界、単一遷移関数、AC 原子性と 1:1 テスト追跡性、ファイル責務肥大（500 行超への継ぎ足し）、フル DDD トラック時の `docs/domain/` 整備、仕様との意味的整合、競合・リソースリーク、旧資産の同時削除
+
+### 6.5 サブエージェント委譲ルール（`delegate_task` 運用）
+
+サブエージェントへ渡すのは (1) 対象コンテキストのディレクトリ、(2) 他コンテキストとの公開契約（`shared/` の型・Port インターフェースと [`architecture.md` §2.3](docs/architecture.md) の契約表）、(3) 対応仕様書の AC セクションのみとする。**他コンテキストの内部実装を読み込ませず**、その報告も要求しない。委譲成果は §6.4 の品質基準確認後にのみ本流へ統合する。
+
+### 6.6 セッション管理ルール
+
+フル DDD トラックのフェーズの切れ目 — 設計完了（`docs/domain/<context>.md` への書き出し完了）および計画完了（`docs/plans/<NNN>-<topic>.md` への書き出し完了）— では、成果物を必ずファイルへ永続化してから、セッション分割（`/new`）を推奨する。新しいセッションでは、書き出された成果物と本規約のみを参照して再開できる状態を保つ（会話文脈に依存した設計判断を残さない）。

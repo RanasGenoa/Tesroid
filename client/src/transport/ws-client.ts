@@ -1,203 +1,207 @@
-import { WS_CLOSE_CODE, WSS_CHANNEL } from './protocol.js';
+import { assertNever, isTerminalCloseCode, WS_CLOSE_CODE, type WsCloseCode } from "@tesroid/shared";
+import {
+  type ClientClock,
+  type ClientTimerHandle,
+  createBrowserClock,
+  type WebSocketFactory,
+  type WebSocketLike,
+  WS_READY_STATE,
+  type WsClientHandlers,
+  type WsConnectionStatus,
+  type WsTransportPort,
+} from "./ports.js";
+import {
+  initialWsClientLifecycleState,
+  selectWsConnectionStatus,
+  transitionWsClientState,
+  type WsClientLifecycleEvent,
+  type WsClientLifecycleState,
+} from "./ws-client-state.js";
 
-export interface VideoMessage {
-  flags: number;
-  pts: bigint;
-  data: Uint8Array;
+export interface ReconnectingWsClientOptions {
+  readonly clock?: ClientClock;
+  readonly createSocket?: WebSocketFactory;
 }
 
-export interface AudioMessage {
-  flags: number;
-  pts: bigint;
-  data: Uint8Array;
+function defaultCreateSocket(url: string): WebSocketLike {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new Error("WebSocket is not available in this environment");
+  }
+  return new globalThis.WebSocket(url) as unknown as WebSocketLike;
 }
 
-export interface ControlMessage {
-  type: string;
-  [key: string]: any;
+function toUint8Array(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) {
+    return data;
+  }
+  if (data instanceof ArrayBuffer) {
+    return new Uint8Array(data);
+  }
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  return null;
 }
 
-export type WsEventMap = {
-  open: () => void;
-  close: (ev: CloseEvent) => void;
-  error: (ev: Event) => void;
-  video: (msg: VideoMessage) => void;
-  audio: (msg: AudioMessage) => void;
-  control: (msg: ControlMessage) => void;
-};
-
-const sharedTextDecoder = new TextDecoder();
-
-function readBigInt64BE(bytes: Uint8Array, offset: number): bigint {
-  const u64 =
-    (BigInt(bytes[offset]) << 56n) |
-    (BigInt(bytes[offset + 1]) << 48n) |
-    (BigInt(bytes[offset + 2]) << 40n) |
-    (BigInt(bytes[offset + 3]) << 32n) |
-    (BigInt(bytes[offset + 4]) << 24n) |
-    (BigInt(bytes[offset + 5]) << 16n) |
-    (BigInt(bytes[offset + 6]) << 8n) |
-    BigInt(bytes[offset + 7]);
-  return u64 >= 0x8000000000000000n ? u64 - 0x10000000000000000n : u64;
+function detachSocketHandlers(ws: WebSocketLike): void {
+  ws.onopen = null;
+  ws.onmessage = null;
+  ws.onclose = null;
+  ws.onerror = null;
 }
 
-export class WsClient {
-  private ws: WebSocket | null = null;
-  private url: string;
-  private listeners: { [K in keyof WsEventMap]?: Function[] } = {};
-  private reconnectAttempts = 0;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private maxReconnectDelay = 30000;
-  private isExplicitlyClosed = false;
+export class ReconnectingWsClient implements WsTransportPort {
+  private readonly clock: ClientClock;
+  private readonly createSocket: WebSocketFactory;
 
-  constructor(customUrl?: string) {
-    if (customUrl) {
-      this.url = customUrl;
-    } else {
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      this.url = `${proto}//${window.location.host}/ws`;
-    }
+  private lifecycle: WsClientLifecycleState = initialWsClientLifecycleState();
+  private socket: WebSocketLike | null = null;
+  private handlers: WsClientHandlers | null = null;
+  private reconnectTimer: ClientTimerHandle | null = null;
+
+  // Spec: docs/specs/03-streaming-transport.md#2.1
+  constructor(options?: ReconnectingWsClientOptions) {
+    this.clock = options?.clock ?? createBrowserClock();
+    this.createSocket = options?.createSocket ?? defaultCreateSocket;
   }
 
-  public connect(): void {
-    this.isExplicitlyClosed = false;
+  // Spec: docs/specs/03-streaming-transport.md#2.1
+  connect(url: string, handlers: WsClientHandlers): void {
+    this.handlers = handlers;
+    this.dispatch({ type: "CONNECT", url }, WS_CLOSE_CODE.NORMAL, "Reconnecting");
+  }
+
+  // Spec: docs/specs/03-streaming-transport.md#2.1
+  sendBinary(data: Uint8Array): boolean {
+    if (
+      this.socket === null ||
+      this.lifecycle.kind !== "CONNECTED" ||
+      this.socket.readyState !== WS_READY_STATE.OPEN
+    ) {
+      return false;
+    }
     try {
-      console.log(`[WsClient] Connecting to ${this.url}...`);
-      const ws = new WebSocket(this.url);
-      this.ws = ws;
-      ws.binaryType = 'arraybuffer';
-
-      ws.onopen = () => {
-        if (this.ws !== ws) return;
-        console.log('[WsClient] Connected.');
-        this.reconnectAttempts = 0;
-        this.emit('open');
-      };
-
-      ws.onclose = (ev) => {
-        if (this.ws !== ws) return;
-        console.log(`[WsClient] Disconnected (code: ${ev.code}, reason: ${ev.reason})`);
-        this.emit('close', ev);
-        const isTerminalClose =
-          ev.code === WS_CLOSE_CODE.POLICY_VIOLATION ||
-          ev.code === WS_CLOSE_CODE.REPLACED_BY_RECONNECT ||
-          ev.code === WS_CLOSE_CODE.SESSION_CONFLICT;
-        if (!this.isExplicitlyClosed && !isTerminalClose) {
-          this.scheduleReconnect();
-        }
-      };
-
-      ws.onerror = (ev) => {
-        if (this.ws !== ws) return;
-        console.warn('[WsClient] WebSocket error:', ev);
-        this.emit('error', ev);
-      };
-
-      ws.onmessage = (ev) => {
-        if (this.ws !== ws) return;
-        this.handleMessage(ev.data as ArrayBuffer);
-      };
-    } catch (err) {
-      console.error('[WsClient] Connection exception:', err);
-      this.scheduleReconnect();
+      this.socket.send(data);
+      return true;
+    } catch {
+      return false;
     }
   }
 
-  public send(data: Uint8Array | ArrayBuffer): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(data);
+  // Spec: docs/specs/02-session-multidisplay.md#2.3
+  disconnect(code?: WsCloseCode, reason?: string): void {
+    this.dispatch({ type: "MANUAL_DISCONNECT" }, code ?? WS_CLOSE_CODE.NORMAL, reason);
+  }
+
+  // Spec: docs/specs/02-session-multidisplay.md#3
+  getStatus(): WsConnectionStatus {
+    return selectWsConnectionStatus(this.lifecycle);
+  }
+
+  private dispatch(
+    event: WsClientLifecycleEvent,
+    teardownCode: WsCloseCode = WS_CLOSE_CODE.NORMAL,
+    teardownReason?: string,
+  ): void {
+    const { state, effects } = transitionWsClientState(this.lifecycle, event);
+    this.lifecycle = state;
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "CLEAR_RECONNECT_TIMER":
+          this.clearReconnectTimer();
+          break;
+        case "TEARDOWN_SOCKET":
+          this.teardownCurrentSocket(teardownCode, teardownReason);
+          break;
+        case "OPEN_SOCKET":
+          this.openSocket(effect.url);
+          break;
+        case "SCHEDULE_RECONNECT":
+          this.scheduleReconnect(effect.delayMs);
+          break;
+        default:
+          assertNever(effect);
+      }
     }
   }
 
-  public isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  private openSocket(url: string): void {
+    if (this.handlers === null || this.lifecycle.kind !== "CONNECTING") {
+      return;
+    }
+
+    const ws = this.createSocket(url);
+    ws.binaryType = "arraybuffer";
+    this.socket = ws;
+
+    ws.onopen = () => {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
+        return;
+      }
+      this.dispatch({ type: "SOCKET_OPENED" });
+      this.handlers?.onOpen?.();
+    };
+
+    ws.onmessage = (event) => {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
+        return;
+      }
+      const bytes = toUint8Array(event.data);
+      if (bytes !== null) {
+        this.handlers?.onBinaryMessage(bytes);
+      }
+    };
+
+    ws.onerror = () => {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
+        return;
+      }
+      this.handlers?.onError?.();
+    };
+
+    ws.onclose = (event) => {
+      if (this.socket !== ws) {
+        return;
+      }
+      detachSocketHandlers(ws);
+      this.socket = null;
+      if (this.lifecycle.kind === "MANUAL_DISCONNECTED") {
+        return;
+      }
+
+      const code = typeof event.code === "number" ? event.code : 1006;
+      const reason = typeof event.reason === "string" ? event.reason : "";
+      const terminal = isTerminalCloseCode(code);
+
+      this.dispatch({ type: "SOCKET_CLOSED", code, reason });
+      this.handlers?.onClose?.({ code, reason, terminal });
+    };
   }
 
-  public close(code?: number, reason?: string): void {
-    this.isExplicitlyClosed = true;
+  private scheduleReconnect(delayMs: number): void {
+    this.clearReconnectTimer();
+    this.reconnectTimer = this.clock.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.dispatch({ type: "RECONNECT_TIMER_FIRED" });
+    }, delayMs);
+  }
+
+  private clearReconnectTimer(): void {
     if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
+      this.clock.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.ws) {
-      if (code !== undefined) {
-        this.ws.close(code, reason);
-      } else {
-        this.ws.close();
-      }
-      this.ws = null;
+  }
+
+  private teardownCurrentSocket(code: WsCloseCode, reason?: string): void {
+    const prev = this.socket;
+    if (prev === null) {
+      return;
     }
-  }
-
-  public on<K extends keyof WsEventMap>(event: K, handler: WsEventMap[K]): void {
-    if (!this.listeners[event]) this.listeners[event] = [];
-    this.listeners[event]!.push(handler);
-  }
-
-  public off<K extends keyof WsEventMap>(event: K, handler: WsEventMap[K]): void {
-    if (!this.listeners[event]) return;
-    this.listeners[event] = this.listeners[event]!.filter((h) => h !== handler);
-  }
-
-  private emit<K extends keyof WsEventMap>(event: K, ...args: any[]): void {
-    const handlers = this.listeners[event] || [];
-    for (const h of handlers) {
-      h(...args);
+    this.socket = null;
+    detachSocketHandlers(prev);
+    if (prev.readyState === WS_READY_STATE.CONNECTING || prev.readyState === WS_READY_STATE.OPEN) {
+      prev.close(code, reason);
     }
-  }
-
-  private handleMessage(buffer: ArrayBuffer): void {
-    const bytes = new Uint8Array(buffer);
-    if (bytes.length === 0) return;
-
-    const channel = bytes[0];
-
-    switch (channel) {
-      case WSS_CHANNEL.VIDEO: {
-        if (bytes.length < 10) return;
-        const flags = bytes[1];
-        const pts = readBigInt64BE(bytes, 2);
-        const data = bytes.subarray(10);
-        this.emit('video', { flags, pts, data });
-        break;
-      }
-
-      case WSS_CHANNEL.AUDIO: {
-        if (bytes.length < 10) return;
-        const flags = bytes[1];
-        const pts = readBigInt64BE(bytes, 2);
-        const data = bytes.subarray(10);
-        this.emit('audio', { flags, pts, data });
-        break;
-      }
-
-      case WSS_CHANNEL.CONTROL_RESPONSE: {
-        const jsonStr = sharedTextDecoder.decode(bytes.subarray(1));
-        try {
-          const parsed = JSON.parse(jsonStr);
-          this.emit('control', parsed);
-        } catch (e) {
-          console.warn('[WsClient] Failed to parse control JSON:', e);
-        }
-        break;
-      }
-    }
-  }
-
-  private scheduleReconnect(): void {
-    if (this.reconnectTimer !== null) {
-      clearTimeout(this.reconnectTimer);
-    }
-    const delay = Math.min(1000 * 2 ** this.reconnectAttempts, this.maxReconnectDelay);
-    this.reconnectAttempts++;
-    console.log(
-      `[WsClient] Scheduling reconnect in ${delay}ms (attempt ${this.reconnectAttempts})...`,
-    );
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      if (!this.isExplicitlyClosed) {
-        this.connect();
-      }
-    }, delay);
   }
 }

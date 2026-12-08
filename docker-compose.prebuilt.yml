@@ -1,35 +1,29 @@
 services:
   tesroid:
     image: ghcr.io/ranasgenoa/tesroid:latest
-    container_name: tesroid-server
+    platform: linux/amd64
     init: true
-    # Intel / AMD GPU hardware acceleration (Linux VAAPI)
-    # Windows (Docker Desktop for Windows) users: use docker-compose.windows.yml instead:
-    #   docker compose -f docker-compose.windows.yml up -d
-    # For CPU-only environments without /dev/dri, comment out `devices:` and use ENCODER_MODE=auto (or software).
-    devices:
-      - /dev/dri:/dev/dri
-    shm_size: 1g
+    shm_size: "1g"
+    restart: unless-stopped
     ports:
-      - "${TESROID_PORT:-9001}:8080"
+      - "${TESROID_PORT:-9001}:${PORT:-8080}"
+    devices:
+      - "/dev/dri:/dev/dri"
     volumes:
       - tesroid-data:/data
     environment:
-      - PORT=8080
-      - DATA_DIR=/data
-      - NODE_ENV=production
-      # Set your Cloudflare Tunnel token to expose Tesroid securely via HTTPS/WSS
-      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
-      - BROWSER_URL=${BROWSER_URL:-https://www.youtube.com}
-      - DISPLAY_WIDTH=${DISPLAY_WIDTH:-1280}
-      - DISPLAY_HEIGHT=${DISPLAY_HEIGHT:-720}
-      - FPS=${FPS:-30}
-      - VIDEO_BITRATE=${VIDEO_BITRATE:-1000k}
-      - ENCODER_MODE=${ENCODER_MODE:-auto}
-      - VAAPI_DEVICE=${VAAPI_DEVICE:-}
-      - LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-}
-    restart: unless-stopped
+      PORT: "${PORT:-8080}"
+      DATA_DIR: "${DATA_DIR:-/data}"
+      DISPLAY: "${DISPLAY:-:99}"
+      LOCALE: "${LOCALE:-ja-JP}"
+      TZ: "${TZ:-Asia/Tokyo}"
+      ENCODER_MODE: "${ENCODER_MODE:-auto}"
+      VAAPI_DEVICE: "${VAAPI_DEVICE:-}"
+      LIBVA_DRIVER_NAME: "${LIBVA_DRIVER_NAME:-}"
+      TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"
+      TELEMETRY_LOG_DIR: "${TELEMETRY_LOG_DIR:-}"
+      BUFFER_HOLD_EXPIRE_MINUTES: "${BUFFER_HOLD_EXPIRE_MINUTES:-10}"
+      TINI_KILL_PROCESS_GROUP: "1"
 
 volumes:
   tesroid-data:
-    driver: local

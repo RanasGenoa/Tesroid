@@ -3,35 +3,31 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: tesroid-server
+      args:
+        INSTALL_CHROME: "${INSTALL_CHROME:-true}"
+    platform: linux/amd64
     init: true
-    # Intel / AMD GPU ハードウェアアクセラレーション (Linux VAAPI)
-    # ※ Windows (Docker Desktop for Windows) 環境では docker-compose.windows.yml を使用してください:
-    #      docker compose -f docker-compose.windows.yml up -d
-    # ※ GPU のない環境で CPU (libx264) を使う場合は devices セクションをコメントアウトしてください (ENCODER_MODE=auto / software)
-    devices:
-      - /dev/dri:/dev/dri
-    shm_size: 1g
+    shm_size: "1g"
+    restart: unless-stopped
     ports:
-      - "${TESROID_PORT:-9001}:8080"
+      - "${TESROID_PORT:-9001}:${PORT:-8080}"
+    devices:
+      - "/dev/dri:/dev/dri"
     volumes:
-      # 名前付きボリューム、またはホストパス (例: ./data:/data)
       - tesroid-data:/data
     environment:
-      - PORT=8080
-      - DATA_DIR=/data
-      - NODE_ENV=production
-      - BROWSER_URL=${BROWSER_URL:-https://www.youtube.com}
-      - DISPLAY_WIDTH=${DISPLAY_WIDTH:-1280}
-      - DISPLAY_HEIGHT=${DISPLAY_HEIGHT:-720}
-      - FPS=${FPS:-30}
-      - VIDEO_BITRATE=${VIDEO_BITRATE:-1000k}
-      - ENCODER_MODE=${ENCODER_MODE:-auto}
-      - VAAPI_DEVICE=${VAAPI_DEVICE:-}
-      - LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-}
-      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
-    restart: unless-stopped
+      PORT: "${PORT:-8080}"
+      DATA_DIR: "${DATA_DIR:-/data}"
+      DISPLAY: "${DISPLAY:-:99}"
+      LOCALE: "${LOCALE:-ja-JP}"
+      TZ: "${TZ:-Asia/Tokyo}"
+      ENCODER_MODE: "${ENCODER_MODE:-auto}"
+      VAAPI_DEVICE: "${VAAPI_DEVICE:-}"
+      LIBVA_DRIVER_NAME: "${LIBVA_DRIVER_NAME:-}"
+      TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"
+      TELEMETRY_LOG_DIR: "${TELEMETRY_LOG_DIR:-}"
+      BUFFER_HOLD_EXPIRE_MINUTES: "${BUFFER_HOLD_EXPIRE_MINUTES:-10}"
+      TINI_KILL_PROCESS_GROUP: "1"
 
 volumes:
   tesroid-data:
-    driver: local

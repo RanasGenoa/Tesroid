@@ -1,24 +1,19 @@
-import { defineConfig } from 'vite';
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+
+const clientDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  server: {
-    port: 5173,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/ws': {
-        target: 'ws://localhost:8080',
-        ws: true,
-      },
+  root: clientDir,
+  resolve: {
+    alias: {
+      "@tesroid/shared": path.resolve(clientDir, "../shared/src/index.ts"),
     },
   },
   build: {
-    target: 'es2022',
-    outDir: 'dist',
-    assetsDir: 'assets',
-    sourcemap: false,
-    minify: 'esbuild',
+    outDir: "dist",
+    emptyOutDir: true,
+    target: "es2023",
   },
 });

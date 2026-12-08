@@ -8,8 +8,6 @@
 
 車に乗ったら純正ブラウザのブックマークを開くだけ。スマホを取り出したりテザリングを繋いだりする必要はなく、テスラのプレミアムコネクティビティ回線だけで、いつもの YouTube や動画サービスを車内ディスプレイで楽しめます。
 
-![Tesroid の動画再生画面と上部 HUD](docs/images/playback-hud.jpg)
-
 ---
 
 ## 何ができるアプリなのか（Tesroid の魅力）
@@ -21,7 +19,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
    - 自宅の Linux PC・NAS・Windows PC（＋必要に応じて年数ドル程度の独自ドメイン等）の維持費だけでずっと使い続けられます。
 2. **動画視聴に特化 ＆ 電波悪化に強いバッファリング対応**
    - テスラ車載ブラウザの「走行開始（D/Rレンジ）で動画が止まる」制約を回避し、同乗者が走行中も動画や Web コンテンツの視聴を継続できます（※1）。
-   - トンネルや郊外など通信状況が悪化しやすいドライブ中でも再生が途切れにくいよう、**最大 30 秒の先読みバッファリング ＆ 自動追っかけ再生** に対応。リアルタイムに戻したいときは画面上の **`LIVE`** ボタンひとつで即座に最新位置へ同期できます。
+   - トンネルや郊外など通信状況が悪化しやすいドライブ中でも再生が途切れにくいよう、**クライアント側最大 30 秒の先読みバッファリング＋サーバー側最大 10 秒の一時保持（合計最大 40 秒）＆ 自動追っかけ再生** に対応。10 秒を超える通信断ではサーバー側が自動で生成を一時停止して待機し、リアルタイムへ戻したいときは画面上の **`LIVE`** ボタンひとつで即座に最新位置へ同期できます。
    - 前席・後席モニターの同時視聴や、片手で押しやすいお気に入り切り替え・YouTube 専用検索バーなど、車内操作に最適化した専用 HUD を備えています。
 3. **使うときの特別なアプリ起動や面倒な操作はゼロ**
    - スマートフォンで専用アプリを起動したり、画面ミラーリング／キャストを繋ぎ直したりする手間は一切不要です。
@@ -31,7 +29,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
    - スマホのテザリングや Wi-Fi 共有を使わず、車両の純正ブラウザと自宅サーバーが直接通信します。
    - スマートフォンのデータ通信量（ギガ）やバッテリーを消費せず、テスラの **プレミアムコネクティビティ（プレコネ）の通信のみ** で完結します。
 5. **著作権や公衆送信権を侵害しない完全にクリーンな仕組み**
-   - 動画の再配信や海賊版、他者へコンテンツを公開する仕組みではありません。**自宅にある自分専用のブラウザ画面を、自分の車のディスプレイに映して操作する 1 対 1 のプライベートなリモート接続** であり、権利を侵害しないクリーンなソリューションです。
+   - 動画の再配信や他者へコンテンツを公開する仕組みではなく、海賊版の配信も行いません。**自宅にある自分専用のブラウザ画面を、自分の車のディスプレイに映して操作する 1 対 1 のプライベートなリモート接続** であり、権利を侵害しないクリーンなソリューションです。
 6. **YouTube 等のログイン情報をクラウドに出さない透明性**
    - 第三者のクラウドサーバーに Google / YouTube などのアカウント情報、Cookie、視聴履歴を預ける必要は一切ありません。
    - ログイン状態やブラウザ設定はすべて自分の手元のサーバー内（Docker ボリューム）だけで完結し、ソースコードもすべて公開されているため挙動が完全に透明です。接続時の PIN 認証や 10 回連続失敗時の自動緊急停止など、公開時のセキュリティ対策も備えています。
@@ -45,7 +43,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 
 ### こんな方におすすめです
 
-- **上記の「重視するポイント」に共感できる方**
+- **上記の「Tesroid の魅力」に共感できる方**
   - 「怪しい外部サービスやサブスクには頼りたくない」「ログイン情報をクラウドに渡したくない」「法的にクリーンな形で、無料かつストレスなく車内で動画を観たい」という考え方に共感いただける方。
 - **スマホのテザリングや毎回の接続操作から解放されたい方**
   - 乗車するたびにスマホを操作して画面を飛ばすのではなく、車載ディスプレイ単体・プレミアムコネクティビティ回線だけでサッと完結させたい方。
@@ -64,12 +62,13 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 
 車載ブラウザからサーバーの URL を開くと、フルスクリーン PIN 認証画面が表示されます。半角数字 4〜8 桁の PIN を入力して接続すると、そのまま自宅 Chrome の画面を利用できます。
 
-![PIN コード認証画面](docs/images/pin-login.jpg)
-
 テスラ車載ディスプレイ（15/17インチ）での快適な操作のために、画面上部に **常設 HUD（ヘッドアップディスプレイ）** を搭載しています。
 
 ```text
-[ Top HUD ] ── [15ms] [LIVE] [60FPS] [2.0M] ── [キーボード] [戻る] [ホーム] [お気に入り] [YouTube検索...] [設定]
+[ Top HUD ] ── [停止] [15ms / 60FPS] [LIVE] [60FPS] [2.0M] ── [YT検索] [キーボード] [戻る] [ホーム] [お気に入り] [設定]
+  │
+  ├── (YouTube 検索ボタンをタップで展開 ※YouTube 閲覧中のみ表示)
+  │    [ YouTube 検索ドロワー ] ── [ 検索語 / URL 入力欄 ] [検索] [閉じる]
   │
   ├── (キーボードボタンをタップで展開)
   │    [ キーボードバー ] ── [ 入力欄 (テスラキーボード起動) ] [送信] [Enter] [BS] [Tab] [閉じる]
@@ -82,22 +81,20 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 ### 1. 基本操作 (タッチ & ナビゲーション)
 - **タップ / スワイプ**: 画面内の動画サムネイルやボタンを直接タップ。上下にスワイプすると慣性スクロールします。
 - **戻る / ホーム**: ブラウザ履歴を戻る、またはお気に入りで「ホーム」に設定したサイトへ瞬時にジャンプします（初期設定は YouTube）。
-- **YouTube 検索バー**: YouTube 閲覧中のみ HUD 右側に自動表示され、入力して検索を実行できます。他サイト閲覧時は誤操作防止のため自動的に非表示になります。
+- **YouTube 専用検索ボタン**: YouTube 閲覧中のみ HUD 右側先頭に虫眼鏡アイコンが表示され、タップすると検索ドロワーが展開して車載キーボードから検索語や URL を直接送信できます。他サイト閲覧時は自動的に非表示になります。
 - **LIVE ボタン**: ネットワーク一時途絶時の追っかけ再生バッファをスキップし、最新の低遅延ライブ配信へ強制同期します。
-- **画質・レート切替**: `30 / 60 FPS`、`0.5M 〜 2.0M` ビットレートをワンタップで切り替え可能です。
-- **先行バッファ深度 / 音質調整（設定ボタン）**: 走行環境に合わせて先行バッファ（オフ〜最大 30 秒）や音声ビットレート（128k〜320k）を調整できます。
+- **画質・レート切替**: `24 / 30 / 60 FPS`（軽量プロファイル時は `24 / 30 FPS`）、`0.25M 〜 2.0M` ビットレートをワンタップで切り替え可能です。
+- **先行バッファ深度 / 音質調整・完全リセット（設定ボタン）**: 走行環境に合わせて先行バッファ（オフ〜最大 30 秒）や音声ビットレート（128k〜320k）を調整でき、設定の「一般・配信」タブ最下部から保存データを完全リセットしてオンボードガイドからやり直すことも可能です。
 
 ### 2. お気に入り機能・ホーム設定の使い方
 上部 HUD の **お気に入りボタン（星アイコン）** から、映像配信サービスやよく使うサイトへ 1〜2 タップで切り替えられます。
 
-![お気に入りドロワー展開画面](docs/images/favorites-drawer.jpg)
-
 - **サイト切り替え**: お気に入りドロワーを開き、登録済みのサイトボタンを押すと即座に移動し、ドロワーは自動で閉じます。
 - **閲覧中のページをお気に入りに追加**: ドロワー上部の **「＋ 現在のページを追加」** をタップすると、現在開いているページのタイトルと URL がそのまま登録されます。
 - **お気に入りの編集・並び替え・ホーム変更**:
-  - ドロワーの **「編集 / 管理」**（または HUD 右端の設定ボタン ➔ **「Webブラウザ」タブ**）から管理画面を開きます。
+  - ドロワーの **「編集 / 管理」**（または HUD 右端の設定ボタン ➔ **「ブラウザ」タブ**）から管理画面を開きます。
   - サイトの追加・編集・削除・上下の並び替え、**「ホームに設定」** の切り替え、**「初期プリセットに戻す」** が行えます。
-  - 設定内容はサーバー側（`data/config.json`）に保存されるため、スマホや PC から事前登録したお気に入りをそのまま車内で利用でき、コンテナ起動時の初期ページも「ホーム」に設定したサイトと連動します（環境変数 `BROWSER_URL` 未指定時）。
+  - 設定内容はサーバー側（`/data/settings.json`）に保存されるため、スマホや PC から事前登録したお気に入りをそのまま車内で利用でき、コンテナ起動時の初期ページも「ホーム」に設定したサイトと連動します。
 
 ### 3. Google / YouTube へのサインイン手順（文字入力方法）
 テスラ車載ブラウザでは、映像キャンバスを直接タップしても車載キーボードが起動しない仕様となっています。サインインや検索は以下の手順で行ってください：
@@ -129,10 +126,10 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
   | GPU / 環境 | アーキテクチャ / 方式 | ドライバ / バックエンド | 動作確認状況 | 備考 |
   | :--- | :--- | :--- | :--- | :--- |
   | **Intel UHD Graphics 630** | Coffee Lake (第8/9世代 Core) | `iHD` (VAAPI) | 動作確認済み | 開発基準環境（1280x720@30/60fps 安定動作） |
-  | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | 動作確認済み | 省電力 iGPU 環境（[#46](https://github.com/RanasGenoa/Tesroid/issues/46) のパフォーマンス調整・軽量プリセット等により安定動作） |
+  | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | 動作確認済み | 省電力 iGPU 環境（パフォーマンス調整・軽量プリセット等により安定動作） |
   | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | 動作確認済み | Docker Desktop 既定 VM では `vgem` 不在および RX 9070 XT WSL UMD のため `ENCODER_MODE=auto` により `libx264` へ自動フォールバックし 1280x720@30fps でリアルタイム動作（他 GPU での D3D12 報告も募集中） |
-  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT 実機で検証済: 起動時の `radeonsi` / レンダーノード自動判定、H.264 VAAPI エンコード（`scale_vaapi` GPU CSC 有効・VCN で 1280x720@30 を 20 倍超速度）、Chrome のハードウェア動画デコード（`chrome://gpu` で Video Decode: Hardware accelerated 確認） |
-  | **旧世代 Intel iGPU** | Haswell 以前 | `i965` (VAAPI) | ✅ 動作確認済み | Intel HD Graphics 4600 (Core i5-4590) で H.264 ハードウェアエンコード動作確認。`vainfo` プローブで `iHD` 非対応時に自動選択 |
+  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT 実機で検証済: 起動時の `radeonsi` / レンダーノード自動判定、H.264 VAAPI エンコード（`scale_vaapi` GPU CSC 有効・VCN で 1280x720@30 を 20 倍超の速度で処理） |
+  | **旧世代 Intel iGPU** | Haswell 以前 | `i965` (VAAPI) | 動作確認済み | Intel HD Graphics 4600 (Core i5-4590) で H.264 ハードウェアエンコード動作確認。`vainfo` プローブで `iHD` 非対応時に自動選択 |
 - **メモリ**: 2 GB 以上推奨
 - **ソフトウェア**: Docker Engine 24.0+ / Docker Compose v2.0+（Windows は Docker Desktop for Windows）
 - **ネットワーク**: テスラ車載ブラウザから接続する場合は **公的 CA による HTTPS (SSL/TLS) 環境** が必須です（詳細は [docs/NETWORK.md](docs/NETWORK.md) を参照）
@@ -164,7 +161,7 @@ Tesroid は低遅延・省リソースを実現するため、ハードウェア
 - **方法 A: Docker Compose コピペ導入（一番おすすめ）**
   - **Linux / NAS**: [`docker-compose.prebuilt.yml`](docker-compose.prebuilt.yml) を取得し、`.env` に `TUNNEL_TOKEN` を貼り付けて `docker compose -f docker-compose.prebuilt.yml up -d` を実行するだけで起動します（手順の詳細は [docs/QUICKSTART.md](docs/QUICKSTART.md)）。
   - **Windows（Docker Desktop for Windows）**: [`docker-compose.windows.yml`](docker-compose.windows.yml) を取得し、PowerShell / CMD から `docker compose -f docker-compose.windows.yml up -d` を実行して直接起動できます（別途 WSL2 Linux ディストリビューションの導入は不要。手順は [docs/QUICKSTART.md](docs/QUICKSTART.md)）。
-- **方法 B: ワンショット導入スクリプト（x86_64 Linux 向け・副次 WSL2 Linux ディストリ対応）**
+- **方法 B: ワンショット導入スクリプト（x86_64 Linux 向け・WSL2 Linux ディストリも副次的に対応）**
   Ubuntu / Debian 等の Linux 環境（および副次的に WSL2 Linux ディストリビューション内）では、Docker 確認・GPU 権限設定・マルチ GPU / ドライバ自動検出・設定ファイル生成・起動までを対話式で一括実行できます（途中で `TUNNEL_TOKEN` の貼り付けにも対応）：
   ```bash
   curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/scripts/install.sh -o install.sh
@@ -189,7 +186,7 @@ Tesroid は低遅延・省リソースを実現するため、ハードウェア
 git clone https://github.com/RanasGenoa/Tesroid.git
 cd Tesroid
 
-# 2. 環境変数ファイルの作成（必要に応じてポートや初期URLを調整）
+# 2. 環境変数ファイルの作成（必要に応じてポート等を調整）
 cp .env.example .env
 
 # 3. コンテナイメージのローカルビルド & バックグラウンド起動
@@ -208,12 +205,7 @@ curl http://localhost:9001/api/health
 | 変数名 | デフォルト値 | 説明 |
 | :--- | :--- | :--- |
 | `TESROID_PORT` | `9001` | ホスト側に公開する HTTP / WebSocket ポート |
-| `BROWSER_URL` | `https://www.youtube.com` | 起動時に開く初期 URL |
-| `DISPLAY_WIDTH` | `1280` | 仮想ディスプレイ横解像度 |
-| `DISPLAY_HEIGHT` | `720` | 仮想ディスプレイ縦解像度 |
-| `FPS` | `30` | エンコードフレームレート (`30` または `60`) |
-| `VIDEO_BITRATE` | `1000k` | 初期映像ビットレート（車載 UI から動的に変更可能） |
-| `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: VAAPI 優先・不可時 `libx264` 自動フォールバック / `vaapi` / `software`） |
+| `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`） |
 | `VAAPI_DEVICE` | *(自動検出)* | 使用する VAAPI レンダーノード（未指定時は `/dev/dri/renderD*` を走査し Intel/AMD を優先選択、D3D12/`software` 時は空欄可） |
 | `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi` / `d3d12`） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動） |
@@ -248,11 +240,11 @@ TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
         │  - Web Audio API (Opus low-latency playback & A/V sync)
         ▼
 [ Docker Host (Linux / VPS / NAS / Windows Docker Desktop) ]
-  └── [ Container: tesroid-server (Ubuntu 24.04 / Single Container) ]
+  └── [ Container: tesroid (Ubuntu 24.04 / Single Container) ]
         ├── GPU Passthrough : /dev/dri (Intel iHD/i965, AMD radeonsi) or /dev/dxg (Windows D3D12)
         ├── Virtual Display : Xvfb (:99) + Openbox (undecorated window)
         ├── Virtual Audio   : PulseAudio (unix:/tmp/pulse-socket, virtual_sink)
-        ├── Cloud Browser   : Google Chrome Stable + Car Fullscreen Extension
+        ├── Cloud Browser   : Google Chrome Stable (CDP Page Script Injection)
         ├── Media Encoder   : FFmpeg (x11grab -> h264_vaapi / libx264 fallback + libopus)
         └── Streaming Server: Node.js Fastify (Multiplexed WS + CDP Touch Bridge)
 ```
@@ -263,43 +255,48 @@ TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
 1. **Dレンジ走行中のブラックアウト完全回避 (Canvas2D + WebCodecs)**
    - テスラ車載 OS は走行開始（D/Rレンジ投入）時にブラウザ内のすべての `<video>` 要素を強制停止します。
    - Tesroid は `<video>` タグを一切使用せず、単一 WebSocket から受信した H.264 ストリームを **WebCodecs API (`VideoDecoder`)** でデコードし、**HTML5 `<canvas>`** に直接描画します（サーバー側での AVCC 事前パッキングによりクライアント側のメモリ負荷と GC を最小化）。
-2. **マルチ GPU VAAPI ハードウェアアクセラレーション ＆ `libx264` 自動フォールバック**
-   - **映像デコード**: コンテナ内の Google Chrome が VAAPI 経由で VP9 / H.264 をハードウェアデコード（DRI デバイス不在・非対応環境では自動的にソフトウェアデコードへフォールバック）。
-   - **映像・音声エンコード**: FFmpeg が X11 仮想画面を直接キャプチャし、`h264_vaapi`（ゼロ遅延）+ `libopus`（20ms 低遅延フレーム）でリアルタイム配信。VAAPI エンコードが利用できない環境では `ENCODER_MODE=auto` により自動的に `libx264`（`-preset ultrafast -tune zerolatency`）へフォールバック。
+2. **FFmpeg VAAPI ハードウェアエンコード ＆ `libx264` 自動フォールバック**
+   - **映像デコード・描画**: コンテナ内の Google Chrome は `--disable-gpu` により描画・デコードともソフトウェアへ固定します（Xvfb 仮想画面での安定性のため、GPU プロセスの連続クラッシュ cascade を回避）。ハードウェア アクセラレーションは FFmpeg による出力ストリームのエンコード側に適用されます。
+   - **映像・音声エンコード**: FFmpeg が X11 仮想画面を直接キャプチャし、`h264_vaapi`（ゼロ遅延）+ `libopus`（20ms 低遅延フレーム）でリアルタイム配信。ハードウェアエンコード（VAAPI / NVENC）が利用できない環境では `ENCODER_MODE=auto` により自動的に `libx264`（既定 `-preset veryfast -tune zerolatency`）へフォールバック。
 3. **CDP ネイティブ静電容量タッチ & 慣性スクロール**
    - Chrome DevTools Protocol (`Input.dispatchTouchEvent`) により Blink エンジンへ直接マルチタッチイベントを注入し、滑らかな慣性スクロールと正確なタップ操作を実現。
 4. **車載ソフトウェアキーボード対応 & WebAuthn 抑止**
    - `<canvas>` タッチで OS キーボードが開かないテスラ車載ブラウザ向けに、HUD の DOM `<input>` から CDP (`Input.insertText`) で文字を注入します。
    - パスキー設定済み Google アカウントのログイン時に操作不能になる Chrome ネイティブダイアログも自動抑止し、パスワード入力へ安全にフォールバックさせます。
 5. **省電力オートスリープ & 即時レジューム (`SIGSTOP` / `SIGCONT`)**
-   - クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` で自動凍結して CPU/GPU 使用率を 0% に解放。再接続時に `SIGCONT` でミリ秒単位で復帰します。
+   - クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` で自動凍結し、CPU/GPU 使用率を 0% に下げる。再接続時に `SIGCONT` でミリ秒単位で復帰します。
 6. **フルスクリーン PIN 認証 & 自動ロックアウト**
    - 外部公開時のブルートフォース攻撃を防ぐため、**10回連続で PIN を誤入力した時点でサーバープロセスを即座に緊急停止（`exit 1`）** します。
-7. **ブラウザプロファイルの永続化 (`/data/browser-profile`)**
-   - `/data/browser-profile` は Docker ボリュームとして永続化されるため、コンテナ再起動後もログイン状態や Cookie が保持されます（初期化手順は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照）。
+7. **ブラウザプロファイルの永続化 (`/data/chrome-profile`)**
+   - `/data/chrome-profile` は Docker ボリュームとして永続化されるため、コンテナ再起動後もログイン状態や Cookie が保持されます（初期化手順・V0.X からのアップグレード案内は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照）。
 
 詳細仕様は [docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md) を参照してください。
 
 </details>
+
+> [!NOTE]
+> **V0.8.0（V0.X 系）から V2 へアップグレードする場合**:
+> V2 では設定ファイル（`settings.json`）とブラウザプロファイル（`chrome-profile`）の構造が刷新されています。旧データを保持したまま V2 へ更新すると起動時に自動で初期化確認画面が表示され、旧 PIN で承認すると非互換データを安全に削除してコンテナを再起動し、初回オンボードガイドから再設定できます（詳細は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)）。
 
 ---
 
 ## 開発・テストコマンド
 
 ```bash
-# 依存パッケージのインストール
-npm --prefix client install
-npm --prefix server install
+# 依存パッケージのインストール（npm workspaces 一括）
+npm install
 
-# 単体テスト・結合テストの実行 (Vitest)
+# リント・フォーマット・厳格型チェック (Biome + tsc)
+npm run check
+
+# 単体テスト・結合テスト・ガードレールテストの実行 (Vitest)
 npm test
 
 # フロントエンド & バックエンドのビルド確認
 npm run build
 
 # ローカルコンテナのビルド & 起動
-npm run docker:build
-npm run docker:up
+docker compose up -d --build
 ```
 
 ---

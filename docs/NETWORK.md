@@ -1,4 +1,4 @@
-# 外部公開 & ネットワーク設定詳細ガイド（高度な構成リファレンス）(docs/NETWORK.md)
+# 外部公開 & ネットワーク設定詳細ガイド（高度な構成リファレンス）
 
 本書は、Tesroid を自宅サーバー（オンプレミス）やクラウド VM（VPS）上に構築し、**テスラ車載ブラウザから安全かつ超低遅延でアクセスするためのネットワーク設計・各種リバースプロキシ構築マニュアル** です。
 
@@ -81,10 +81,10 @@
 
 独自ドメインを取得する前に、まずテスラ車載ブラウザからの HTTPS / WSS 接続とストリーミング動作だけを確認したい場合は、アカウント登録やドメイン不要の **Cloudflare Quick Tunnels**（`*.trycloudflare.com`）による一時検証が可能です。
 
-`tesroid-server` コンテナが起動している状態で以下のコマンドを実行すると、コンソールに一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
+Tesroid コンテナが起動している状態で以下のコマンドを実行すると、コンソールに一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
 
 ```bash
-docker exec -it tesroid-server cloudflared tunnel --no-autoupdate --url http://localhost:8080
+docker compose exec tesroid cloudflared tunnel --no-autoupdate --url http://localhost:8080
 ```
 
 > [!NOTE]
@@ -124,7 +124,7 @@ services:
 自宅にグローバルIPがあり、ルーターでポート 80 / 443 のポートフォワーディングが可能な場合の構成です。
 
 #### 1. ルーターのポート開放
-- ルーターの管理画面を開き、外部ポート `80` および `443` を、Tesroid またはリバースプロキシが稼働するサーバーのローカル IP（例: `192.168.1.100`）へ転送（ポートフォワーディング）します。
+- ルーターの管理画面を開き、外部ポート `80` および `443` を、Tesroid またはリバースプロキシが稼働するサーバーのローカル IP（例: `<SERVER_LOCAL_IP>`）へ転送（ポートフォワーディング）します。
 
 #### 2. Caddy による自動 SSL 構成 (超簡単・推奨)
 Caddy は Let's Encrypt / ZeroSSL の証明書取得・自動更新を完全自動化します。設定ファイルは数行で完結します。
@@ -133,7 +133,7 @@ Caddy は Let's Encrypt / ZeroSSL の証明書取得・自動更新を完全自�
 ```caddy
 tesroid.your-domain.com {
     # 自動的にLet's EncryptでHTTPS証明書を取得・適用します
-    
+
     reverse_proxy 127.0.0.1:9001 {
         # WebSocket UpgradeはCaddyが自動的にハンドリングします
         flush_interval -1
@@ -230,7 +230,7 @@ tesroid.your-domain.com.  IN  A  <VPS_GLOBAL_IP>
 
 どうしてもプライベート VPN 経由で通信したい場合は、以下の車内ルーター構成をとる必要があります：
 ```
-[ Tesla 車載モニター ] 
+[ Tesla 車載モニター ]
         │ (Wi-Fi 接続)
         ▼
 [ 車内ポータブルルーター (GL.iNet等) ] <-- ルーター内で Tailscale / WireGuard クライアントを常時稼働
@@ -240,7 +240,7 @@ tesroid.your-domain.com.  IN  A  <VPS_GLOBAL_IP>
         ▼
 [ Tesroid コンテナ ]
 ```
-この構成をとる場合でも、テスラ車載ブラウザがセキュアコンテキストを要求するため、ローカル IP（`http://192.168.x.x`）直接アクセスでは WebCodecs が動作しません。
+この構成をとる場合でも、テスラ車載ブラウザがセキュアコンテキストを要求するため、ローカル IP（`http://<SERVER_LOCAL_IP>`）直接アクセスでは WebCodecs が動作しません。
 Tailscale の **MagicDNS + HTTPS 機能（`*.ts.net`）** を利用して有効な SSL 証明書付きドメインを割り当てる必要があります。
 
 ---

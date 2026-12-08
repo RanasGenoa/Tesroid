@@ -1,149 +1,177 @@
-# ==============================================================================
-# Stage 1: Build frontend client
-# ==============================================================================
-FROM node:20-alpine AS client-builder
-WORKDIR /app/client
-COPY client/package*.json ./
-RUN npm install
-COPY client/ ./
-RUN npm run build
+# syntax=docker/dockerfile:1
 
-# ==============================================================================
-# Stage 2: Build backend server
-# ==============================================================================
-FROM node:20-alpine AS server-builder
-WORKDIR /app/server
-COPY server/package*.json ./
-RUN npm install
-COPY server/ ./
-RUN npm run build
+FROM --platform=linux/amd64 node:22-slim AS builder
 
-# ==============================================================================
-# Stage 3: Production Runtime (Ubuntu 24.04 LTS + Multi-GPU VAAPI + Google Chrome)
-# ==============================================================================
-FROM ubuntu:24.04 AS runner
 WORKDIR /app
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    NODE_ENV=production \
+COPY package.json package-lock.json tsconfig.base.json tsconfig.json ./
+COPY shared/package.json ./shared/
+COPY server/package.json ./server/
+COPY client/package.json ./client/
+
+RUN npm ci
+
+COPY shared ./shared
+COPY server ./server
+COPY client ./client
+
+RUN npm run build && npm prune --omit=dev
+
+FROM --platform=linux/amd64 ubuntu:24.04 AS runtime
+
+ARG INSTALL_CHROME=false
+ARG CLOUDFLARED_VERSION=2026.11.1
+ARG CLOUDFLARED_SHA256=97bb3b02d23a5980fc9c15a1a270e692da1923f103f920d5b16d4931d5ab55e7
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Block systemd and udev packages so older host NAS kernels do not hit unsupported syscalls.
+RUN printf '%s\n' \
+  'Package: systemd systemd-sysv systemd-standalone-sysusers systemd-standalone-tmpfiles libpam-systemd dbus-user-session udev' \
+  'Pin: release *' \
+  'Pin-Priority: -1' \
+  > /etc/apt/preferences.d/no-systemd
+
+RUN set -eux; \
+  if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
+    sed -i 's/^Components: main$/Components: main universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources; \
+    sed -i 's/^Components: main restricted$/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources; \
+  fi; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    gnupg \
+    locales \
+    procps \
+    tzdata \
+    tini \
+    dbus-x11 \
+    xvfb \
+    openbox \
+    wmctrl \
+    x11-xserver-utils \
+    pulseaudio \
+    pulseaudio-utils \
+    alsa-utils \
+    ffmpeg \
+    libva2 \
+    libva-drm2 \
+    intel-media-va-driver-non-free \
+    i965-va-driver-shaders \
+    mesa-va-drivers \
+    libdrm-amdgpu1 \
+    vainfo \
+    libpci3 \
+    pciutils \
+    fonts-noto-cjk \
+    fonts-noto-color-emoji; \
+  mkdir -p /etc/apt/keyrings; \
+  curl --proto '=https' --tlsv1.2 -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+    | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; \
+  printf 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main\n' \
+    > /etc/apt/sources.list.d/nodesource.list; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends nodejs; \
+  node -v | grep -q '^v22\.'; \
+  locale-gen ja_JP.UTF-8 en_US.UTF-8; \
+  rm -rf /var/lib/apt/lists/*
+
+# Keep /etc/libva.conf comment-only so runtime GPU detection and explicit env vars take precedence.
+RUN printf '%s\n' \
+  '# /etc/libva.conf - Tesroid intentionally leaves this file comment-only.' \
+  '# Runtime GPU probing and explicit environment settings control driver selection.' \
+  > /etc/libva.conf
+
+RUN mkdir -p /etc/pulse && printf '%s\n' \
+  'default-server = unix:/tmp/pulse-socket' \
+  'autospawn = no' \
+  > /etc/pulse/client.conf && printf '%s\n' \
+  'default-fragments = 4' \
+  'default-fragment-size-msec = 25' \
+  'enable-deferred-volume = no' \
+  'flat-volumes = no' \
+  'exit-idle-time = -1' \
+  'disallow-exit = yes' \
+  > /etc/pulse/daemon.conf && printf '%s\n' \
+  'load-module module-null-sink sink_name=virtual_sink rate=48000 channels=2 format=s16le sink_properties=device.description=Tesroid_Virtual_Sink' \
+  'set-default-sink virtual_sink' \
+  'set-sink-mute virtual_sink 0' \
+  'set-sink-volume virtual_sink 65536' \
+  'load-module module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse-socket' \
+  > /etc/pulse/tesroid.pa
+
+RUN mkdir -p /etc/xdg/openbox && printf '%s\n' \
+  '<?xml version="1.0" encoding="UTF-8"?>' \
+  '<openbox_config xmlns="http://openbox.org/3.4/rc">' \
+  '  <applications>' \
+  '    <application class="*">' \
+  '      <decor>no</decor>' \
+  '      <position force="yes"><x>0</x><y>0</y></position>' \
+  '      <maximized>no</maximized>' \
+  '      <fullscreen>no</fullscreen>' \
+  '    </application>' \
+  '  </applications>' \
+  '</openbox_config>' \
+  > /etc/xdg/openbox/rc.xml
+
+RUN set -eux; \
+  curl --proto '=https' --tlsv1.2 -fsSL \
+    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
+    -o /usr/local/bin/cloudflared; \
+  echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c -; \
+  chmod 0755 /usr/local/bin/cloudflared
+
+RUN set -eux; \
+  if [ "${INSTALL_CHROME}" = "true" ]; then \
+    tmp_dir="$(mktemp -d)"; \
+    trap 'rm -rf "${tmp_dir}"' EXIT; \
+    deb_file="${tmp_dir}/google-chrome-stable_current_amd64.deb"; \
+    curl --proto '=https' --tlsv1.2 -fsSL \
+      https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+      -o "${deb_file}"; \
+    dpkg-deb --info "${deb_file}" >/dev/null; \
+    pkg_name="$(dpkg-deb --field "${deb_file}" Package)"; \
+    pkg_arch="$(dpkg-deb --field "${deb_file}" Architecture)"; \
+    [ "${pkg_name}" = "google-chrome-stable" ]; \
+    [ "${pkg_arch}" = "amd64" ]; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "${deb_file}"; \
+    rm -rf /var/lib/apt/lists/*; \
+  fi
+
+# 仕様 06 §2.3: --no-sandbox（コンテナ root 稼働で必須）の infobar 警告は managed policy で恒久抑止する。
+RUN set -eux; \
+  mkdir -p /etc/opt/chrome/policies/managed; \
+  printf '{ "CommandLineFlagSecurityWarningsEnabled": false }\n' > /etc/opt/chrome/policies/managed/tesroid.json
+
+WORKDIR /app
+
+COPY --from=builder /app/package.json /app/package-lock.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/shared/package.json ./shared/
+COPY --from=builder /app/shared/dist ./shared/dist
+COPY --from=builder /app/server/package.json ./server/
+COPY --from=builder /app/server/dist ./server/dist
+COPY --from=builder /app/client/dist ./client/dist
+
+COPY docker/entrypoint.sh /app/docker/entrypoint.sh
+RUN chmod 0755 /app/docker/entrypoint.sh && mkdir -p /data
+
+ENV NODE_ENV=production \
     PORT=8080 \
     DATA_DIR=/data \
     DISPLAY=:99 \
-    DISPLAY_NUM=:99 \
-    DISPLAY_WIDTH=1280 \
-    DISPLAY_HEIGHT=720 \
-    FPS=30 \
-    VIDEO_BITRATE=1000k \
-    VAAPI_DEVICE="" \
-    LIBVA_DRIVER_NAME="" \
+    LOCALE=ja-JP \
+    TZ=Asia/Tokyo \
     ENCODER_MODE=auto \
-    PULSE_SERVER=unix:/tmp/pulse-socket \
-    PULSE_SINK=virtual_sink \
-    PUBLIC_DIR=/app/server/public \
-    TINI_KILL_PROCESS_GROUP=1 \
-    LANG=ja_JP.UTF-8 \
-    LANGUAGE=ja_JP:ja \
-    LC_ALL=ja_JP.UTF-8
+    BUFFER_HOLD_EXPIRE_MINUTES=10 \
+    TINI_KILL_PROCESS_GROUP=1
 
-# 1. Install system utilities, Multi-GPU VA-API drivers (Intel iHD/i965, AMD radeonsi, WSL2 d3d12), and dependencies
-# Note: Prevent implicit installation of systemd / dbus-user-session (Issue #93).
-# On older or vendor-customized host Linux kernels (e.g., QNAP QTS 5.10 + Container Station),
-# Ubuntu 24.04 systemd v255 postinst scripts (systemd-tmpfiles / systemd-sysusers) fail when
-# calling Linux 6.6+ syscalls like fchmodat2(..., AT_EMPTY_PATH) which return ENOENT instead of ENOSYS.
-# Satisfying the D-Bus session bus virtual package via dbus-x11 and pinning systemd packages to -1
-# keeps the single-process container free of systemd and guarantees compatibility across NAS/host kernels.
-RUN printf 'Package: systemd systemd-sysv systemd-standalone-sysusers systemd-standalone-tmpfiles libpam-systemd dbus-user-session udev\nPin: release *\nPin-Priority: -1\n' > /etc/apt/preferences.d/no-systemd && \
-    if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-        sed -i -E '/^Components:/ { /universe/! s/$/ universe/; /multiverse/! s/$/ multiverse/; }' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi && \
-    apt-get update -qq && \
-    apt-get install -qq -y --no-install-recommends \
-        dbus-x11 \
-        curl \
-        gnupg \
-        ca-certificates \
-        locales \
-        xvfb \
-        openbox \
-        xdotool \
-        wmctrl \
-        x11-xserver-utils \
-        pulseaudio \
-        pulseaudio-utils \
-        alsa-utils \
-        ffmpeg \
-        libpci3 \
-        pciutils \
-        fonts-noto-cjk \
-        fonts-noto-color-emoji \
-        procps \
-        libva2 \
-        libva-drm2 \
-        intel-media-va-driver-non-free \
-        i965-va-driver-shaders \
-        mesa-va-drivers \
-        libdrm-amdgpu1 \
-        vainfo && \
-    locale-gen ja_JP.UTF-8 en_US.UTF-8 && \
-    rm -rf /var/lib/apt/lists/* && \
-    printf '# Tesroid: driver selection is controlled at runtime via LIBVA_DRIVER_NAME env\n' > /etc/libva.conf && \
-    sed -i 's|</applications>|  <application class="*">\n    <decor>no</decor>\n    <position force="yes">\n      <x>0</x>\n      <y>0</y>\n    </position>\n    <fullscreen>no</fullscreen>\n    <maximized>no</maximized>\n  </application>\n</applications>|' /etc/xdg/openbox/rc.xml
-
-# 2. Install Node.js 20 LTS
-RUN mkdir -p /etc/apt/keyrings && \
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg && \
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list && \
-    apt-get update -qq && \
-    apt-get install -qq -y nodejs && \
-    rm -rf /var/lib/apt/lists/*
-
-# 3. Optionally install Google Chrome Stable (INSTALL_CHROME=false skips Chrome for redistributable images)
-ARG INSTALL_CHROME=true
-RUN if [ "$INSTALL_CHROME" = "true" ]; then \
-        curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb && \
-        apt-get update -qq && \
-        apt-get install -qq -y --no-install-recommends /tmp/chrome.deb && \
-        rm -f /tmp/chrome.deb && \
-        rm -rf /var/lib/apt/lists/*; \
-    fi
-
-# 3b. Install cloudflared binary (Linux amd64, pinned version & SHA256 verified)
-ARG CLOUDFLARED_VERSION=2026.11.1
-ARG CLOUDFLARED_SHA256=97bb3b02d23a5980fc9c15a1a270e692da1923f103f920d5b16d4931d5ab55e7
-RUN curl --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -fsSL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" -o /usr/local/bin/cloudflared && \
-    echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c - && \
-    chmod +x /usr/local/bin/cloudflared && \
-    cloudflared --version
-
-# 4. Configure PulseAudio for container execution
-RUN echo "default-server = unix:/tmp/pulse-socket" > /etc/pulse/client.conf && \
-    echo "autospawn = no" >> /etc/pulse/client.conf && \
-    echo "default-fragments = 4" > /etc/pulse/daemon.conf && \
-    echo "default-fragment-size-msec = 25" >> /etc/pulse/daemon.conf && \
-    echo "enable-deferred-volume = no" >> /etc/pulse/daemon.conf && \
-    echo "flat-volumes = no" >> /etc/pulse/daemon.conf && \
-    echo "exit-idle-time = -1" >> /etc/pulse/daemon.conf && \
-    echo "disallow-exit = yes" >> /etc/pulse/daemon.conf && \
-    printf 'load-module module-native-protocol-unix socket=/tmp/pulse-socket auth-anonymous=1\nload-module module-native-protocol-tcp auth-anonymous=1 port=4713\nload-module module-null-sink sink_name=virtual_sink rate=48000 channels=2 format=s16le sink_properties=device.description=Virtual_Sink\nset-default-sink virtual_sink\n' > /etc/pulse/tesroid.pa
-
-# 5. Copy built backend server and production dependencies
-WORKDIR /app/server
-COPY server/package*.json ./
-RUN npm install --omit=dev
-COPY --from=server-builder /app/server/dist ./dist
-COPY server/extension ./extension
-
-# 6. Copy static frontend build into server's public directory
-COPY --from=client-builder /app/client/dist ./public
-
-# 7. Create persistent data and profile directory
-RUN mkdir -p /data/browser-profile
-
-# 8. Copy container entrypoint script
-COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
-
+VOLUME ["/data"]
 EXPOSE 8080
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["node", "dist/index.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-8080}/api/health" >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker/entrypoint.sh"]
