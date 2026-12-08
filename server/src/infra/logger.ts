@@ -5,7 +5,8 @@ export type ServerLogEvent =
   | "streaming_transition"
   | "catchup_lifecycle"
   | "ws_auth_lifecycle"
-  | "ws_close";
+  | "ws_close"
+  | "ws_handler_error";
 
 export type ServerLogFields = Readonly<Record<string, string | number | boolean | null>>;
 

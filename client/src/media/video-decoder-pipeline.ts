@@ -17,6 +17,8 @@ import type {
   VideoFrameLike,
 } from "./ports.js";
 
+const MAX_PENDING_KEY_FLAGS = 256;
+
 export interface VideoDecoderCallbacks {
   readonly onFrame: (frame: VideoFrameLike, streamEpoch: number, isKeyframe: boolean) => void;
   readonly onDecoderError: (error: Error) => void;
@@ -229,6 +231,13 @@ export class VideoDecoderPipeline {
 
     const gen = this.decoderGen;
     this.pendingKeyFlags.set(ptsUs, isKeyframe);
+    while (this.pendingKeyFlags.size > MAX_PENDING_KEY_FLAGS) {
+      const oldestKey = this.pendingKeyFlags.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.pendingKeyFlags.delete(oldestKey);
+    }
     try {
       this.decoder.decode(avccPayload, ptsUs, isKeyframe);
       this.outstandingFeeds += 1;

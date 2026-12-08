@@ -66,6 +66,7 @@ export class BrowserService implements BrowserControlPort {
   private monitoringPaused = false;
 
   private monitorTimer: TimerHandle | null = null;
+  private pageRefetchTimer: TimerHandle | null = null;
   private cdpReconnectTimer: TimerHandle | null = null;
   private crashRestartTimer: TimerHandle | null = null;
   private readonly kernel: BrowserRuntimeKernel;
@@ -123,6 +124,8 @@ export class BrowserService implements BrowserControlPort {
       clearCdpReconnectTimer: () => this.clearCdpReconnectTimer(),
       scheduleCrashRestart: (lifetimeMs: number) => this.scheduleCrashRestart(lifetimeMs),
       clearCrashRestartTimer: () => this.clearCrashRestartTimer(),
+      schedulePageRefetch: (delayMs: number) => this.schedulePageRefetch(delayMs),
+      clearPageRefetchTimer: () => this.clearPageRefetchTimer(),
       startMonitorTimer: () => this.startMonitorTimer(),
       stopMonitorTimer: () => this.stopMonitorTimer(),
       stop: () => this.stop(),
@@ -332,6 +335,25 @@ export class BrowserService implements BrowserControlPort {
       this.deps.clock.clearInterval(this.monitorTimer);
       this.monitorTimer = null;
     }
+    this.clearPageRefetchTimer();
+  }
+
+  private schedulePageRefetch(delayMs: number): void {
+    this.clearPageRefetchTimer();
+    if (this.stopping || this.monitoringPaused) {
+      return;
+    }
+    this.pageRefetchTimer = this.deps.clock.setTimeout(() => {
+      this.pageRefetchTimer = null;
+      void pollPageInfoOnce(this.kernel);
+    }, delayMs);
+  }
+
+  private clearPageRefetchTimer(): void {
+    if (this.pageRefetchTimer !== null) {
+      this.deps.clock.clearTimeout(this.pageRefetchTimer);
+      this.pageRefetchTimer = null;
+    }
   }
 
   private clearCdpReconnectTimer(): void {
@@ -350,6 +372,7 @@ export class BrowserService implements BrowserControlPort {
 
   private clearAllTimers(): void {
     this.stopMonitorTimer();
+    this.clearPageRefetchTimer();
     this.clearCdpReconnectTimer();
     this.clearCrashRestartTimer();
   }

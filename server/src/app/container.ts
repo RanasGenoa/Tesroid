@@ -79,6 +79,7 @@ export interface AppContainerOverrides {
 export interface AppContainer {
   readonly env: ServerEnvConfig;
   readonly clock: Clock;
+  readonly logger: StructuredLogger;
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
   readonly session: SessionServicePort;
@@ -122,7 +123,7 @@ export function createAppContainer(
 
   let sessionRef: SessionServicePort | undefined;
   const pulseSocketPath = PULSE_SOCKET_PATH;
-  const cdp = overrides?.cdp ?? new NodeCdpClient();
+  const cdp = overrides?.cdp ?? new NodeCdpClient({ clock });
   const browser =
     overrides?.browser ??
     new BrowserService({
@@ -302,6 +303,7 @@ export function createAppContainer(
   return {
     env,
     clock,
+    logger,
     settings,
     auth,
     session,

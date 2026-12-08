@@ -13,9 +13,7 @@ export function handlePageNavigationEvent(
 ): void {
   void k.pollPageInfoOnce();
   if (event === "navigatedWithinDocument") {
-    k.deps.clock.setTimeout(() => {
-      void k.pollPageInfoOnce();
-    }, PAGE_TITLE_REFETCH_DELAY_MS);
+    k.schedulePageRefetch(PAGE_TITLE_REFETCH_DELAY_MS);
   }
 }
 
