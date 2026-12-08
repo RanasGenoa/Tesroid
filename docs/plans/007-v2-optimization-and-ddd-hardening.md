@@ -72,12 +72,12 @@ restart/v2 (c48ade0)
 
 | PR | ブランチ名 | Base ブランチ | トラック | 仕様書・ドメイン文書更新 |
 | :--- | :--- | :--- | :--- | :--- |
-| **PR-0** | `docs/plan007-v2-optimization` | `restart/v2` | Docs | 本書 `docs/plans/007-v2-optimization-and-ddd-hardening.md` |
-| **PR-1** | `fix/v2-stability-and-guardrails` | `docs/plan007-v2-optimization` | 軽量 | なし（仕様違反修正＋機械ゲート追加） |
-| **PR-2** | `perf/v2-server-hotpath` | `fix/v2-stability-and-guardrails` | 軽量 | 仕様 03 §3 / 仕様 05 §3 の非機能記述を必要に応じて同期 |
-| **PR-3** | `perf/v2-client-hotpath` | `perf/v2-server-hotpath` | 軽量 | 仕様 04 §3 / 仕様 07 §3 の非機能記述を必要に応じて同期 |
-| **PR-4** | `refactor/v2-file-splits` | `perf/v2-client-hotpath` | フル DDD | `docs/domain/client-state.md`, `browser.md` 等のファイル構成同期＋行数ゲート厳格化 |
-| **PR-5** | `refactor/v2-lifecycle-fsm` | `refactor/v2-file-splits` | フル DDD | `docs/domain/client-media.md` 等へ状態遷移表を追記＋Stub-First 実装 |
+| **PR-0 (#223)** | `docs/plan007-v2-optimization` | `restart/v2` | Docs | 本書 `docs/plans/007-v2-optimization-and-ddd-hardening.md` |
+| **PR-1 (#224)** | `fix/v2-stability-and-guardrails` | `docs/plan007-v2-optimization` | 軽量 | なし（仕様違反修正＋機械ゲート追加） |
+| **PR-2 (#225)** | `perf/v2-server-hotpath` | `fix/v2-stability-and-guardrails` | 軽量 | 仕様 03 §3 / 仕様 05 §3 範囲内の振る舞い不変最適化 |
+| **PR-3 (#226)** | `perf/v2-client-hotpath` | `perf/v2-server-hotpath` | 軽量 | 仕様 04 §3 / 仕様 07 §3 範囲内の振る舞い不変最適化 |
+| **PR-4 (#227)** | `refactor/v2-file-splits` | `perf/v2-client-hotpath` | フル DDD | 500 行超過・責務混在 3 ファイル分割＋行数ゲート厳格化（`docs/domain/client-state.md`・`docs/architecture.md` 同期） |
+| **PR-5 (#228)** | `refactor/v2-lifecycle-fsm` | `refactor/v2-file-splits` | フル DDD | `docs/domain/client-media.md`・`client-state.md`・`docs/architecture.md` へ状態遷移表・構成同期＋Stub-First 実装 |
 
 > **セッション管理（`AGENTS.md` §6.6）**: 各 PR の実装完了・CI 通過ごとにコミットし、コンテキスト汚染を防ぐため Phase 境界で作業を明瞭に区切る。
 
@@ -192,7 +192,8 @@ restart/v2 (c48ade0)
 | `client/src/state/slice-auth-session.ts` (461 行) | `slice-auth-session.ts`（ブートストラップ・PIN/再認証）、`slice-ws-lifecycle.ts`（WS 接続・切断・ローカルバッファ生存判定） | `AppStore` 公開契約完全維持 |
 | `server/src/domains/power/power-service.ts` (456 行) | `power-service.ts`（ファサード・FSM 投入）、`power-transitions-executor.ts`（起動・停止・HOLD 解除の副作用実行シェル） | `PowerService` 完全維持 |
 
-- **ドキュメント更新**: `docs/domain/client-state.md`・`docs/domain/browser.md` のモジュール構成表を同期。
+- **実装時のスコープ裁定（過剰分割の回避）**: 500 行上限ガードを機械強制するにあたり、実際に 500 行を超過していた 2 ファイル（`hud-bar-view.ts`・`app-state.ts`）および責務混在の大きかった `coordinator-ws-handlers.ts` の計 3 ファイルを PR #227 で分割した。残る 4 ファイル（`pin-status-views.ts` 490 行・`page-scripts.ts` 483 行・`slice-auth-session.ts` 461 行・`power-service.ts` 456 行）はいずれも既に 500 行上限以内かつ単一責務を維持していたため、無用なファイル細分化を避けて分割を見送った。
+- **ドキュメント更新**: `docs/domain/client-state.md`・`docs/architecture.md` のモジュール構成表を同期。
 - **機械ゲート厳格化**: `test/guardrails/invariants.test.ts` の 500 行上限ガードから `PHASE_D1_SPLIT_ALLOWLIST` を完全撤去。
 
 #### Phase D-2（PR-5）: 残存 Boolean Soup の排他的状態機械化（D3・Stub-First）

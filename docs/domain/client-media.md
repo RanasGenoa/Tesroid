@@ -42,8 +42,8 @@
 | デクリックフェード | `needsDeclickFade`（SCHEDULED payload、`audio-player-state.ts` L65）/ `applyDeclickFadeIn`（`audio-pcm-utils.ts` L65、1ms 線形） | SCHEDULED 進入後初回 chunk のみの角取り | 「フェードインフラグ」 |
 | 適応ジッタ | `JitterState`（`adaptiveDelayMs` / `stallCushionMs` / `isBuffering`、`jitter-stall-estimator.ts` L21-25。内部状態は停滞検出とバッファリング表示の 2 ラッチを統合した排他的判別ユニオン `JitterStallPhase`（`NORMAL` / `STALL_DETECTED` / `BUFFERING` / `STALL_BUFFERING`）。定数は `JITTER_STALL_CONSTANTS` L5-19 を `SYNC_CLOCK_CONSTANTS`（`sync-clock.ts` L27-45）へスプレッドして単一定義） | 到着間隔・RTT 分散から算出する映像/音声対称の追加遅延 | 「ネットワーク不安定フラグ」 |
 | キーフレームゲート | `waitingForKeyframe` / `EpochGateDecision`（`epoch-gate.ts` L9） | 新世代の最初キーフレームまでデルタ破棄 | 「コールドスタート状態」 |
-| デコーダ世代 | `decoderGen` / `probeGen` | 非同期デコーダ出力の世代遮断トークン（音声 `audio-decoder-subsystem.ts` L28/L56/L88、映像 `video-decoder-pipeline.ts` L99、reset・エラー時に L252/L271/L283 で前進） | 「リセット回数」 |
-| GOP キー対応表 | `pendingKeyFlags`（`video-decoder-pipeline.ts` L108。入力時 set L229、出力照合 L193） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |
+| デコーダ世代 | `gen`（旧 `decoderGen` / `probeGen`） | 非同期デコーダ出力・プローブの世代遮断トークン（映像 `video-decoder-state.ts`、音声 `audio-decoder-state.ts` の単一遷移関数が前進を排他管理） | 「リセット回数」 |
+| GOP キー対応表 | `pendingKeyFlags`（`video-decoder-pipeline.ts`、上限 `MAX_PENDING_KEY_FLAGS = 256` で最古エントリを自動掃除） | 入力 PTS→キーフラグ照合（出力の GOP 境界判定専用） | 「キーキャッシュ」 |
 | ライブジャンプ | `liveJumpToLatestKeyframe()`（`frame-queues.ts` L182、復号後スロット層）、`PreDecodePacketQueue.liveJump()`（`pre-decode-queue.ts` L142、圧縮層。保持最新キーの `jumpTargetPtsUs` を返し音声同時追従 AC-22 へ渡す） | LIVE 復帰時、蓄積内最新キー以降のみ残す明示 flush（evictedCount 非計上、`live_jump` として破棄計上） | 「全破棄 flush」 |
 | デコード前圧縮パケットキュー | `PreDecodePacketQueue`（`pre-decode-queue.ts` L51。純粋方針関数 `pre-decode-policy.ts`） | 圧縮 AVCC パケットのみ保持する一時保持層。CATCHUP 先読み蓄積の唯一の所在（仕様 04 §2.1） | 「圧縮バッファ」「pre-buffer」 |
 | 圧縮映像パケット | `EncodedVideoPacket`（`pre-decode-policy.ts` L2-8） | 不変 VO `{ streamEpoch, ptsUs, isKeyframe, payload(AVCC), byteLength }`。復号オブジェクトは構造的に含まれない | 「raw フレーム」「chunk」 |
@@ -85,7 +85,7 @@
   - `audio-player.ts` — 集約ルート facade。公開メソッド `unlock`/`configure`/`decode`/`setMuted`/`setGain`/`setAdaptiveDelayMs`/`setVideoProgressPtsUs`/`setHoldForVideoBuffering`/`jumpToLive`/`setBacklogPolicy`/`reanchorToLiveTarget`/`getPlaybackPtsUs`/`getBufferedMs`/`getUnderrunCount`/`resetForNewEpoch`/`dispose` のシグネチャは変更禁止。出力ゲート射影（`muted` / `targetGain` / `videoProgressPtsUs`）と AudioContext・gain の所有は本 facade に限る。
   - `audio-player-state.ts` — ライフサイクルの排他的判別ユニオン `AudioPlayerState`、単一純粋遷移関数 `transitionAudioPlayerState(state, event, observed) => { state, effects }`（`assertNever` 完全網羅）、純粋セレクタ。時刻・キュー内容・Port 戻り値などシェルが観測した事実のみをイベントとして受け取る。
   - `audio-playback-scheduler.ts` — アクティブ source・hold タイマー・`AudioBacklogPolicy` の所有スライス。宣言的副作用の実行シェル（バッファ生成・source 起動・telemetry）と、剪定・live-jump・再アンカーの実行シェルに留まり、条件判定を作らない。PCM チャンク配列の境界操作（上限trim・終端切断・カバレッジ判定・stale 破棄 `dropStaleUpTo` L84-101・復帰剪定 `pruneBacklogKeepingCushion` L108-124・スケジュール候補収集 `collectScheduleCandidates`）は純粋モジュール `audio-pcm-queue.ts`（`AudioPcmQueue`。I/O なし）へ委譲する。
-  - `audio-decoder-subsystem.ts` — デコーダ構成サブモデル（`configured` / `decoderGen` / `activeEpoch` / プローブのみ）。
+  - `audio-decoder-subsystem.ts` / `audio-decoder-state.ts` — デコーダ構成サブモデル（排他的判別ユニオン `AudioDecoderLifecycleState`（`IDLE` / `PROBING` / `CONFIGURED`）と単一純粋遷移関数 `transitionAudioDecoderState`、`assertNever` 完全網羅でプローブ世代・`streamEpoch`・`lastOpusHead` を管理）。
   - `audio-player-constants.ts`（閾値 SSOT）/ `audio-pcm-utils.ts`（`safeCloseAudioData` / `extractStereoPcm` / `applyDeclickFadeIn`）/ `audio-browser-ports.ts`（ブラウザ Port 既定実装）。
 - 排他的判別ユニオン（実装形態。§7 裁定 1 の実装確定形）: `CLOSED` ｜ `STOPPED { rebufferThresholdMs, resumedAfterUnderrun?, hold? }` ｜ `SCHEDULED { anchor { ctxTimeSec, ptsUs, lastScheduledEndPtsUs }, nextScheduleCtxTimeSec, needsDeclickFade, hold? }`。`needsDeclickFade` は SCHEDULED 進入時に true 初期化され進入後初回 chunk でのみ消費されるため SCHEDULED payload にのみ置く。hold は単一 payload `{ startedAtMs, timerHandle }` を STOPPED / SCHEDULED 共通で持つ（再生停止中も hold が発動し、hold ゲートがクッション判定より先に効くため、STOPPED 側に保持させなければ振る舞い不変が壊れる）。ミュートは本ユニオンに含めず出力ゲート射影（gain 制御）とし、デコーダ構成は独立サブモデル。
 - 純粋セレクタ: `playbackPtsUsFromState`（音声再生 PTS の線形外挿 + `lastScheduledEndPtsUs` 天井 + 枯渇後の idle 条項）、`bufferedMsFromState`（PCM 滞留 + SCHEDULED 予約窓）、`recoveryPruneRetainMs`（underrun 由来停止のみ非 null。剪定発火条件の単一定義）、`audioBacklogPolicyFromBufferingMode`。
@@ -165,8 +165,33 @@
 | `EncodedVideoPacket`（pre-decode-policy.ts L2-8） | `streamEpoch`, `ptsUs`, `isKeyframe`, `payload(AVCC)`, `byteLength` | 不変 VO。復号オブジェクトは構造的に含まれない |
 | `PreDecodePolicy` / `LiveGateState` / `CatchupBudget`（pre-decode-queue.ts L29-31、pre-decode-policy.ts L10-20） | 投入方針・受理ゲート・予算 | 視聴状態セレクタからの純粋射影。集約は視聴状態を保持しない |
 | `AudioPlayerState` / `AudioPlayerEvent` / `AudioPlayerEffect`（audio-player-state.ts L51-108） | ライフサイクル判別ユニオンと投入イベント・宣言的副作用 | 排他的判別ユニオン。不正組合せを型で表現不能にする（§4 集約 AudioPlayer） |
+| `VideoDecoderLifecycleState` / `VideoDecoderLifecycleEvent`（`video-decoder-state.ts`） | `UNCONFIGURED` / `PROBING` / `CONFIGURED` / `RECOVERING` / `DISPOSED` と `epoch`/`gen`/`resetSequence`/`lastConfigBytes` | 排他的判別ユニオン + 単一遷移関数 `transitionVideoDecoderState`（`assertNever` 網羅）。`DISPOSED` は終端不変、`gen` 不一致の非同期完了/エラーは無視 |
+| `AudioDecoderLifecycleState` / `AudioDecoderLifecycleEvent`（`audio-decoder-state.ts`） | `IDLE` / `PROBING` / `CONFIGURED` と `epoch`/`gen`/`lastOpusHead` | 排他的判別ユニオン + 単一遷移関数 `transitionAudioDecoderState`（`assertNever` 網羅）。`gen` 一致プローブのみ受理、`RESET(rebaseline)` で `lastOpusHead` クリア |
 | `AudioBacklogPolicy`（audio-player-state.ts L22） | `LIVE_BOUND` / `ACCUMULATE` | `ClientBufferingMode` からの純粋射影 VO |
 | `DropReason` / `DropBreakdownSnapshot`（playback-kernel.ts L31-38） | 5 値の理由タグと readonly 計数表 | 単一計上経路でのみ増える。層別内訳の観測可能性（仕様 08 AC-07） |
+
+### デコーダ ライフサイクル状態遷移表（Plan 007 Phase D-2）
+
+- **`VideoDecoderLifecycleState`**（`video-decoder-state.ts`、`transitionVideoDecoderState`）:
+
+| 現在状態 | 入力イベント | 次状態 | 不変条件 |
+| :--- | :--- | :--- | :--- |
+| `DISPOSED` 以外 | `BEGIN_PROBE(configBytes)` | `PROBING` | `gen + 1`、`lastConfigBytes` 更新 |
+| `PROBING` | `PROBE_SUCCEEDED(probeGen)` | `CONFIGURED` | `probeGen === state.gen` のみ受理（旧世代は no-op） |
+| `PROBING` | `PROBE_FAILED(probeGen)` | `UNCONFIGURED` | `probeGen === state.gen` のみ受理 |
+| `DISPOSED` 以外 | `DECODER_ERROR(errorGen)` | `RECOVERING` | `errorGen === state.gen` のみ受理し `gen + 1` |
+| `DISPOSED` 以外 | `RESET(newStreamEpoch, rebaseline?)` | `UNCONFIGURED` | `gen + 1`・`resetSequence + 1`、epoch 前進または `rebaseline` 時のみ `lastConfigBytes = null` |
+| `DISPOSED` 以外 | `DISPOSE` | `DISPOSED` | 終端状態（以後の全イベントは no-op） |
+
+- **`AudioDecoderLifecycleState`**（`audio-decoder-state.ts`、`transitionAudioDecoderState`）:
+
+| 現在状態 | 入力イベント | 次状態 | 不変条件 |
+| :--- | :--- | :--- | :--- |
+| 全状態 | `BEGIN_PROBE(opusHead)` | `PROBING` | `gen + 1`、`lastOpusHead` 更新 |
+| `PROBING` | `PROBE_SUCCEEDED(probeGen)` | `CONFIGURED` | `probeGen === state.gen` のみ受理（旧世代は no-op） |
+| `PROBING` | `PROBE_FAILED(probeGen)` | `IDLE` | `probeGen === state.gen` のみ受理 |
+| 全状態 | `DECODER_ERROR(errorGen)` | `IDLE` | `errorGen === state.gen` のみ受理（`lastOpusHead` は再構成用に保持） |
+| 全状態 | `RESET(newStreamEpoch, rebaseline?)` | `IDLE` | `gen + 1`、`rebaseline` 時のみ `lastOpusHead = null` |
 
 - 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
   - `PlaybackControllerPort`（`ports.ts` L171）— `client/state` のみ経由で呼ぶ制御面。

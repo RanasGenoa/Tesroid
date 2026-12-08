@@ -14,8 +14,8 @@ import {
   transitionWsClientState,
 } from "../src/transport/ws-client-state.js";
 
-describe("AGENTS.md §3.1 Stub-First: 排他的ライフサイクル状態機械の遷移不変条件", () => {
-  it("WsClientLifecycleState: 接続・再接続バックオフ・終端クローズ・手動切断が排他遷移する", () => {
+describe("仕様 03 AC-01 WsClientLifecycleState の排他遷移と終端クローズ不変条件", () => {
+  it("接続・再接続バックオフ・終端クローズ・手動切断が排他遷移する", () => {
     const s0 = initialWsClientLifecycleState();
     expect(selectWsConnectionStatus(s0)).toBe("DISCONNECTED");
 
@@ -54,8 +54,10 @@ describe("AGENTS.md §3.1 Stub-First: 排他的ライフサイクル状態機械
     expect(r7.state.kind).toBe("MANUAL_DISCONNECTED");
     expect(r7.effects).toEqual([]);
   });
+});
 
-  it("VideoDecoderLifecycleState: 世代一致プローブ・エラー回復・DISPOSED 終端不変条件を守る", () => {
+describe("仕様 04 AC-02 VideoDecoderLifecycleState の世代一致プローブと DISPOSED 終端不変条件", () => {
+  it("世代一致プローブ・エラー回復・DISPOSED 終端不変条件を守る", () => {
     const cfg = new Uint8Array([1, 2, 3]);
     const s0 = initialVideoDecoderState();
     const s1 = transitionVideoDecoderState(s0, { type: "BEGIN_PROBE", configBytes: cfg });
@@ -78,8 +80,10 @@ describe("AGENTS.md §3.1 Stub-First: 排他的ライフサイクル状態機械
     expect(s4.kind).toBe("DISPOSED");
     expect(transitionVideoDecoderState(s4, { type: "BEGIN_PROBE", configBytes: cfg })).toBe(s4);
   });
+});
 
-  it("AudioDecoderLifecycleState: プローブ世代・epoch リベースライン・エラー復帰が整合する", () => {
+describe("仕様 04 AC-07 AudioDecoderLifecycleState の世代一致プローブと epoch リベースライン不変条件", () => {
+  it("プローブ世代・epoch リベースライン・エラー復帰が整合する", () => {
     const head = new Uint8Array(19);
     const s0 = initialAudioDecoderState();
     const s1 = transitionAudioDecoderState(s0, { type: "BEGIN_PROBE", opusHead: head });

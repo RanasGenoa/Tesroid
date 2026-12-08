@@ -23,7 +23,7 @@ function makeFakeFrame(timestamp: number): VideoFrameLike {
   };
 }
 
-describe("Spec 04 §3 VideoDecoderPipeline 安定性: pendingKeyFlags の上限防御", () => {
+describe("仕様 04 AC-01 VideoDecoderPipeline pendingKeyFlags 上限防御", () => {
   it("onOutput が届かないフレームが 256 件を超えても最古エントリを掃除し、直近キーフレーム判定を維持する", async () => {
     const holder: { emitOutput: ((frame: VideoFrameLike) => void) | null } = { emitOutput: null };
     const factory: VideoDecoderFactory = {
