@@ -4,7 +4,6 @@
 import {
   type AlignedDimensions,
   CHANNEL_ID,
-  decodeAuthFrame,
   decodeClientControlFrame,
   decodeMetricsFrame,
   decodeResizeFrame,
@@ -13,15 +12,13 @@ import {
   isInputAllowed,
   TELEMETRY_LIMITS,
   type TelemetryEventInput,
-  toPublicSettings,
   WS_CLOSE_CODE,
 } from "@tesroid/shared";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { TelemetryServicePort } from "../domains/observability/ports.js";
-import type { PowerControllerPort, PrimaryConnectMode } from "../domains/power/ports.js";
+import type { PowerControllerPort } from "../domains/power/ports.js";
 import type {
   ClientSessionRecord,
-  SessionAuthOutcome,
   SessionConnectionId,
   SessionServicePort,
   SessionTransportPort,
@@ -29,6 +26,7 @@ import type {
 import type { SettingsRepository } from "../domains/settings/ports.js";
 import type { StreamingControlPort } from "../domains/streaming/ports.js";
 import type { Clock, StructuredLogger } from "../infra/index.js";
+import { handleWsAuthMessage } from "./coordinator-ws-auth.js";
 
 export interface WsHandlersDeps {
   readonly clock: Clock;
@@ -222,148 +220,14 @@ export class WsHandlers {
     }
   }
 
-  private async handleAuthMessage(
-    connectionId: SessionConnectionId,
-    payload: Uint8Array,
-  ): Promise<void> {
-    // セッション確立済みの接続へ届く 2 枚目以降の認証フレームは無視する（仕様 01 AC-11）
-    if (this.deps.session.getSession(connectionId) !== null) {
-      return;
-    }
-    // 認証処理中の同一接続フレームは、登録完了前でも同一ガードで遮断する（仕様 01 AC-11）。
-    if (this.authInFlight.has(connectionId)) {
-      return;
-    }
-
-    const transport = this.pendingTransports.get(connectionId);
-    if (transport === undefined) {
-      return;
-    }
-
-    let authPayload: ReturnType<typeof decodeAuthFrame>;
-    try {
-      authPayload = decodeAuthFrame(payload);
-    } catch {
-      return;
-    }
-
-    this.authInFlight.add(connectionId);
-    try {
-      const powerState = this.deps.power.getStatus().state;
-      const pipelineRunning =
-        powerState === "ACTIVE" || powerState === "BUFFER_HOLD" || powerState === "STARTING";
-
-      let outcome: SessionAuthOutcome;
-      switch (authPayload.kind) {
-        case "PRIMARY_PIN":
-          outcome = await this.deps.session.authenticatePrimaryPin(transport, authPayload.pin);
-          break;
-        case "SECONDARY_PIN":
-          outcome = await this.deps.session.authenticateSecondaryPin(transport, authPayload.pin);
-          break;
-        case "TOKEN":
-          outcome = await this.deps.session.authenticateToken(
-            transport,
-            authPayload.token,
-            pipelineRunning,
-          );
-      }
-
-      if (!outcome.ok) {
-        // Spec: docs/specs/08-observability.md#2.3 — 生 PIN・トークンは fields に含めない（kind と reason のみ）。
-        this.deps.logger.info("ws_auth_lifecycle", {
-          kind: authPayload.kind,
-          ok: false,
-          reason: outcome.reason ?? null,
-          closeCode: outcome.closeCode ?? null,
-        });
-        if (outcome.closeCode !== WS_CLOSE_CODE.SESSION_CONFLICT) {
-          transport.sendBinary(
-            encodeServerControlFrame({
-              type: "AUTH_FAILED",
-              reason: outcome.reason,
-              remainingAttempts: outcome.remainingAttempts ?? null,
-            }),
-          );
-        }
-        return;
-      }
-
-      this.pendingTransports.delete(connectionId);
-
-      if (outcome.requiresDualEncoderReset) {
-        const newEpoch = await this.deps.resetDualEncoderPipeline();
-        this.deps.streaming.handleStreamReset(newEpoch);
-        this.deps.reemitCachedAudioConfig();
-        if (outcome.demotedActingPrimaryId !== undefined) {
-          const demoted = this.deps.session.getSession(outcome.demotedActingPrimaryId);
-          demoted?.transport.sendBinary(
-            encodeServerControlFrame({
-              type: "SESSION_ROLE_CHANGED",
-              role: "SECONDARY_STREAMING",
-              streamEpoch: newEpoch,
-            }),
-          );
-        }
-      }
-
-      const isPrimaryAuthorityRole =
-        outcome.session.role === "PRIMARY" || outcome.session.role === "ACTING_PRIMARY";
-      // 裁定 3: preserveBufferHold / PrimaryConnectMode 判定は transport 配線と密着するため app に残留。
-      const preserveBufferHold =
-        (authPayload.kind === "TOKEN" || outcome.sessionContinued === true) &&
-        isPrimaryAuthorityRole &&
-        !outcome.requiresDualEncoderReset &&
-        outcome.displacedSessionId === undefined;
-      const connectMode: PrimaryConnectMode = preserveBufferHold ? "RECONNECT" : "NEW_SESSION";
-      this.deps.logger.info("ws_auth_lifecycle", {
-        kind: authPayload.kind,
-        ok: true,
-        role: outcome.session.role,
-        connectMode,
-      });
-
-      if (isPrimaryAuthorityRole) {
-        await this.deps.power.onPrimaryConnected(connectMode);
-      }
-
-      const activeEpoch = this.deps.getCurrentEpoch();
-      const currentPowerState = this.deps.power.getStatus().state;
-      outcome.session.transport.sendBinary(
-        encodeServerControlFrame({
-          type: "AUTH_OK",
-          role: outcome.session.role,
-          streamEpoch: activeEpoch,
-          token: outcome.session.token,
-          settings: toPublicSettings(this.deps.settings.getCurrent()),
-          powerState: currentPowerState,
-        }),
-      );
-
-      // 既に開いているページの URL/タイトルを認証直後に同期し、YouTube 検索ボタンやお気に入り追加へ即時反映する。
-      const currentPage = this.deps.browser.getCurrentPageInfo();
-      if (currentPage.url !== null) {
-        outcome.session.transport.sendBinary(
-          encodeServerControlFrame({
-            type: "PAGE_INFO",
-            url: currentPage.url,
-            title: currentPage.title ?? "",
-          }),
-        );
-      }
-
-      if (outcome.session.role !== "SECONDARY_STANDBY") {
-        const lastAckPtsUs = preserveBufferHold
-          ? this.deps.session.getPrimaryConfirmedPtsUs(activeEpoch)
-          : null;
-        this.deps.streaming.handleSessionActivated(outcome.session.id, activeEpoch, lastAckPtsUs);
-        if (isPrimaryAuthorityRole) {
-          this.deps.reemitCachedAudioConfig();
-        }
-      }
-    } finally {
-      this.authInFlight.delete(connectionId);
-    }
+  private handleAuthMessage(connectionId: SessionConnectionId, payload: Uint8Array): Promise<void> {
+    return handleWsAuthMessage(
+      this.deps,
+      this.pendingTransports,
+      this.authInFlight,
+      connectionId,
+      payload,
+    );
   }
 
   private async handleAuthenticatedControlMessage(

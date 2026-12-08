@@ -2,67 +2,19 @@ import { addFavorite, DEFAULT_STREAM_SETTINGS, type FavoriteItem } from "@tesroi
 import {
   type AppState,
   type AppStore,
-  formatBitrateLabel,
   formatHudModeLabel,
   type HudDrawerState,
   hudModeBadgeModifier,
   isPrimaryAuthorityRole,
 } from "../../state/index.js";
-import { el, getDoc, svgIconButton } from "../dom.js";
-import { ICONS, svgSpan } from "../icons.js";
+import { el, getDoc } from "../dom.js";
 import { showToast } from "../toast-view.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
+import { buildHudBarInner } from "./hud-bar-layout.js";
 import { buildFavoritesDrawer } from "./hud-favorites-drawer.js";
 import { buildKeyboardDrawer } from "./hud-keyboard-drawer.js";
-import { createTelemetryCluster, type TelemetryClusterHandle } from "./hud-telemetry-cluster.js";
+import type { TelemetryClusterHandle } from "./hud-telemetry-cluster.js";
 import { buildYouTubeSearchDrawer } from "./hud-youtube-form.js";
-
-function hudIconBtn(
-  doc: Document,
-  ariaLabel: string,
-  iconSvg: string,
-  onClick: () => void,
-  options?: {
-    readonly className?: string;
-    readonly attrs?: Readonly<Record<string, string>>;
-    readonly disabled?: boolean;
-  },
-): HTMLButtonElement {
-  return svgIconButton(doc, ariaLabel, iconSvg, onClick, {
-    ...options,
-    className: options?.className ?? "hud-btn hud-icon-btn",
-  });
-}
-
-function hudPillBtn(
-  doc: Document,
-  iconSvg: string,
-  label: string,
-  onClick: () => void,
-  options?: {
-    readonly className?: string;
-    readonly attrs?: Readonly<Record<string, string>>;
-    readonly disabled?: boolean;
-  },
-): HTMLButtonElement {
-  const btn = el(
-    doc,
-    "button",
-    {
-      className: options?.className ?? "hud-btn hud-pill-btn",
-      attrs: {
-        type: "button",
-        ...(options?.attrs ?? {}),
-      },
-    },
-    [svgSpan(doc, iconSvg), el(doc, "span", { text: label })],
-  );
-  if (options?.disabled) {
-    btn.disabled = true;
-  }
-  btn.addEventListener("click", onClick);
-  return btn;
-}
 
 export class HudBarView {
   private readonly store: AppStore;
@@ -171,15 +123,17 @@ export class HudBarView {
     ].join("|");
 
     if (barKey !== this.lastBarKey) {
-      const nextBarInner = this.buildBarInner(
+      const built = buildHudBarInner(
         doc,
+        this.store,
         state,
         isStandby,
         isPrimary,
         targetFps,
         currentBitrate,
       );
-      this.barSlotEl.replaceChildren(nextBarInner);
+      this.telemetryCluster = built.telemetryCluster;
+      this.barSlotEl.replaceChildren(built.element);
       this.lastBarKey = barKey;
       this.lastTelemetryKey = null;
     }
@@ -269,196 +223,6 @@ export class HudBarView {
     const favs = state.settings?.favorites ?? [];
     const favSig = favs.map((f) => `${f.id}:${f.title}:${f.url}:${f.isHome ? 1 : 0}`).join(",");
     return `favorites|${isStandby ? "1" : "0"}|${state.settings === null ? "0" : "1"}|${this.favoriteError ?? ""}|${favSig}`;
-  }
-
-  private buildBarInner(
-    doc: Document,
-    state: AppState,
-    isStandby: boolean,
-    isPrimary: boolean,
-    targetFps: number,
-    currentBitrate: number,
-  ): HTMLElement {
-    const settings = state.settings;
-    const barInner = el(doc, "div", {
-      className: "hud-bar__inner",
-      attrs: { "data-testid": "hud-bar-inner" },
-    });
-
-    const leftGroup = el(doc, "div", {
-      className: "hud-group",
-      attrs: { "data-testid": "hud-left" },
-    });
-
-    leftGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "電源",
-        ICONS.power,
-        () => {
-          this.store.openModal({ kind: "power_control" });
-        },
-        {
-          className: "hud-btn hud-stop-btn",
-          attrs: { "data-action": "open-power" },
-        },
-      ),
-    );
-
-    leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
-
-    const telemetryCluster = createTelemetryCluster(doc, this.store, state, isPrimary, targetFps);
-    this.telemetryCluster = telemetryCluster;
-    leftGroup.appendChild(telemetryCluster.element);
-
-    leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
-
-    leftGroup.appendChild(
-      hudPillBtn(
-        doc,
-        ICONS.zap,
-        `${targetFps} FPS`,
-        () => {
-          void this.store.cycleFps();
-        },
-        {
-          className: "hud-btn hud-pill-btn hud-fps-toggle",
-          disabled: settings === null,
-          attrs: { "data-action": "cycle-fps", "data-testid": "hud-fps-toggle" },
-        },
-      ),
-    );
-
-    leftGroup.appendChild(
-      hudPillBtn(
-        doc,
-        ICONS.signal,
-        formatBitrateLabel(currentBitrate),
-        () => {
-          void this.store.cycleBitrate();
-        },
-        {
-          className: "hud-btn hud-pill-btn hud-bitrate-toggle",
-          disabled: settings === null,
-          attrs: { "data-action": "cycle-bitrate", "data-testid": "hud-bitrate-toggle" },
-        },
-      ),
-    );
-
-    const rightGroup = el(doc, "div", {
-      className: "hud-group",
-      attrs: { "data-testid": "hud-right" },
-    });
-
-    if (state.hud.isYouTubePage) {
-      rightGroup.appendChild(
-        hudIconBtn(
-          doc,
-          "YouTube 検索",
-          ICONS.search,
-          () => {
-            this.store.toggleDrawer("youtube_search");
-          },
-          {
-            className:
-              state.hud.drawer === "youtube_search"
-                ? "hud-btn hud-icon-btn hud-yt-btn is-active"
-                : "hud-btn hud-icon-btn hud-yt-btn",
-            disabled: isStandby,
-            attrs: {
-              "data-action": "toggle-youtube-search",
-              "data-testid": "hud-youtube-search",
-            },
-          },
-        ),
-      );
-    }
-
-    rightGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "キーボード",
-        ICONS.keyboard,
-        () => {
-          this.store.toggleDrawer("keyboard");
-        },
-        {
-          className:
-            state.hud.drawer === "keyboard"
-              ? "hud-btn hud-icon-btn btn--primary"
-              : "hud-btn hud-icon-btn",
-          attrs: { "data-action": "toggle-keyboard", "data-testid": "hud-keyboard-btn" },
-        },
-      ),
-    );
-
-    rightGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "戻る",
-        ICONS.back,
-        () => {
-          this.store.navigateBack();
-        },
-        {
-          disabled: isStandby,
-          attrs: { "data-action": "history-back" },
-        },
-      ),
-    );
-
-    rightGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "ホームへ戻る",
-        ICONS.home,
-        () => {
-          this.store.navigateHome();
-        },
-        {
-          disabled: isStandby,
-          attrs: { "data-action": "navigate-home" },
-        },
-      ),
-    );
-
-    rightGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "お気に入り",
-        ICONS.star,
-        () => {
-          this.store.toggleDrawer("favorites");
-        },
-        {
-          className:
-            state.hud.drawer === "favorites"
-              ? "hud-btn hud-icon-btn btn--primary"
-              : "hud-btn hud-icon-btn",
-          attrs: { "data-action": "toggle-favorites", "data-testid": "hud-favorites-btn" },
-        },
-      ),
-    );
-
-    rightGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
-
-    rightGroup.appendChild(
-      hudIconBtn(
-        doc,
-        "設定",
-        ICONS.settings,
-        () => {
-          this.store.openSettingsWithAuthCheck();
-        },
-        {
-          attrs: { "data-action": "open-settings", "data-testid": "hud-settings-btn" },
-        },
-      ),
-    );
-
-    barInner.appendChild(leftGroup);
-    barInner.appendChild(rightGroup);
-    return barInner;
   }
 
   private async handleAddCurrentPage(
