@@ -1,6 +1,11 @@
 export interface ParsedOpusPacket {
   readonly kind: "CONFIG" | "AUDIO_PACKET";
   readonly data: Uint8Array;
+  readonly frameBuffer?: Uint8Array;
+}
+
+export interface OggOpusParserOptions {
+  readonly headerReserveBytes?: number;
 }
 
 const OGG_CAPTURE = [0x4f, 0x67, 0x67, 0x53] as const; // "OggS"
@@ -22,17 +27,22 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out;
 }
 
-function joinChunks(chunks: readonly Uint8Array[]): Uint8Array {
+function joinChunks(chunks: readonly Uint8Array[], headerReserveBytes: number): Uint8Array {
   const first = chunks[0];
   if (chunks.length === 1 && first !== undefined) {
-    return new Uint8Array(first);
+    if (headerReserveBytes === 0) {
+      return new Uint8Array(first);
+    }
+    const out = new Uint8Array(headerReserveBytes + first.byteLength);
+    out.set(first, headerReserveBytes);
+    return out;
   }
   let total = 0;
   for (const chunk of chunks) {
     total += chunk.byteLength;
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
+  const out = new Uint8Array(headerReserveBytes + total);
+  let offset = headerReserveBytes;
   for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.byteLength;
@@ -73,8 +83,13 @@ function startsWithBytes(buf: Uint8Array, prefix: readonly number[]): boolean {
 }
 
 export class OggOpusParser {
+  private readonly headerReserveBytes: number;
   private buffer: Uint8Array = new Uint8Array(0);
   private pendingPacketChunks: Uint8Array[] = [];
+
+  constructor(options?: OggOpusParserOptions) {
+    this.headerReserveBytes = Math.max(0, Math.round(options?.headerReserveBytes ?? 0));
+  }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.1 / #3（オフセット前進方式で毎ページの残余複製を排除）
   push(chunk: Uint8Array): readonly ParsedOpusPacket[] {
@@ -130,9 +145,9 @@ export class OggOpusParser {
           dataOffset += segLen;
         }
         if (segLen < 255) {
-          const packet = joinChunks(this.pendingPacketChunks);
+          const frameBuffer = joinChunks(this.pendingPacketChunks, this.headerReserveBytes);
           this.pendingPacketChunks = [];
-          this.classifyPacket(packet, packets);
+          this.classifyPacket(frameBuffer, packets);
         }
       }
 
@@ -156,19 +171,21 @@ export class OggOpusParser {
     this.pendingPacketChunks = [];
   }
 
-  private classifyPacket(packet: Uint8Array, out: ParsedOpusPacket[]): void {
+  private classifyPacket(frameBuffer: Uint8Array, out: ParsedOpusPacket[]): void {
+    const reserve = this.headerReserveBytes;
+    const packet = reserve > 0 ? frameBuffer.subarray(reserve) : frameBuffer;
     if (packet.byteLength === 0) {
       return;
     }
     if (startsWithBytes(packet, OPUS_HEAD_PREFIX)) {
       if (packet.byteLength >= OPUS_HEAD_MIN_BYTES) {
-        out.push({ kind: "CONFIG", data: packet });
+        out.push({ kind: "CONFIG", data: packet, ...(reserve > 0 ? { frameBuffer } : {}) });
       }
       return;
     }
     if (startsWithBytes(packet, OPUS_TAGS_PREFIX)) {
       return;
     }
-    out.push({ kind: "AUDIO_PACKET", data: packet });
+    out.push({ kind: "AUDIO_PACKET", data: packet, ...(reserve > 0 ? { frameBuffer } : {}) });
   }
 }

@@ -14,6 +14,8 @@ export interface EncodedMediaPacket {
   readonly streamEpoch: number;
   readonly ptsUs: bigint;
   readonly payload: Uint8Array;
+  // 先頭 MEDIA_HEADER_BYTES 余白込みの単独所有フレームバッファ（指定時は slice-ingest が再コピー無しでヘッダ直書き）。
+  readonly frameBuffer?: Uint8Array;
 }
 
 export type EncoderPacketListener = (packet: EncodedMediaPacket) => void;
