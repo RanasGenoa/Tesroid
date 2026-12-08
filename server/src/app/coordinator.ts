@@ -21,9 +21,17 @@ import type {
   SessionServicePort,
   SessionTransportPort,
 } from "../domains/session/ports.js";
+import { SettingsDomainError } from "../domains/settings/errors.js";
 import type { SettingsRepository } from "../domains/settings/ports.js";
 import type { StreamingControlPort, StreamingLifecyclePort } from "../domains/streaming/ports.js";
-import type { Clock, ServerEnvConfig, StructuredLogger } from "../infra/index.js";
+import type {
+  Clock,
+  DataDirectoryPort,
+  ProcessExitPort,
+  ServerEnvConfig,
+  StructuredLogger,
+} from "../infra/index.js";
+import { type ResetHandlerResult, SystemResetHandlers } from "./coordinator-reset-handlers.js";
 import { ResizeController } from "./coordinator-resize.js";
 import { AppSagas } from "./coordinator-saga.js";
 import { SettingsHandlers } from "./coordinator-settings-handlers.js";
@@ -32,6 +40,8 @@ import { WsHandlers } from "./coordinator-ws-handlers.js";
 export interface CoordinatorDeps {
   readonly clock: Clock;
   readonly env: ServerEnvConfig;
+  readonly dataDir: DataDirectoryPort;
+  readonly processExit: ProcessExitPort;
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
   readonly session: SessionServicePort;
@@ -55,6 +65,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   private readonly resize: ResizeController;
   private readonly saga: AppSagas;
   private readonly settingsHandlers: SettingsHandlers;
+  private readonly resetHandlers: SystemResetHandlers;
   private readonly ws: WsHandlers;
 
   // Spec: docs/architecture.md#1.2
@@ -65,6 +76,17 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.saga = new AppSagas(deps);
     this.resize = new ResizeController(deps);
     this.stats = new StatsWindow(deps);
+    this.resetHandlers = new SystemResetHandlers({
+      clock: deps.clock,
+      dataDir: deps.dataDir,
+      processExit: deps.processExit,
+      settings: deps.settings,
+      auth: deps.auth,
+      session: deps.session,
+      browser: deps.browser,
+      encoder: deps.encoder,
+      logger: deps.logger,
+    });
     this.settingsHandlers = new SettingsHandlers({
       settings: deps.settings,
       auth: deps.auth,
@@ -93,9 +115,13 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     });
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/05-encoder-gpu.md#2.2
+  // Spec: docs/specs/01-auth-security.md#2.2 / #2.4 / docs/specs/05-encoder-gpu.md#2.2
   async initialize(): Promise<void> {
     await this.deps.auth.assertNotLockedAtStartup();
+    const legacyStatus = await this.resetHandlers.detectLegacyAtStartup();
+    if (legacyStatus.legacyDataDetected) {
+      return;
+    }
     await this.deps.settings.load();
     try {
       await this.deps.encoder.detectBackend();
@@ -107,10 +133,11 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.stats.start();
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.1
+  // Spec: docs/specs/01-auth-security.md#2.1 / #2.4
   getSystemStatus(): SystemStatusResponse {
     const currentSettings = this.deps.settings.getCurrent();
     const lockout = this.deps.auth.getLockoutStatus();
+    const legacy = this.resetHandlers.getLegacyStatus();
     return {
       isSetupCompleted: currentSettings.isSetupCompleted,
       hasActiveSession: this.deps.session.hasActivePrimaryOrActing(),
@@ -119,12 +146,31 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       isLocked: lockout.isLocked,
       remainingAttempts: lockout.remainingAttempts,
       locale: this.deps.env.locale,
+      legacyDataDetected: legacy.legacyDataDetected,
+      legacyPinRequired: legacy.legacyPinRequired,
     };
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.3
+  // Spec: docs/specs/01-auth-security.md#2.3 / #2.4
   completeSetup(input: SetupRequestInput): Promise<PublicAppSettings> {
+    if (this.resetHandlers.getLegacyStatus().legacyDataDetected) {
+      throw new SettingsDomainError(
+        "LEGACY_DATA_DETECTED",
+        "Legacy V0.X data must be reset before initial setup",
+        409,
+      );
+    }
     return this.settingsHandlers.completeSetup(input);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.4 (AC-14)
+  resetLegacyData(pin: string | undefined): Promise<ResetHandlerResult> {
+    return this.resetHandlers.resetLegacyData(pin);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.4 (AC-15)
+  factoryReset(pin: string | undefined): Promise<ResetHandlerResult> {
+    return this.resetHandlers.factoryReset(pin);
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1
@@ -208,7 +254,8 @@ export class ServerCoordinator implements StreamingLifecyclePort {
 
   // Spec: docs/specs/10-power-lifecycle.md#2.4
   async dispose(): Promise<void> {
-    // 停止順序の不変条件: resize timer → stats timer → auth sweep → power → streaming → transports。
+    // 停止順序の不変条件: reset timer → resize timer → stats timer → auth sweep → power → streaming → transports。
+    this.resetHandlers.cancelPendingRestart();
     this.resize.cancel();
     this.stats.stop();
     this.deps.auth.stopTokenSweep();

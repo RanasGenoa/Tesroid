@@ -72,4 +72,38 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
   app.put("/api/settings", { preHandler: requireBearer }, async (request) => {
     return container.coordinator.updateSettings(request.body as SettingsUpdateInput);
   });
+
+  app.post("/api/system/reset-legacy", async (request, reply) => {
+    const body = isRecord(request.body) ? request.body : {};
+    const pin = typeof body.pin === "string" ? body.pin : undefined;
+    const result = await container.coordinator.resetLegacyData(pin);
+    if (result.ok) {
+      return result.response;
+    }
+    return reply.code(result.statusCode).send({
+      ok: false,
+      code: result.code,
+      error: result.error,
+      ...(result.remainingAttempts !== undefined
+        ? { remainingAttempts: result.remainingAttempts }
+        : {}),
+    });
+  });
+
+  app.post("/api/system/factory-reset", { preHandler: requireBearer }, async (request, reply) => {
+    const body = isRecord(request.body) ? request.body : {};
+    const pin = typeof body.pin === "string" ? body.pin : undefined;
+    const result = await container.coordinator.factoryReset(pin);
+    if (result.ok) {
+      return result.response;
+    }
+    return reply.code(result.statusCode).send({
+      ok: false,
+      code: result.code,
+      error: result.error,
+      ...(result.remainingAttempts !== undefined
+        ? { remainingAttempts: result.remainingAttempts }
+        : {}),
+    });
+  });
 }

@@ -4,6 +4,25 @@ import { el, getDoc, touchButton } from "../dom.js";
 import { buildOnboardingGuideElement } from "../guide-content.js";
 import { ICONS, svgSpan } from "../icons.js";
 
+const MODAL_KEYPAD_KEYS: readonly {
+  readonly value: string;
+  readonly label: string;
+  readonly cls: string;
+}[] = [
+  { value: "1", label: "1", cls: "keypad-btn" },
+  { value: "2", label: "2", cls: "keypad-btn" },
+  { value: "3", label: "3", cls: "keypad-btn" },
+  { value: "4", label: "4", cls: "keypad-btn" },
+  { value: "5", label: "5", cls: "keypad-btn" },
+  { value: "6", label: "6", cls: "keypad-btn" },
+  { value: "7", label: "7", cls: "keypad-btn" },
+  { value: "8", label: "8", cls: "keypad-btn" },
+  { value: "9", label: "9", cls: "keypad-btn" },
+  { value: "クリア", label: "C", cls: "keypad-btn keypad-btn--clear" },
+  { value: "0", label: "0", cls: "keypad-btn" },
+  { value: "⌫", label: "⌫", cls: "keypad-btn keypad-btn--backspace" },
+];
+
 function closeIconButton(doc: Document, onClick: () => void, action = "close-modal"): HTMLElement {
   const btn = el(
     doc,
@@ -92,7 +111,10 @@ export class AppModalsView {
       return;
     }
 
-    if (this.lastModalKind !== modalKind && modalKind === "pin_reauth") {
+    if (
+      this.lastModalKind !== modalKind &&
+      (modalKind === "pin_reauth" || modalKind === "factory_reset_confirm")
+    ) {
       // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) — PIN 画面から入口経由で開く場合は入力中 PIN をプリフィルする。
       const modal = state.activeModal;
       this.reauthPinBuffer = modal.kind === "pin_reauth" ? (modal.initialPin ?? "") : "";
@@ -242,99 +264,35 @@ export class AppModalsView {
         );
         break;
 
-      case "pin_reauth": {
-        const isWarning =
-          state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
-        card.appendChild(
-          el(doc, "div", { className: "screen-topbar" }, [
-            el(doc, "span", { className: "screen-topbar__title" }, [
-              svgSpan(doc, ICONS.lock),
-              el(doc, "span", { text: "設定コンソール PIN 再認証" }),
-            ]),
-            closeIconButton(doc, () => this.store.closeModal()),
-          ]),
-        );
-        card.appendChild(
-          el(doc, "div", {
-            className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
-            text: `残り試行回数: ${state.remainingPinAttempts} 回`,
-            attrs: { "data-testid": "reauth-attempts" },
-          }),
-        );
-        const err = this.reauthError ?? state.errorBanner;
-        if (err !== null) {
-          card.appendChild(
-            el(doc, "div", {
-              className: "error-banner",
-              text: err,
-              attrs: { "data-testid": "reauth-error" },
-            }),
-          );
-        }
-        card.appendChild(
-          el(doc, "div", {
-            className:
-              this.reauthPinBuffer.length > 0 ? "pin-display" : "pin-display pin-display--empty",
-            text:
-              this.reauthPinBuffer.length > 0
-                ? "●".repeat(this.reauthPinBuffer.length)
-                : "PINを入力",
-            attrs: { "data-testid": "reauth-pin-display" },
-          }),
-        );
-        const keypad = el(doc, "div", {
-          className: "keypad-grid",
-          attrs: { "data-testid": "reauth-keypad" },
+      case "factory_reset_confirm":
+        this.appendPinConfirmModal(doc, card, state, {
+          title: "保存データ完全リセットの確認",
+          icon: ICONS.alert,
+          hint: "すべての設定・PIN・ブラウザのログイン情報を完全に削除し、コンテナを再起動してオンボードガイドからやり直します。実行するには現在の PIN を入力してください。",
+          testIdPrefix: "factory-reset",
+          keyAttr: "data-factory-reset-key",
+          cancelAction: "factory-reset-cancel",
+          submitAction: "factory-reset-execute",
+          submitLabel: "完全リセットして再起動",
+          submitClass: "btn btn--danger",
+          onSubmit: () => this.submitFactoryReset(),
         });
-        const keys: readonly {
-          readonly value: string;
-          readonly label: string;
-          readonly cls: string;
-        }[] = [
-          { value: "1", label: "1", cls: "keypad-btn" },
-          { value: "2", label: "2", cls: "keypad-btn" },
-          { value: "3", label: "3", cls: "keypad-btn" },
-          { value: "4", label: "4", cls: "keypad-btn" },
-          { value: "5", label: "5", cls: "keypad-btn" },
-          { value: "6", label: "6", cls: "keypad-btn" },
-          { value: "7", label: "7", cls: "keypad-btn" },
-          { value: "8", label: "8", cls: "keypad-btn" },
-          { value: "9", label: "9", cls: "keypad-btn" },
-          { value: "クリア", label: "C", cls: "keypad-btn keypad-btn--clear" },
-          { value: "0", label: "0", cls: "keypad-btn" },
-          { value: "⌫", label: "⌫", cls: "keypad-btn keypad-btn--backspace" },
-        ];
-        for (const item of keys) {
-          keypad.appendChild(
-            touchButton(
-              doc,
-              item.label,
-              () => {
-                this.handleReauthKey(item.value);
-              },
-              { className: item.cls, attrs: { "data-reauth-key": item.value } },
-            ),
-          );
-        }
-        card.appendChild(keypad);
-        card.appendChild(
-          el(doc, "div", { className: "row-actions" }, [
-            touchButton(doc, "キャンセル", () => this.store.closeModal(), {
-              className: "btn btn--secondary",
-              attrs: { "data-action": "reauth-cancel" },
-            }),
-            touchButton(
-              doc,
-              "認証",
-              () => {
-                void this.submitReauth();
-              },
-              { className: "btn btn--primary", attrs: { "data-action": "reauth-submit" } },
-            ),
-          ]),
-        );
         break;
-      }
+
+      case "pin_reauth":
+        this.appendPinConfirmModal(doc, card, state, {
+          title: "設定コンソール PIN 再認証",
+          icon: ICONS.lock,
+          hint: null,
+          testIdPrefix: "reauth",
+          keyAttr: "data-reauth-key",
+          cancelAction: "reauth-cancel",
+          submitAction: "reauth-submit",
+          submitLabel: "認証",
+          submitClass: "btn btn--primary",
+          onSubmit: () => this.submitReauth(),
+        });
+        break;
     }
 
     backdrop.appendChild(card);
@@ -344,12 +302,104 @@ export class AppModalsView {
     }
   }
 
+  private appendPinConfirmModal(
+    doc: Document,
+    card: HTMLElement,
+    state: AppState,
+    opts: {
+      readonly title: string;
+      readonly icon: string;
+      readonly hint: string | null;
+      readonly testIdPrefix: string;
+      readonly keyAttr: string;
+      readonly cancelAction: string;
+      readonly submitAction: string;
+      readonly submitLabel: string;
+      readonly submitClass: string;
+      readonly onSubmit: () => Promise<void>;
+    },
+  ): void {
+    const isWarning =
+      state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
+    card.appendChild(
+      el(doc, "div", { className: "screen-topbar" }, [
+        el(doc, "span", { className: "screen-topbar__title" }, [
+          svgSpan(doc, opts.icon),
+          el(doc, "span", { text: opts.title }),
+        ]),
+        closeIconButton(doc, () => this.store.closeModal()),
+      ]),
+    );
+    if (opts.hint !== null) {
+      card.appendChild(el(doc, "p", { className: "form-hint", text: opts.hint }));
+    }
+    card.appendChild(
+      el(doc, "div", {
+        className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
+        text: `残り試行回数: ${state.remainingPinAttempts} 回`,
+        attrs: { "data-testid": `${opts.testIdPrefix}-attempts` },
+      }),
+    );
+    const err = this.reauthError ?? state.errorBanner;
+    if (err !== null) {
+      card.appendChild(
+        el(doc, "div", {
+          className: "error-banner",
+          text: err,
+          attrs: { "data-testid": `${opts.testIdPrefix}-error` },
+        }),
+      );
+    }
+    card.appendChild(
+      el(doc, "div", {
+        className:
+          this.reauthPinBuffer.length > 0 ? "pin-display" : "pin-display pin-display--empty",
+        text:
+          this.reauthPinBuffer.length > 0 ? "●".repeat(this.reauthPinBuffer.length) : "PINを入力",
+        attrs: { "data-testid": `${opts.testIdPrefix}-pin-display` },
+      }),
+    );
+    const keypad = el(doc, "div", {
+      className: "keypad-grid",
+      attrs: { "data-testid": `${opts.testIdPrefix}-keypad` },
+    });
+    for (const item of MODAL_KEYPAD_KEYS) {
+      keypad.appendChild(
+        touchButton(
+          doc,
+          item.label,
+          () => {
+            this.handleReauthKey(item.value);
+          },
+          { className: item.cls, attrs: { [opts.keyAttr]: item.value } },
+        ),
+      );
+    }
+    card.appendChild(keypad);
+    card.appendChild(
+      el(doc, "div", { className: "row-actions" }, [
+        touchButton(doc, "キャンセル", () => this.store.closeModal(), {
+          className: "btn btn--secondary",
+          attrs: { "data-action": opts.cancelAction },
+        }),
+        touchButton(
+          doc,
+          opts.submitLabel,
+          () => {
+            void opts.onSubmit();
+          },
+          { className: opts.submitClass, attrs: { "data-action": opts.submitAction } },
+        ),
+      ]),
+    );
+  }
+
   private computeRenderKey(state: AppState): string {
     const kind = state.activeModal.kind;
     if (kind === "power_control") {
       return `${kind}|${isPrimaryAuthorityRole(state.role) ? "1" : "0"}`;
     }
-    if (kind === "pin_reauth") {
+    if (kind === "pin_reauth" || kind === "factory_reset_confirm") {
       return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}`;
     }
     return kind;
@@ -375,6 +425,20 @@ export class AppModalsView {
     }
     this.reauthError = null;
     const ok = await this.store.submitPinReauth(this.reauthPinBuffer);
+    if (!ok) {
+      this.reauthPinBuffer = "";
+      this.render(this.store.getState());
+    }
+  }
+
+  private async submitFactoryReset(): Promise<void> {
+    if (!isValidPin(this.reauthPinBuffer)) {
+      this.reauthError = "PIN は 4〜8 桁の半角数字で入力してください";
+      this.render(this.store.getState());
+      return;
+    }
+    this.reauthError = null;
+    const ok = await this.store.submitFactoryReset(this.reauthPinBuffer);
     if (!ok) {
       this.reauthPinBuffer = "";
       this.render(this.store.getState());

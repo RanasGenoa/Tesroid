@@ -11,6 +11,7 @@ import type {
   AuthServicePort,
   LockoutShutdownHandler,
   PasswordHasher,
+  PinCheckResult,
   PinVerifyResult,
   TokenRecord,
 } from "./ports.js";
@@ -48,11 +49,8 @@ export class AuthService implements AuthServicePort {
     return this.deps.passwordHasher.hash(pin, AUTH_SECURITY_CONSTANTS.bcryptCost);
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.1
-  async verifyPin(
-    pin: string,
-    role: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING"> = "PRIMARY",
-  ): Promise<PinVerifyResult> {
+  // Spec: docs/specs/01-auth-security.md#2.1 / #2.4
+  async verifyPinAgainstHash(pin: string, expectedHash: string | null): Promise<PinCheckResult> {
     const currentLockout = this.deps.lockout.getStatus();
     if (currentLockout.isLocked) {
       return {
@@ -72,8 +70,7 @@ export class AuthService implements AuthServicePort {
       };
     }
 
-    const currentSettings = this.deps.settings.getCurrent();
-    if (!currentSettings.isSetupCompleted || currentSettings.pinHash === null) {
+    if (expectedHash === null) {
       return {
         ok: false,
         reason: "NOT_SETUP",
@@ -82,8 +79,7 @@ export class AuthService implements AuthServicePort {
       };
     }
 
-    const matched =
-      isValidPin(pin) && (await this.deps.passwordHasher.verify(pin, currentSettings.pinHash));
+    const matched = isValidPin(pin) && (await this.deps.passwordHasher.verify(pin, expectedHash));
     if (!matched) {
       const nextStatus = await this.deps.lockout.recordFailure();
       if (nextStatus.isLocked) {
@@ -107,6 +103,21 @@ export class AuthService implements AuthServicePort {
     }
 
     await this.deps.lockout.reset();
+    return { ok: true };
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.1
+  async verifyPin(
+    pin: string,
+    role: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING"> = "PRIMARY",
+  ): Promise<PinVerifyResult> {
+    const currentSettings = this.deps.settings.getCurrent();
+    const expectedHash = currentSettings.isSetupCompleted ? currentSettings.pinHash : null;
+    const checked = await this.verifyPinAgainstHash(pin, expectedHash);
+    if (!checked.ok) {
+      return checked;
+    }
+
     const tokenRecord = this.deps.tokenStore.issue(role);
     return {
       ok: true,

@@ -99,7 +99,7 @@ export class SettingsModalView {
         this.stopPolling();
         this.resetTransientUiState();
       }
-      if (state.activeModal.kind === "none" && this.container.children.length > 0) {
+      if (this.container.children.length > 0) {
         this.container.replaceChildren();
       }
       return;
@@ -258,6 +258,7 @@ export class SettingsModalView {
             generalTabContext,
             this.generalTabState,
             (draft) => this.handleChangePin(draft),
+            () => this.store.openModal({ kind: "factory_reset_confirm" }),
           ),
         );
         break;

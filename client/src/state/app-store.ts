@@ -23,6 +23,7 @@ import { AuthSessionSlice } from "./slice-auth-session.js";
 import { HudPresentationSlice } from "./slice-hud-presentation.js";
 import { PowerCommandsSlice } from "./slice-power-commands.js";
 import { SettingsSyncSlice } from "./slice-settings-sync.js";
+import { SystemResetSlice } from "./slice-system-reset.js";
 import { WsFramesSlice } from "./slice-ws-frames.js";
 import type {
   AuthFailedFrame,
@@ -49,6 +50,7 @@ export class AppStore {
   private readonly ws: WsFramesSlice;
   private readonly auth: AuthSessionSlice;
   private readonly power: PowerCommandsSlice;
+  private readonly systemReset: SystemResetSlice;
 
   // Spec: docs/architecture.md#3.3
   constructor(deps: AppStoreDeps) {
@@ -60,6 +62,7 @@ export class AppStore {
     this.ws = new WsFramesSlice(this);
     this.auth = new AuthSessionSlice(this);
     this.power = new PowerCommandsSlice(this);
+    this.systemReset = new SystemResetSlice(this);
   }
 
   // Spec: docs/architecture.md#3.3
@@ -106,6 +109,21 @@ export class AppStore {
   // Spec: docs/specs/01-auth-security.md#2.3
   submitSetup(input: SetupRequestInput): Promise<boolean> {
     return this.auth.submitSetup(input);
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.5 (AC-17)
+  submitLegacyReset(pin?: string): Promise<boolean> {
+    return this.systemReset.submitLegacyReset(pin);
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-18)
+  submitFactoryReset(pin: string): Promise<boolean> {
+    return this.systemReset.submitFactoryReset(pin);
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.5 (AC-17)
+  retryRestartCheck(): Promise<void> {
+    return this.systemReset.retryRestartCheck();
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.2
@@ -276,6 +294,7 @@ export class AppStore {
     this.disposed = true;
     this.clearOperationalTimers();
     this.auth.clearReloadTimer();
+    this.systemReset.clearResetTimers();
     this.deps.metrics?.stop();
     this.deps.telemetry?.setEnabled(false);
     this.listeners.clear();
