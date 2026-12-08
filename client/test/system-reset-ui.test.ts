@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LegacyResetView, PinAndStatusViews } from "../src/ui/index.js";
 import { createHarness } from "./helpers/ui-harness.js";
 
 describe("仕様 07 AC-17 (V0.X 残留データ初期化画面と再起動復帰フロー)", () => {
@@ -67,6 +68,56 @@ describe("仕様 07 AC-17 (V0.X 残留データ初期化画面と再起動復帰
 
       expect(h.store.getState().route).toBe("SETUP");
     } finally {
+      h.dispose();
+    }
+  });
+
+  it("clears PinAndStatusViews screen-shell on LEGACY_MIGRATION and RESTARTING so LegacyResetView is never occluded", async () => {
+    const h = createHarness();
+    const legacyHost = h.doc.createElement("div");
+    const pinHost = h.doc.createElement("div");
+    const legacyView = new LegacyResetView(h.store);
+    const pinView = new PinAndStatusViews(h.store);
+    legacyView.mount(legacyHost as unknown as HTMLElement);
+    pinView.mount(pinHost as unknown as HTMLElement);
+    const unsub = h.store.subscribe((next) => {
+      legacyView.render(next);
+      pinView.render(next);
+    });
+    try {
+      h.rest.statusResult = {
+        ok: true,
+        status: 200,
+        data: {
+          isSetupCompleted: false,
+          hasActiveSession: false,
+          powerState: "STOPPED",
+          consecutiveFailures: 0,
+          isLocked: false,
+          remainingAttempts: 10,
+          locale: "ja-JP",
+          legacyDataDetected: true,
+          legacyPinRequired: false,
+        },
+      };
+
+      await h.store.bootstrap();
+      expect(h.store.getState().route).toBe("LEGACY_MIGRATION");
+      expect(pinHost.className).toBe("");
+      expect(pinHost.children).toHaveLength(0);
+      expect(legacyHost.className).toBe("screen-shell");
+      expect(legacyHost.querySelector(".screen-card")).not.toBeNull();
+
+      await h.store.submitLegacyReset();
+      expect(h.store.getState().route).toBe("RESTARTING");
+      expect(pinHost.className).toBe("");
+      expect(pinHost.children).toHaveLength(0);
+      expect(legacyHost.className).toBe("screen-shell");
+      expect(legacyHost.querySelector(".spinner")).not.toBeNull();
+    } finally {
+      unsub();
+      legacyView.unmount();
+      pinView.unmount();
       h.dispose();
     }
   });

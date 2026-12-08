@@ -43,6 +43,7 @@ export class LegacyResetView {
   unmount(): void {
     if (this.container !== null) {
       this.container.replaceChildren();
+      this.container.className = "";
     }
     this.container = null;
   }
@@ -56,6 +57,7 @@ export class LegacyResetView {
       if (this.container.children.length > 0) {
         this.container.replaceChildren();
       }
+      this.container.className = "";
       this.pinBuffer = "";
       this.confirmedWithoutPin = false;
       this.localError = null;
@@ -64,6 +66,7 @@ export class LegacyResetView {
     }
 
     const doc = getDoc(this.container);
+    this.container.className = "screen-shell";
     if (state.route === "RESTARTING") {
       this.renderRestarting(doc, state);
       return;
@@ -81,7 +84,7 @@ export class LegacyResetView {
       state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
 
     const card = el(doc, "section", {
-      className: "panel-card setup-card",
+      className: "screen-card",
       attrs: { "data-testid": "legacy-migration-screen" },
     });
 
@@ -184,7 +187,7 @@ export class LegacyResetView {
     submitBtn.disabled = this.submitting || (!pinRequired && !this.confirmedWithoutPin);
     card.appendChild(el(doc, "div", { className: "row-actions" }, [submitBtn]));
 
-    this.container.replaceChildren(el(doc, "div", { className: "fullscreen-screen" }, [card]));
+    this.container.replaceChildren(card);
   }
 
   private renderRestarting(doc: Document, state: AppState): void {
@@ -192,22 +195,14 @@ export class LegacyResetView {
       return;
     }
     const card = el(doc, "section", {
-      className: "panel-card setup-card",
+      className: "screen-card status-card",
       attrs: { "data-testid": "restarting-screen" },
     });
 
-    card.appendChild(
-      el(doc, "div", { className: "screen-topbar" }, [
-        el(doc, "span", { className: "screen-topbar__title" }, [
-          svgSpan(doc, ICONS.refresh),
-          el(doc, "span", { text: "コンテナを再起動しています" }),
-        ]),
-      ]),
-    );
-
+    card.appendChild(el(doc, "div", { className: "spinner" }));
+    card.appendChild(el(doc, "h2", { text: "コンテナを再起動しています" }));
     card.appendChild(
       el(doc, "p", {
-        className: "form-hint",
         text: "保存データを完全に初期化しました。コンテナの復帰を待機しています。復帰後、自動的にオンボードガイドへ切り替わります。",
       }),
     );
@@ -237,7 +232,7 @@ export class LegacyResetView {
       );
     }
 
-    this.container.replaceChildren(el(doc, "div", { className: "fullscreen-screen" }, [card]));
+    this.container.replaceChildren(card);
   }
 
   private handleKey(key: string): void {
