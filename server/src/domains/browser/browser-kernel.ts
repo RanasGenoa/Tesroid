@@ -32,6 +32,8 @@ export interface BrowserRuntimeKernel {
   clearCdpReconnectTimer(): void;
   scheduleCrashRestart(lifetimeMs: number): void;
   clearCrashRestartTimer(): void;
+  schedulePageRefetch(delayMs: number): void;
+  clearPageRefetchTimer(): void;
   startMonitorTimer(): void;
   stopMonitorTimer(): void;
   stop(): Promise<void>;

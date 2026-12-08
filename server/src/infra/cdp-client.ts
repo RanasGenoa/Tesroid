@@ -1,4 +1,7 @@
 import type { AlignedDimensions, SpecialKey } from "@tesroid/shared";
+import { type Clock, SystemClock, type TimerHandle } from "./clock.js";
+
+const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 5_000;
 
 // 仕様 06 §2.4: ページ遷移・読み込み完了の CDP イベント種別。ドメイン Port とは構造的に整合する単独定義
 // （infra → domains の import は依存マトリクスで禁止されるため、統合は app 層配線時の型検査で強制する）。
@@ -22,11 +25,14 @@ export interface CdpSocketLike {
 export interface NodeCdpClientDeps {
   readonly openSocket?: (url: string) => CdpSocketLike;
   readonly fetchJson?: (url: string) => Promise<unknown>;
+  readonly clock?: Clock;
+  readonly commandTimeoutMs?: number;
 }
 
 interface PendingCommand {
   readonly resolve: (value: unknown) => void;
   readonly reject: (reason: Error) => void;
+  readonly timer: TimerHandle;
 }
 
 interface CdpNavigationHistory {
@@ -66,8 +72,8 @@ function openGlobalWebSocket(url: string): CdpSocketLike {
   return new WebSocket(url) as unknown as CdpSocketLike;
 }
 
-async function fetchJsonViaHttp(url: string): Promise<unknown> {
-  const response = await fetch(url);
+async function fetchJsonViaHttp(url: string, timeoutMs: number): Promise<unknown> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) {
     throw new Error(`CDP target list request failed with status ${response.status}`);
   }
@@ -94,6 +100,8 @@ function findPageTargetSocketUrl(targets: unknown): string | null {
 export class NodeCdpClient {
   private readonly openSocket: (url: string) => CdpSocketLike;
   private readonly fetchJson: (url: string) => Promise<unknown>;
+  private readonly clock: Clock;
+  private readonly commandTimeoutMs: number;
 
   private socket: CdpSocketLike | null = null;
   private connecting: Promise<void> | null = null;
@@ -107,8 +115,10 @@ export class NodeCdpClient {
   private readonly pending = new Map<number, PendingCommand>();
 
   constructor(deps: NodeCdpClientDeps = {}) {
+    this.clock = deps.clock ?? new SystemClock();
+    this.commandTimeoutMs = deps.commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS;
     this.openSocket = deps.openSocket ?? openGlobalWebSocket;
-    this.fetchJson = deps.fetchJson ?? fetchJsonViaHttp;
+    this.fetchJson = deps.fetchJson ?? ((url) => fetchJsonViaHttp(url, this.commandTimeoutMs));
   }
 
   async connect(port: number): Promise<void> {
@@ -333,6 +343,7 @@ export class NodeCdpClient {
       this.pageDomainEnabled = false;
     }
     for (const pending of this.pending.values()) {
+      this.clock.clearTimeout(pending.timer);
       pending.reject(new Error("CDP connection closed"));
     }
     this.pending.clear();
@@ -357,10 +368,19 @@ export class NodeCdpClient {
     }
     const id = this.nextCommandId++;
     return new Promise<unknown>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = this.clock.setTimeout(() => {
+        const timedOut = this.pending.get(id);
+        if (timedOut === undefined) {
+          return;
+        }
+        this.pending.delete(id);
+        timedOut.reject(new Error(`CDP command timed out: ${method}`));
+      }, this.commandTimeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
       try {
         socket.send(JSON.stringify({ id, method, params }));
       } catch {
+        this.clock.clearTimeout(timer);
         this.pending.delete(id);
         reject(new Error("CDP command send failed"));
       }
@@ -411,6 +431,7 @@ export class NodeCdpClient {
     if (pending === undefined) {
       return;
     }
+    this.clock.clearTimeout(pending.timer);
     this.pending.delete(message.id);
     if (message.error !== undefined) {
       const detail =

@@ -64,15 +64,29 @@ export function registerWebSocketGateway(app: FastifyInstance, container: AppCon
       let messageChain = Promise.resolve();
       socket.on("message", (raw) => {
         const payload = toUint8Array(raw);
-        messageChain = messageChain.then(() =>
-          container.coordinator.handleWsBinaryMessage(connectionId, payload),
-        );
+        messageChain = messageChain
+          .then(() => container.coordinator.handleWsBinaryMessage(connectionId, payload))
+          .catch((error: unknown) => {
+            // 単一メッセージの例外で後続受信や close 時のセッション解放チェーンを停止させない。
+            container.logger.info("ws_handler_error", {
+              phase: "message",
+              message: error instanceof Error ? error.message : String(error),
+            });
+          });
       });
 
       socket.on("close", (code) => {
-        messageChain = messageChain.then(() => {
-          container.coordinator.handleWsClose(connectionId, code);
-        });
+        messageChain = messageChain
+          .then(() => {
+            container.coordinator.handleWsClose(connectionId, code);
+          })
+          .catch((error: unknown) => {
+            container.logger.info("ws_handler_error", {
+              phase: "close",
+              closeCode: code,
+              message: error instanceof Error ? error.message : String(error),
+            });
+          });
       });
 
       socket.on("error", () => {

@@ -540,4 +540,55 @@ describe("仕様 06 AC-02 CDP クライアントアダプタ: 切断時の安全
     await client.connect(9222);
     expect(client.isConnected()).toBe(true);
   });
+
+  it("未応答コマンドは commandTimeoutMs 超過でタイムアウト reject され、後続コマンドが継続できる", async () => {
+    const timers = new Map<object, () => void>();
+    const fakeClock = {
+      nowMs: () => 0,
+      monotonicMs: () => 0,
+      setTimeout: (cb: () => void) => {
+        const handle = { __brand: "TimerHandle" as const };
+        timers.set(handle, cb);
+        return handle;
+      },
+      clearTimeout: (handle: { readonly __brand: "TimerHandle" }) => {
+        timers.delete(handle);
+      },
+      setInterval: () => ({ __brand: "TimerHandle" as const }),
+      clearInterval: () => {},
+    };
+
+    const sockets: FakeCdpSocket[] = [];
+    const client = new NodeCdpClient({
+      clock: fakeClock,
+      commandTimeoutMs: 500,
+      openSocket: () => {
+        const socket = new FakeCdpSocket();
+        sockets.push(socket);
+        queueMicrotask(() => socket.onopen?.());
+        return socket;
+      },
+      fetchJson: async () => PAGE_TARGETS,
+    });
+
+    await client.connect(9222);
+    const socket = sockets[0];
+    if (socket === undefined) {
+      throw new Error("expected socket");
+    }
+
+    const hung = client.evaluate("while(true){}");
+    expect(timers.size).toBe(1);
+
+    for (const [handle, cb] of [...timers.entries()]) {
+      timers.delete(handle);
+      cb();
+    }
+    await expect(hung).rejects.toThrow("CDP command timed out: Runtime.evaluate");
+
+    const next = client.evaluate<number>("42");
+    socket.respondTo({ result: { value: 42 } }, socket.sent.length - 1);
+    await expect(next).resolves.toBe(42);
+    expect(timers.size).toBe(0);
+  });
 });
