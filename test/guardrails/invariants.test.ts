@@ -732,11 +732,6 @@ describe("Architecture & Specification Invariant Guardrails", () => {
 
   it("AGENTS.md §3.1 & §6.2: enforces 500-line file ceiling and forbids banned ubiquitous-language aliases across source workspaces", () => {
     const MAX_SOURCE_LINES = 500;
-    // Plan 007 Phase D-1 で分割・撤去予定の既存超過ファイルのみを明示許可する。
-    const PHASE_D1_SPLIT_ALLOWLIST = new Set([
-      "client/src/ui/views/hud-bar-view.ts",
-      "client/src/state/app-state.ts",
-    ]);
     const bannedAliases = [/\bgenerationId\b/, /\bepochId\b/, /\baudioBacklogMode\b/];
 
     const sourceFiles = [
@@ -750,12 +745,10 @@ describe("Architecture & Specification Invariant Guardrails", () => {
       const content = fs.readFileSync(absPath, "utf8");
       const lineCount = content.split(/\r?\n/).length;
 
-      if (!PHASE_D1_SPLIT_ALLOWLIST.has(relPath)) {
-        expect(
-          lineCount,
-          `${relPath} has ${lineCount} lines (limit: ${MAX_SOURCE_LINES})`,
-        ).toBeLessThanOrEqual(MAX_SOURCE_LINES);
-      }
+      expect(
+        lineCount,
+        `${relPath} has ${lineCount} lines (limit: ${MAX_SOURCE_LINES})`,
+      ).toBeLessThanOrEqual(MAX_SOURCE_LINES);
 
       for (const pattern of bannedAliases) {
         expect(content, `${relPath} must not use banned alias ${pattern}`).not.toMatch(pattern);
