@@ -36,6 +36,15 @@ export const AUTH_SECURITY_CONSTANTS = {
   bcryptCost: 10,
 } as const;
 
+export const FACTORY_RESET_DATA_ENTRIES = [
+  "config.json",
+  "browser-profile",
+  "settings.json",
+  "chrome-profile",
+  "lockout.json",
+  "telemetry",
+] as const;
+
 export interface SystemStatusResponse {
   readonly isSetupCompleted: boolean;
   readonly hasActiveSession: boolean;
@@ -44,4 +53,11 @@ export interface SystemStatusResponse {
   readonly isLocked: boolean;
   readonly remainingAttempts: number;
   readonly locale: string;
+  readonly legacyDataDetected?: boolean;
+  readonly legacyPinRequired?: boolean;
+}
+
+export interface SystemResetResponse {
+  readonly ok: boolean;
+  readonly restarting: boolean;
 }

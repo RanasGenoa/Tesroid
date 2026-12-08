@@ -24,6 +24,8 @@ import type { TabSessionStoragePort } from "./session-storage.js";
 export type AppRoute =
   | "CONNECTING"
   | "CONNECTION_ERROR"
+  | "LEGACY_MIGRATION"
+  | "RESTARTING"
   | "SETUP"
   | "PIN"
   | "STREAMING"
@@ -40,6 +42,7 @@ export type ActiveModalState =
   | { readonly kind: "onboarding_guide" }
   | { readonly kind: "power_control" }
   | { readonly kind: "restart_confirm" }
+  | { readonly kind: "factory_reset_confirm" }
   | { readonly kind: "pin_reauth"; readonly initialPin?: string }
   | { readonly kind: "settings"; readonly activeTab: SettingsTabId };
 

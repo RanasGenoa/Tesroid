@@ -8,6 +8,7 @@ import type {
   SessionRole,
   SettingsUpdateInput,
   SetupRequestInput,
+  SystemResetResponse,
   SystemStatusResponse,
   TelemetrySessionSummary,
   WsCloseCode,
@@ -127,4 +128,6 @@ export interface RestApiClientPort {
   getMetricsHistory(limit?: number): Promise<RestApiResult<readonly ClientMetricsSample[]>>;
   listTelemetrySessions(): Promise<RestApiResult<readonly TelemetrySessionSummary[]>>;
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>>;
+  resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>>;
+  factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>>;
 }

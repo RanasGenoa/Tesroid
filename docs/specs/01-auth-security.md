@@ -20,8 +20,8 @@
   - セッション状態はサーバーのメモリ上のみに保持し、サーバー再起動時はすべての既存トークンを失効させる。
   - クライアントは取得したトークンおよびセッションロールをブラウザのタブ単位セッションストレージに保持し、WebSocket 再接続時の自動再認証（`TOKEN:<token>`）および REST API の `Authorization: Bearer <token>` 認証に使用する。
 - **エンドポイント認証境界**:
-  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、ブラウザ状態取得（`GET /api/browser/status`）、初期セットアップ（`POST /api/setup`、完了後は 403）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
-  - **Bearer トークン必須**: 設定取得・更新（`GET` / `PUT /api/settings`）、システム電源・ライフサイクル制御、ブラウザナビゲーション、配信リセット（`POST /api/stream/reset`）。
+  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、ブラウザ状態取得（`GET /api/browser/status`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
+  - **Bearer トークン必須**: 設定取得・更新（`GET` / `PUT /api/settings`）、システム電源・ライフサイクル制御、保存データ完全リセット（`POST /api/system/factory-reset`）、ブラウザナビゲーション、配信リセット（`POST /api/stream/reset`）。
   - **ループバック免除（リモートは Bearer 必須）**: 品質メトリクス取得 API（`/api/metrics/*`）および詳細テレメトリ API（`/api/telemetry/*`）はループバック接続を免除し、外部接続には Bearer トークンを要求する。
   - **WebSocket（`/ws`）**: 未認証状態で認証チャンネル以外のメッセージを受信した場合は認証要求（`AUTH_REQUIRED`）を返す。セットアップ未完了状態で接続された場合でも、有効な 4〜8 桁 PIN が送信された場合は初回 PIN 登録・セットアップ完了としてそのままプライマリセッションを確立することを許容する。
   - **認証チャンネル（`0x12`）の冪等性**: クライアントは 1 つの接続試行に対して認証フレームを最大 1 回のみ送信する（接続確立時の即時送信と `AUTH_REQUIRED` への応答送信のいずれか一方のみとし、二重送信しない）。サーバーはセッションが既に確立済みの接続で受信した 2 枚目以降の認証フレームを無視し、再認証・セッション置換（`SESSION_CONFLICT` / クローズ `4009`）・PIN 連続失敗カウンタの減少をいずれも起こさない。ただし `AUTH_FAILED` 後の明示的な PIN 再入力など、ユーザー操作による新たな認証試行は新しい接続試行として扱い、この単一送信ガードに阻害されない（同一ソケットを再利用する実装へ変更する場合も、認証試行の開始ごとにガードは再設定される）。
@@ -68,6 +68,22 @@
   - **後方互換 (`qualityPreset`)**: 既存の 3 択（`high` / `standard` / `lightweight`・大小文字無視トリム対応・未知値は **HTTP `400`**）も引き続き受理し、`serverPreset` / `clientProfile` が併記された場合は個別指定側で上書きする。
   - セットアップ保存後、稼働中のブラウザ表示拡大率・エンコーダ設定・エンコード出力寸法へ即時反映する。各反映処理は互いに障害分離し、いずれかまたは複数が失敗してもセットアップ完了（HTTP `200`）は成功させる。
   - UI 上に「この選択は設定画面内の各項目の初期値を設定するショートカットであり、セットアップ後も設定画面からいつでも個別に変更可能である」旨を明記する。
+
+### 2.4 V0.X 残留データ検知 & 永続データ完全リセット（Factory Reset）
+- **V0.X 残留検知条件**:
+  - サーバー起動時に `${DATA_DIR}/settings.json` が未存在（V2 未セットアップ）かつ `${DATA_DIR}/config.json` または `${DATA_DIR}/browser-profile` が存在する場合、`legacyDataDetected: true` と判定する。
+  - `${DATA_DIR}/config.json` に有効な bcrypt ハッシュ形式の `pinHash`（`isSetupCompleted === true`）が含まれる場合は `legacyPinRequired: true` とし、破損または未設定の場合は `legacyPinRequired: false` とする。
+  - `GET /api/status` は `legacyDataDetected` および `legacyPinRequired` を返却する。
+- **残留検知時の軽量待機モード**:
+  - `legacyDataDetected === true` の場合、起動時に Chrome・エンコーダ・テレメトリを起動せず、最小限の HTTP サーバー（`/api/status`・`/api/health`・`/api/system/reset-legacy`・静的フロントエンド）のみで待機し、プロファイルへのファイルロックを回避する。
+  - この状態での `POST /api/setup` は **HTTP `409`** で拒否する。
+- **V0.X 残留リセット API（`POST /api/system/reset-legacy`）**:
+  - `legacyDataDetected === false` の場合は **HTTP `409`** で拒否する。
+  - `legacyPinRequired === true` の場合はリクエスト本文の `pin` を旧 `config.json` の bcrypt `pinHash` と照合する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き、10 回到達でロックアウト停止）。
+  - 承認後、ホワイトリスト（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）のみを `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）を返却した **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）してコンテナ再起動を促す。
+- **稼働中の保存データ完全リセット API（`POST /api/system/factory-reset`）**:
+  - Bearer トークン認証を必須とし、リクエスト本文の `pin` による現在の PIN 再検証を要求する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き）。
+  - 検証成功後、アクティブな全 WebSocket セッションを切断し、エンコーダおよびブラウザを停止した上で上記ホワイトリスト項目を `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）返却の **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）する。
 
 ---
 
@@ -140,6 +156,18 @@
   - **Given** `sessionStorage` が Window プロトタイプアクセッサとして定義される実行環境（実ブラウザ）で、デフォルトバッキングエンドの機能検出を行う
   - **When** プライマリログイン成功後、非終端クローズ（例: `1006`）を伴う WebSocket 自動再接続が発生する
   - **Then** 発行トークンとロールがタブ単位セッションストレージの固定キーに実際に永続化され（デフォルトバッキングエンドが no-op にならない）、再接続時に PIN 画面へ戻らず `TOKEN` 認証フレームが自動送信される。ページ再読み込み後も同一タブでは同トークンによる自動ログインが試行される。
+- **AC-13 (V0.X 残留データ検知と軽量待機モード)**:
+  - **Given** `${DATA_DIR}/settings.json` が未存在で、`${DATA_DIR}/config.json`（有効な bcrypt `pinHash` あり）または `${DATA_DIR}/browser-profile` が存在する起動状態
+  - **When** サーバーを初期化し、`GET /api/status` と `POST /api/setup` を呼び出す
+  - **Then** `GET /api/status` は `legacyDataDetected: true`（有効 `pinHash` ありなら `legacyPinRequired: true`）を返し、エンコーダプローブや通常設定ロードを行わず、`POST /api/setup` は HTTP `409` で拒否される。
+- **AC-14 (V0.X 残留リセットの旧 PIN 照合・ホワイトリスト完全削除・再起動)**:
+  - **Given** V0.X 残留データ（`config.json`・`browser-profile`・その他ユーザー任意ファイル）が配置された待機モードのサーバー
+  - **When** `POST /api/system/reset-legacy` へ誤った旧 PIN を送信し、続いて正しい旧 PIN を送信する
+  - **Then** 誤 PIN は HTTP `401`（残回数付き・失敗回数加算）で拒否され、正 PIN でホワイトリスト対象のみが完全削除され（対象外ファイルは保持）、HTTP `200`（`{ ok: true, restarting: true }`）返却後にプロセス終了がスケジュールされる。残留なし時は HTTP `409` で拒否される。
+- **AC-15 (稼働中の保存データ完全リセット)**:
+  - **Given** セットアップ完了済みで Bearer 認証済みの稼働中サーバー
+  - **When** `POST /api/system/factory-reset` へ誤った PIN を送信し、続いて現在の正しい PIN を送信する
+  - **Then** 未認証は `401`、誤 PIN は `401`（失敗回数加算）で拒否され、正 PIN でアクティブセッション切断・エンコーダ/ブラウザ停止・ホワイトリスト項目完全削除が行われ、HTTP `200`（`{ ok: true, restarting: true }`）返却後にプロセス終了がスケジュールされる。
 
 ---
 

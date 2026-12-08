@@ -17,6 +17,7 @@ import {
   type SetupRequestInput,
   type StreamingEvent,
   type StreamingState,
+  type SystemResetResponse,
   type SystemStatusResponse,
   type TelemetrySessionSummary,
   toPublicSettings,
@@ -49,6 +50,7 @@ import {
   AppModalsView,
   escapeHtml,
   HudBarView,
+  LegacyResetView,
   PinAndStatusViews,
   SettingsModalView,
   SetupWizardView,
@@ -435,9 +437,20 @@ export class FakeRestClient implements RestApiClientPort {
     },
   };
 
+  resetLegacyResult: RestApiResult<SystemResetResponse> = {
+    ok: true,
+    status: 200,
+    data: { ok: true, restarting: true },
+  };
+  factoryResetResult: RestApiResult<SystemResetResponse> = {
+    ok: true,
+    status: 200,
+    data: { ok: true, restarting: true },
+  };
   readonly calls: string[] = [];
   readonly setupInputs: SetupRequestInput[] = [];
   readonly updatePatches: SettingsUpdateInput[] = [];
+  readonly resetPins: (string | undefined)[] = [];
 
   setToken(token: string | null): void {
     this.token = token;
@@ -548,6 +561,16 @@ export class FakeRestClient implements RestApiClientPort {
   async deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>> {
     this.calls.push("DELETE /api/telemetry/sessions");
     return { ok: true, status: 200, data: { ok: true } };
+  }
+  async resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>> {
+    this.calls.push("POST /api/system/reset-legacy");
+    this.resetPins.push(pin);
+    return this.resetLegacyResult;
+  }
+  async factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>> {
+    this.calls.push("POST /api/system/factory-reset");
+    this.resetPins.push(pin);
+    return this.factoryResetResult;
   }
 }
 
@@ -691,6 +714,7 @@ export function createHarness(options?: {
   const hudView = new HudBarView(store);
   const overlayView = new ViewportOverlayView(store);
   const setupView = new SetupWizardView(store);
+  const legacyResetView = new LegacyResetView(store);
   const pinStatusView = new PinAndStatusViews(store);
   const modalsView = new AppModalsView(store);
   const settingsView = new SettingsModalView(store, { clock });
@@ -698,6 +722,7 @@ export function createHarness(options?: {
   hudView.mount(hudRoot as unknown as HTMLElement);
   overlayView.mount(overlayRoot as unknown as HTMLElement);
   setupView.mount(statusRoot as unknown as HTMLElement);
+  legacyResetView.mount(statusRoot as unknown as HTMLElement);
   pinStatusView.mount(statusRoot as unknown as HTMLElement);
   modalsView.mount(appModalRoot as unknown as HTMLElement);
   settingsView.mount(settingsModalRoot as unknown as HTMLElement);
@@ -707,6 +732,8 @@ export function createHarness(options?: {
     overlayView.render(next);
     if (next.route === "SETUP") {
       setupView.render(next);
+    } else if (next.route === "LEGACY_MIGRATION" || next.route === "RESTARTING") {
+      legacyResetView.render(next);
     } else {
       pinStatusView.render(next);
     }

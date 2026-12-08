@@ -37,7 +37,12 @@ export class PinAndStatusViews {
       return;
     }
 
-    if (state.route === "STREAMING" || state.route === "SETUP") {
+    if (
+      state.route === "STREAMING" ||
+      state.route === "SETUP" ||
+      state.route === "LEGACY_MIGRATION" ||
+      state.route === "RESTARTING"
+    ) {
       if (this.lastRoute !== state.route) {
         this.pinBuffer = "";
         this.menuOpen = false;

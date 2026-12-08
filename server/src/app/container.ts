@@ -30,9 +30,11 @@ import type { StreamingControlPort } from "../domains/streaming/ports.js";
 import {
   type AtomicJsonStore,
   type Clock,
+  type DataDirectoryPort,
   type JsonlStore,
   NodeAtomicJsonStore,
   NodeCdpClient,
+  NodeDataDirectoryStore,
   NodeJsonlStore,
   NodeProcessExit,
   NodeProcessRunner,
@@ -56,6 +58,7 @@ export const PULSE_SOCKET_PATH = "/tmp/pulse-socket";
 
 export interface AppContainerOverrides {
   readonly clock?: Clock;
+  readonly dataDir?: DataDirectoryPort;
   readonly jsonStore?: AtomicJsonStore;
   readonly jsonlStore?: JsonlStore;
   readonly processRunner?: ProcessRunner;
@@ -100,6 +103,7 @@ export function createAppContainer(
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
   const logger = overrides?.logger ?? new NodeStructuredLogger();
+  const dataDir = overrides?.dataDir ?? new NodeDataDirectoryStore(env.dataDir);
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();
   const processRunner = overrides?.processRunner ?? new NodeProcessRunner();
@@ -282,6 +286,8 @@ export function createAppContainer(
   const coordinator = new ServerCoordinator({
     clock,
     env,
+    dataDir,
+    processExit,
     settings,
     auth,
     session,

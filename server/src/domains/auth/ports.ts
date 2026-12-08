@@ -26,6 +26,15 @@ export interface TokenRecord {
   readonly expiresAtMs: number;
 }
 
+export type PinCheckResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: "NOT_SETUP" | "EMPTY_PIN" | "INVALID_PIN" | "LOCKED";
+      readonly statusCode: 400 | 401 | 403;
+      readonly remainingAttempts: number;
+    };
+
 export type PinVerifyResult =
   | { readonly ok: true; readonly token: string; readonly role: SessionRole }
   | {
@@ -43,6 +52,7 @@ export interface AuthServicePort {
     pin: string,
     role?: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING">,
   ): Promise<PinVerifyResult>;
+  verifyPinAgainstHash(pin: string, expectedHash: string | null): Promise<PinCheckResult>;
   verifyToken(token: string): TokenRecord | null;
   issueToken(role: SessionRole): TokenRecord;
   revokeToken(token: string): void;

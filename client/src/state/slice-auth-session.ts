@@ -56,6 +56,11 @@ export class AuthSessionSlice {
       return;
     }
 
+    if (status.legacyDataDetected === true) {
+      this.ctx.dispatch({ type: "SET_ROUTE", route: "LEGACY_MIGRATION" });
+      return;
+    }
+
     if (!status.isSetupCompleted) {
       this.ctx.dispatch({ type: "SET_ROUTE", route: "SETUP" });
       void this.ctx.fetchHealth();

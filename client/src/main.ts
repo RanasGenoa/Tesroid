@@ -8,6 +8,7 @@ import { FetchRestApiClient, ReconnectingWsClient } from "./transport/index.js";
 import {
   AppModalsView,
   HudBarView,
+  LegacyResetView,
   PinAndStatusViews,
   SettingsModalView,
   SetupWizardView,
@@ -122,6 +123,10 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   setupHost.setAttribute("data-testid", "setup-screen-host");
   root.appendChild(setupHost);
 
+  const legacyResetHost = doc.createElement("div");
+  legacyResetHost.setAttribute("data-testid", "legacy-reset-screen-host");
+  root.appendChild(legacyResetHost);
+
   const pinStatusHost = doc.createElement("div");
   pinStatusHost.setAttribute("data-testid", "pin-status-screen-host");
   root.appendChild(pinStatusHost);
@@ -138,6 +143,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const hudView = new HudBarView(store);
   const overlayView = new ViewportOverlayView(store);
   const setupView = new SetupWizardView(store);
+  const legacyResetView = new LegacyResetView(store);
   const pinStatusView = new PinAndStatusViews(store);
   const modalsView = new AppModalsView(store);
   const settingsView = new SettingsModalView(store);
@@ -149,6 +155,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     overlayView.mount(overlayRoot);
   }
   setupView.mount(setupHost);
+  legacyResetView.mount(legacyResetHost);
   pinStatusView.mount(pinStatusHost);
   if (modalRoot !== null) {
     modalsView.mount(appModalHost);
@@ -196,6 +203,15 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.route !== nextState.route ||
       prev.systemStatus !== nextState.systemStatus ||
       prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
+      prev.errorBanner !== nextState.errorBanner
+    ) {
+      legacyResetView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.systemStatus !== nextState.systemStatus ||
+      prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
       prev.errorBanner !== nextState.errorBanner ||
       prev.lastCloseReason !== nextState.lastCloseReason ||
       prev.preferSecondaryStandby !== nextState.preferSecondaryStandby
@@ -235,6 +251,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       hudView.unmount();
       overlayView.unmount();
       setupView.unmount();
+      legacyResetView.unmount();
       pinStatusView.unmount();
       modalsView.unmount();
       settingsView.unmount();

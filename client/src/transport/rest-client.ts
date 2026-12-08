@@ -7,6 +7,7 @@ import type {
   PublicAppSettings,
   SettingsUpdateInput,
   SetupRequestInput,
+  SystemResetResponse,
   SystemStatusResponse,
   TelemetrySessionSummary,
 } from "@tesroid/shared";
@@ -127,6 +128,21 @@ export class FetchRestApiClient implements RestApiClientPort {
   // Spec: docs/specs/08-observability.md#2.2
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>> {
     return this.request<{ readonly ok: boolean }>("DELETE", "/api/telemetry/sessions", {
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.4 (AC-14)
+  resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>> {
+    return this.request<SystemResetResponse>("POST", "/api/system/reset-legacy", {
+      body: pin !== undefined ? { pin } : {},
+    });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.4 (AC-15)
+  factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>> {
+    return this.request<SystemResetResponse>("POST", "/api/system/factory-reset", {
+      body: { pin },
       includeAuth: true,
     });
   }

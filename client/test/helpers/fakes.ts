@@ -62,6 +62,12 @@ export class NullRestClient implements RestApiClientPort {
   deleteTelemetrySessions(): Promise<never> {
     return unusedAsync();
   }
+  resetLegacyData(): Promise<never> {
+    return unusedAsync();
+  }
+  factoryReset(): Promise<never> {
+    return unusedAsync();
+  }
 }
 
 export class NullPlaybackController implements PlaybackControllerPort {

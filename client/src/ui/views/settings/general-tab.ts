@@ -55,6 +55,7 @@ export function renderGeneralTab(
   ctx: GeneralTabContext,
   tab: GeneralTabState,
   onChangePin: (draft: GeneralDraft) => Promise<void>,
+  onOpenFactoryReset: () => void,
 ): HTMLElement {
   const root = el(doc, "div", {
     className: "settings-stack",
@@ -228,6 +229,26 @@ export function renderGeneralTab(
             attrs: { "data-action": "settings-pin-save" },
           },
         ),
+      ]),
+    ]),
+  );
+
+  // 4. データ初期化（完全リセット）— いつでもオンボードガイドからやり直せる導線
+  root.appendChild(
+    el(doc, "div", { className: "settings-section settings-section--compact" }, [
+      el(doc, "div", { className: "settings-section__title" }, [
+        svgSpan(doc, ICONS.alert),
+        el(doc, "span", { text: "データ初期化（完全リセット）" }),
+      ]),
+      el(doc, "p", {
+        className: "form-hint",
+        text: "保存済みの設定・PIN・ブラウザのログイン情報をすべて削除してコンテナを再起動し、初回オンボードガイドからやり直します。",
+      }),
+      el(doc, "div", { className: "row-actions" }, [
+        touchButton(doc, "保存データを完全リセット", onOpenFactoryReset, {
+          className: "btn btn--danger btn--sm",
+          attrs: { "data-action": "settings-factory-reset" },
+        }),
       ]),
     ]),
   );
