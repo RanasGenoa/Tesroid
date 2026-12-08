@@ -167,6 +167,7 @@ export class PlaybackController implements PlaybackControllerPort {
         this.audioPlayer.setVideoProgressPtsUs(ptsUs);
       },
       runSyncStep: () => this.runSyncStep(),
+      hasRenderTimer: () => this.renderTimer !== null,
       scheduleRenderTimer: (delayMs) => this.scheduleRenderTimer(delayMs),
       cancelRenderTimer: () => this.cancelRenderTimer(),
       lastFeedbackAtMsValue: () => this.stats.lastFeedbackAtMsValue(),

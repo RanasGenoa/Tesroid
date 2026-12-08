@@ -510,13 +510,33 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
         ? state
         : { ...state, preferSecondaryStandby: action.prefer };
     case "SET_LAST_RESET_CLICKED_AT":
-      return { ...state, hud: { ...state.hud, lastResetClickedAtMs: action.atMs } };
-    case "UPDATE_HUD_TELEMETRY":
-      return { ...state, hud: { ...state.hud, ...action.patch } };
+      return state.hud.lastResetClickedAtMs === action.atMs
+        ? state
+        : { ...state, hud: { ...state.hud, lastResetClickedAtMs: action.atMs } };
+    case "UPDATE_HUD_TELEMETRY": {
+      const patch = action.patch;
+      const hud = state.hud;
+      let changed = false;
+      for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+        if (patch[key] !== undefined && hud[key] !== patch[key]) {
+          changed = true;
+          break;
+        }
+      }
+      return changed ? { ...state, hud: { ...hud, ...patch } } : state;
+    }
     case "UPDATE_PAGE_INFO": {
       const isYouTubePage = action.url !== null && isStrictYouTubeUrl(action.url);
       const nextDrawer =
         !isYouTubePage && state.hud.drawer === "youtube_search" ? "none" : state.hud.drawer;
+      if (
+        state.hud.currentUrl === action.url &&
+        state.hud.currentTitle === action.title &&
+        state.hud.isYouTubePage === isYouTubePage &&
+        state.hud.drawer === nextDrawer
+      ) {
+        return state;
+      }
       return {
         ...state,
         hud: {

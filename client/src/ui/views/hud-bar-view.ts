@@ -2,7 +2,6 @@ import { addFavorite, DEFAULT_STREAM_SETTINGS, type FavoriteItem } from "@tesroi
 import {
   type AppState,
   type AppStore,
-  buildHudModeDisplay,
   formatBitrateLabel,
   formatHudModeLabel,
   type HudDrawerState,
@@ -15,7 +14,7 @@ import { showToast } from "../toast-view.js";
 import type { HudBarKernel } from "./hud-bar-kernel.js";
 import { buildFavoritesDrawer } from "./hud-favorites-drawer.js";
 import { buildKeyboardDrawer } from "./hud-keyboard-drawer.js";
-import { buildSignalBadge } from "./hud-signal-badge.js";
+import { createTelemetryCluster, type TelemetryClusterHandle } from "./hud-telemetry-cluster.js";
 import { buildYouTubeSearchDrawer } from "./hud-youtube-form.js";
 
 function hudIconBtn(
@@ -70,7 +69,7 @@ export class HudBarView {
   private container: HTMLElement | null = null;
   private barSlotEl: HTMLElement | null = null;
   private drawerSlotEl: HTMLElement | null = null;
-  private telemetryClusterEl: HTMLElement | null = null;
+  private telemetryCluster: TelemetryClusterHandle | null = null;
   private lastBarKey: string | null = null;
   private lastTelemetryKey: string | null = null;
   private lastDrawerKey: string | null = null;
@@ -185,7 +184,7 @@ export class HudBarView {
       this.lastTelemetryKey = null;
     }
 
-    // テレメトリクラスタのみを局所更新し、検索欄やドロワーの DOM を維持する。
+    // テレメトリクラスタのみを差分パッチ更新し、DOM・SVG・リスナの毎秒再構築を防ぐ。
     const rttRounded = state.hud.rttMs === null ? "null" : String(Math.round(state.hud.rttMs));
     const fpsRounded = String(Math.round(state.hud.renderedFps));
     const modeLabel = formatHudModeLabel(state.hud);
@@ -203,8 +202,8 @@ export class HudBarView {
       String(targetBufferMs),
     ].join("|");
 
-    if (this.telemetryClusterEl !== null && telemetryKey !== this.lastTelemetryKey) {
-      this.updateTelemetryCluster(doc, this.telemetryClusterEl, state, isPrimary, targetFps);
+    if (this.telemetryCluster !== null && telemetryKey !== this.lastTelemetryKey) {
+      this.telemetryCluster.update(state, isPrimary, targetFps);
       this.lastTelemetryKey = telemetryKey;
     }
 
@@ -251,7 +250,7 @@ export class HudBarView {
   private resetDomRefs(): void {
     this.barSlotEl = null;
     this.drawerSlotEl = null;
-    this.telemetryClusterEl = null;
+    this.telemetryCluster = null;
     this.lastBarKey = null;
     this.lastTelemetryKey = null;
     this.lastDrawerKey = null;
@@ -286,7 +285,6 @@ export class HudBarView {
       attrs: { "data-testid": "hud-bar-inner" },
     });
 
-    // 左側テレメトリ・品質操作群
     const leftGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-left" },
@@ -309,10 +307,9 @@ export class HudBarView {
 
     leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
-    const telemetryCluster = el(doc, "div", { className: "hud-telemetry-cluster" });
-    this.updateTelemetryCluster(doc, telemetryCluster, state, isPrimary, targetFps);
-    this.telemetryClusterEl = telemetryCluster;
-    leftGroup.appendChild(telemetryCluster);
+    const telemetryCluster = createTelemetryCluster(doc, this.store, state, isPrimary, targetFps);
+    this.telemetryCluster = telemetryCluster;
+    leftGroup.appendChild(telemetryCluster.element);
 
     leftGroup.appendChild(el(doc, "span", { className: "hud-divider" }));
 
@@ -348,7 +345,6 @@ export class HudBarView {
       ),
     );
 
-    // 右側入力・ナビ・設定操作群（YouTube 検索を左端へ置き、既存ボタンの右寄せ座標を不変に保つ）
     const rightGroup = el(doc, "div", {
       className: "hud-group",
       attrs: { "data-testid": "hud-right" },
@@ -463,98 +459,6 @@ export class HudBarView {
     barInner.appendChild(leftGroup);
     barInner.appendChild(rightGroup);
     return barInner;
-  }
-
-  private buildModeStatusButton(doc: Document, state: AppState, isPrimary: boolean): HTMLElement {
-    const localMaxMs =
-      state.settings?.stream.targetBufferMs ?? DEFAULT_STREAM_SETTINGS.targetBufferMs;
-    const display = buildHudModeDisplay(state.hud, { localMaxMs });
-    const children: HTMLElement[] = [
-      el(doc, "span", {
-        className: "hud-live-btn__main",
-        text: display.primary,
-        attrs: { "data-testid": "hud-live-main" },
-      }),
-    ];
-
-    if (display.secondary.kind === "buffers") {
-      children.push(
-        el(
-          doc,
-          "span",
-          {
-            className: "hud-live-btn__sub",
-            attrs: { "data-testid": "hud-live-sub" },
-          },
-          [
-            el(doc, "span", { className: "hud-buf-loc", text: display.secondary.localText }),
-            el(doc, "span", { className: "hud-buf-sep", text: "·" }),
-            el(doc, "span", { className: "hud-buf-srv", text: display.secondary.serverText }),
-          ],
-        ),
-      );
-    } else if (display.secondary.kind === "text") {
-      children.push(
-        el(doc, "span", {
-          className: "hud-live-btn__sub",
-          text: display.secondary.text,
-          attrs: { "data-testid": "hud-live-sub" },
-        }),
-      );
-    }
-
-    if (display.showGauge) {
-      const localFill = el(doc, "span", { className: "hud-live-gauge__local" });
-      localFill.style.width = `${Math.round(display.localRatio * 100)}%`;
-      const serverFill = el(doc, "span", { className: "hud-live-gauge__server" });
-      serverFill.style.width = `${Math.round(display.serverRatio * 100)}%`;
-      children.push(
-        el(
-          doc,
-          "span",
-          { className: "hud-live-gauge", attrs: { "data-testid": "hud-live-gauge" } },
-          [
-            el(doc, "span", { className: "hud-live-gauge__track" }, [localFill]),
-            el(doc, "span", { className: "hud-live-gauge__track" }, [serverFill]),
-          ],
-        ),
-      );
-    }
-
-    const btn = el(
-      doc,
-      "button",
-      {
-        className: `hud-btn hud-live-btn ${hudModeBadgeModifier(state.hud)}`,
-        attrs: {
-          type: "button",
-          "aria-label": formatHudModeLabel(state.hud),
-          "data-action": "stream-reset",
-          "data-testid": "hud-live-btn",
-        },
-      },
-      children,
-    );
-    if (!isPrimary) {
-      btn.disabled = true;
-    }
-    btn.addEventListener("click", () => {
-      void this.store.requestStreamReset();
-    });
-    return btn;
-  }
-
-  private updateTelemetryCluster(
-    doc: Document,
-    cluster: HTMLElement,
-    state: AppState,
-    isPrimary: boolean,
-    targetFps: number,
-  ): void {
-    cluster.replaceChildren(
-      buildSignalBadge(doc, state, targetFps),
-      this.buildModeStatusButton(doc, state, isPrimary),
-    );
   }
 
   private async handleAddCurrentPage(

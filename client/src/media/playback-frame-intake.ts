@@ -73,7 +73,10 @@ export function routeMediaFrame(k: PlaybackRuntimeKernel, frame: MediaFrame): vo
     }
 
     k.audioPlayer().decode(frame.payload, Number(frame.ptsUs), frame.streamEpoch);
-    k.runSyncStep();
+    // 描画タイマー待機中は予定時刻に評価されるため、音声 50Hz 到着ごとの不要なタイマー破棄再生成を抑止する。
+    if (!k.hasRenderTimer()) {
+      k.runSyncStep();
+    }
   }
 }
 
