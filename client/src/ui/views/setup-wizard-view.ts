@@ -1,9 +1,14 @@
 import {
   DEFAULT_TIMEZONE,
+  type EncoderBackend,
+  isPresetCompatibleWithBackend,
   isValidPin,
-  SETUP_QUALITY_CHOICES,
+  SETUP_CLIENT_PROFILE_CHOICES,
+  SETUP_CPU_SERVER_PRESETS,
+  SETUP_GPU_SERVER_PRESETS,
   SETUP_TIMEZONE_OPTIONS,
-  type SetupQualityChoice,
+  type SetupClientProfileChoice,
+  type SetupServerPreset,
 } from "@tesroid/shared";
 import type { AppRoute, AppState, AppStore } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
@@ -11,11 +16,22 @@ import { buildOnboardingGuideElement } from "../guide-content.js";
 import { ICONS, svgSpan } from "../icons.js";
 import { pickerControl, TouchPickerHost } from "../touch-picker.js";
 
-const QUALITY_LABELS: Readonly<Record<SetupQualityChoice, string>> = {
-  high: "最高品質 (MCU3)",
-  standard: "標準 (MCU3・既定)",
-  lightweight: "軽量 (MCU2)",
+const SERVER_PRESET_LABELS: Readonly<Record<SetupServerPreset, string>> = {
+  high: "高画質 GPU (max 1920)",
+  balanced: "標準 GPU (max 1280・既定)",
+  low_power: "省電力 GPU (max 960)",
+  cpu_balanced: "標準 CPU (max 1280・既定)",
+  cpu_low_power: "省電力 CPU (max 960)",
 };
+
+const CLIENT_PROFILE_LABELS: Readonly<Record<SetupClientProfileChoice, string>> = {
+  standard: "標準 (MCU3・既定)",
+  lightweight: "軽量 (MCU2・65% / 30fps上限)",
+};
+
+function defaultServerPresetForBackend(backend: EncoderBackend): SetupServerPreset {
+  return backend === "software" ? "cpu_balanced" : "balanced";
+}
 
 export class SetupWizardView {
   private readonly store: AppStore;
@@ -24,7 +40,8 @@ export class SetupWizardView {
   private lastRoute: AppRoute | null = null;
   private pinDraft = "";
   private timezoneDraft: string = DEFAULT_TIMEZONE;
-  private qualityDraft: SetupQualityChoice = "standard";
+  private serverPresetDraft: SetupServerPreset = "balanced";
+  private clientProfileDraft: SetupClientProfileChoice = "standard";
   private localError: string | null = null;
   private submitting = false;
   private readonly pickerHost = new TouchPickerHost();
@@ -110,6 +127,13 @@ export class SetupWizardView {
       return;
     }
 
+    const backend: EncoderBackend = state.health?.encoder.backend ?? "vaapi";
+    const availableServerPresets: readonly SetupServerPreset[] =
+      backend === "software" ? SETUP_CPU_SERVER_PRESETS : SETUP_GPU_SERVER_PRESETS;
+    if (!isPresetCompatibleWithBackend(this.serverPresetDraft, backend)) {
+      this.serverPresetDraft = defaultServerPresetForBackend(backend);
+    }
+
     const card = el(doc, "section", {
       className: "screen-card",
       attrs: { "data-testid": "setup-wizard" },
@@ -185,31 +209,55 @@ export class SetupWizardView {
     tzField.appendChild(tzControl);
     card.appendChild(tzField);
 
-    const presetField = el(doc, "div", { className: "form-field" }, [
-      el(doc, "label", { text: "品質・負荷プロファイル初期設定（3 択）" }),
-      el(doc, "p", {
-        className: "form-hint",
-        text: "この選択は設定画面内の各項目の初期値をまとめて設定するショートカットであり、セットアップ後も設定画面からいつでも個別に変更可能です。",
-      }),
+    const backendHint = state.health !== null ? `（検出エンコーダ: ${backend.toUpperCase()}）` : "";
+    const serverPresetField = el(doc, "div", { className: "form-field" }, [
+      el(doc, "label", { text: `サーバー負荷プリセット${backendHint}` }),
     ]);
-    const presetRow = el(doc, "div", { className: "setup-quality-grid" });
-    for (const choice of SETUP_QUALITY_CHOICES) {
+    const serverPresetRow = el(doc, "div", { className: "setup-quality-grid" });
+    for (const preset of availableServerPresets) {
       const btn = touchButton(
         doc,
-        QUALITY_LABELS[choice],
+        SERVER_PRESET_LABELS[preset],
         () => {
-          this.qualityDraft = choice;
+          this.serverPresetDraft = preset;
           this.render(this.store.getState());
         },
         {
-          className: this.qualityDraft === choice ? "btn btn--primary" : "btn btn--secondary",
-          attrs: { "data-testid": `setup-quality-${choice}` },
+          className: this.serverPresetDraft === preset ? "btn btn--primary" : "btn btn--secondary",
+          attrs: { "data-testid": `setup-server-preset-${preset}` },
         },
       );
-      presetRow.appendChild(btn);
+      serverPresetRow.appendChild(btn);
     }
-    presetField.appendChild(presetRow);
-    card.appendChild(presetField);
+    serverPresetField.appendChild(serverPresetRow);
+    card.appendChild(serverPresetField);
+
+    const clientProfileField = el(doc, "div", { className: "form-field" }, [
+      el(doc, "label", { text: "クライアント負荷プロファイル" }),
+      el(doc, "p", {
+        className: "form-hint",
+        text: "この選択は設定画面内の各項目の初期値を設定するショートカットであり、セットアップ後も設定画面からいつでも個別に変更可能です。",
+      }),
+    ]);
+    const clientProfileRow = el(doc, "div", { className: "setup-quality-grid" });
+    for (const profile of SETUP_CLIENT_PROFILE_CHOICES) {
+      const btn = touchButton(
+        doc,
+        CLIENT_PROFILE_LABELS[profile],
+        () => {
+          this.clientProfileDraft = profile;
+          this.render(this.store.getState());
+        },
+        {
+          className:
+            this.clientProfileDraft === profile ? "btn btn--primary" : "btn btn--secondary",
+          attrs: { "data-testid": `setup-client-profile-${profile}` },
+        },
+      );
+      clientProfileRow.appendChild(btn);
+    }
+    clientProfileField.appendChild(clientProfileRow);
+    card.appendChild(clientProfileField);
 
     card.appendChild(
       el(doc, "div", { className: "row-actions" }, [
@@ -240,10 +288,15 @@ export class SetupWizardView {
     this.localError = null;
     this.submitting = true;
     this.render(this.store.getState());
+    const backend: EncoderBackend = this.store.getState().health?.encoder.backend ?? "vaapi";
+    const serverPreset = isPresetCompatibleWithBackend(this.serverPresetDraft, backend)
+      ? this.serverPresetDraft
+      : defaultServerPresetForBackend(backend);
     const ok = await this.store.submitSetup({
       pin: this.pinDraft,
       timezone: this.timezoneDraft,
-      qualityPreset: this.qualityDraft,
+      serverPreset,
+      clientProfile: this.clientProfileDraft,
     });
     this.submitting = false;
     if (!ok) {

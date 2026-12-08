@@ -197,3 +197,123 @@ describe("Spec 02 AC-12 トークン失効 AUTH_FAILED null で PIN 画面復帰
     h.dispose();
   });
 });
+
+describe("Spec 01 AC-05 初期セットアップでのサーバー・クライアント負荷プリセット個別選択", () => {
+  it("GPU 環境では高画質/標準/省電力 GPU と標準/軽量クライアントを個別に選択して POST /api/setup へ送信できる", async () => {
+    const h = createHarness();
+    h.rest.statusResult = {
+      ok: true,
+      status: 200,
+      data: {
+        isSetupCompleted: false,
+        hasActiveSession: false,
+        powerState: "STOPPED",
+        consecutiveFailures: 0,
+        isLocked: false,
+        remainingAttempts: 10,
+        locale: "ja-JP",
+      },
+    };
+    await h.store.bootstrap();
+    await Promise.resolve();
+    expect(h.store.getState().route).toBe("SETUP");
+    expect(h.rest.calls).toContain("GET /api/health");
+
+    // Step 1 -> Step 2
+    h.statusRoot.querySelector('[data-action="setup-next"]')?.click();
+    expect(h.statusRoot.querySelector('[data-testid="setup-server-preset-high"]')).not.toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-server-preset-balanced"]'),
+    ).not.toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-server-preset-low_power"]'),
+    ).not.toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-client-profile-standard"]'),
+    ).not.toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-client-profile-lightweight"]'),
+    ).not.toBeNull();
+
+    // サーバー=low_power、クライアント=lightweight を個別選択し PIN を入力して送信
+    const pinInput = h.statusRoot.querySelector('[data-testid="setup-pin-input"]');
+    if (pinInput !== null) {
+      pinInput.value = "1234";
+      pinInput.dispatchEvent({ type: "input" } as never);
+    }
+    h.statusRoot.querySelector('[data-testid="setup-server-preset-low_power"]')?.click();
+    h.statusRoot.querySelector('[data-testid="setup-client-profile-lightweight"]')?.click();
+    h.statusRoot.querySelector('[data-action="setup-submit"]')?.click();
+    await Promise.resolve();
+
+    expect(h.rest.setupInputs).toEqual([
+      {
+        pin: "1234",
+        timezone: "Asia/Tokyo",
+        serverPreset: "low_power",
+        clientProfile: "lightweight",
+      },
+    ]);
+    expect(h.store.getState().route).toBe("PIN");
+    h.dispose();
+  });
+
+  it("CPU (software) 環境では CPU 適合プリセット（cpu_balanced / cpu_low_power）のみ表示され送信される", async () => {
+    const h = createHarness();
+    h.rest.statusResult = {
+      ok: true,
+      status: 200,
+      data: {
+        isSetupCompleted: false,
+        hasActiveSession: false,
+        powerState: "STOPPED",
+        consecutiveFailures: 0,
+        isLocked: false,
+        remainingAttempts: 10,
+        locale: "ja-JP",
+      },
+    };
+    if (h.rest.healthResult.ok) {
+      h.rest.healthResult = {
+        ...h.rest.healthResult,
+        data: {
+          ...h.rest.healthResult.data,
+          encoder: {
+            ...h.rest.healthResult.data.encoder,
+            backend: "software",
+          },
+        },
+      };
+    }
+    await h.store.bootstrap();
+    await Promise.resolve();
+
+    h.statusRoot.querySelector('[data-action="setup-next"]')?.click();
+    expect(h.statusRoot.querySelector('[data-testid="setup-server-preset-high"]')).toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-server-preset-cpu_balanced"]'),
+    ).not.toBeNull();
+    expect(
+      h.statusRoot.querySelector('[data-testid="setup-server-preset-cpu_low_power"]'),
+    ).not.toBeNull();
+
+    const pinInput = h.statusRoot.querySelector('[data-testid="setup-pin-input"]');
+    if (pinInput !== null) {
+      pinInput.value = "5678";
+      pinInput.dispatchEvent({ type: "input" } as never);
+    }
+    h.statusRoot.querySelector('[data-testid="setup-server-preset-cpu_low_power"]')?.click();
+    h.statusRoot.querySelector('[data-action="setup-submit"]')?.click();
+    await Promise.resolve();
+
+    expect(h.rest.setupInputs).toEqual([
+      {
+        pin: "5678",
+        timezone: "Asia/Tokyo",
+        serverPreset: "cpu_low_power",
+        clientProfile: "standard",
+      },
+    ]);
+    h.dispose();
+  });
+});

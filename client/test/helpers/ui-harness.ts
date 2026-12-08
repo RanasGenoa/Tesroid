@@ -436,6 +436,7 @@ export class FakeRestClient implements RestApiClientPort {
   };
 
   readonly calls: string[] = [];
+  readonly setupInputs: SetupRequestInput[] = [];
   readonly updatePatches: SettingsUpdateInput[] = [];
 
   setToken(token: string | null): void {
@@ -451,6 +452,7 @@ export class FakeRestClient implements RestApiClientPort {
   }
   async completeSetup(input: SetupRequestInput): Promise<RestApiResult<PublicAppSettings>> {
     this.calls.push("POST /api/setup");
+    this.setupInputs.push(input);
     this.settingsData = {
       ...this.settingsData,
       isSetupCompleted: true,

@@ -1,7 +1,7 @@
 // setup / settings の REST API ハンドラ（app 配線層）。docs/domain/streaming.md §1 の境界に従い
 // ドメイン状態判断は持たない。live-apply 失敗の永続化rollback分離は仕様 01 §2.3 の契約どおり本ハンドラが維持する。
 import {
-  expandSetupQualityPreset,
+  expandSetupStreamSettings,
   type PublicAppSettings,
   type SettingsUpdateInput,
   type SetupRequestInput,
@@ -38,19 +38,14 @@ export class SettingsHandlers {
       );
     }
 
-    const validation = validateSetupRequest(input);
+    const backend = this.deps.encoder.getActiveBackend();
+    const validation = validateSetupRequest(input, backend);
     if (!validation.ok) {
       throw new SettingsDomainError("INVALID_SETUP_INPUT", validation.message, 400);
     }
 
     const pinHash = await this.deps.auth.hashPin(validation.value.pin);
-    const streamPatch =
-      validation.value.qualityPreset !== null
-        ? expandSetupQualityPreset(
-            validation.value.qualityPreset,
-            this.deps.encoder.getActiveBackend(),
-          )
-        : undefined;
+    const streamPatch = expandSetupStreamSettings(validation.value, backend);
 
     const saved = await this.deps.settings.completeSetup({
       pinHash,

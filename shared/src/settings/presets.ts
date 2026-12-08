@@ -18,8 +18,12 @@ import {
 import {
   type ClientProfileConfig,
   type ResolvedClientProfile,
+  SETUP_CLIENT_PROFILE_CHOICES,
   SETUP_QUALITY_CHOICES,
+  SETUP_SERVER_PRESETS,
+  type SetupClientProfileChoice,
   type SetupQualityChoice,
+  type SetupServerPreset,
   type StreamSettings,
 } from "./schema.js";
 
@@ -68,40 +72,52 @@ export function parseSetupQualityChoice(input: string): SetupQualityChoice | nul
 }
 
 // Spec: docs/specs/01-auth-security.md#2.3
-export function expandSetupQualityPreset(
-  choice: SetupQualityChoice,
+export function parseSetupServerPreset(input: string): SetupServerPreset | null {
+  if (typeof input !== "string") {
+    return null;
+  }
+  const normalized = input.trim().toLowerCase();
+  for (const preset of SETUP_SERVER_PRESETS) {
+    if (preset === normalized) {
+      return preset;
+    }
+  }
+  return null;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.3
+export function parseSetupClientProfile(input: string): SetupClientProfileChoice | null {
+  if (typeof input !== "string") {
+    return null;
+  }
+  const normalized = input.trim().toLowerCase();
+  for (const profile of SETUP_CLIENT_PROFILE_CHOICES) {
+    if (profile === normalized) {
+      return profile;
+    }
+  }
+  return null;
+}
+
+function expandServerPresetPatch(
+  preset: SetupServerPreset,
   backend: EncoderBackend,
 ): Partial<StreamSettings> {
-  const def = SETUP_QUALITY_PRESET_DEFINITIONS[choice];
-  const common: Partial<StreamSettings> = {
-    fps: def.fps,
-    videoBitrate: def.videoBitrate,
-    displayScale: def.displayScale,
-    targetBufferMs: def.targetBufferMs,
-    clientProfile: {
-      active: def.clientProfile,
-      custom: {
-        scale: DEFAULT_STREAM_SETTINGS.clientProfile.custom.scale,
-        allowedFps: [...DEFAULT_STREAM_SETTINGS.clientProfile.custom.allowedFps],
-      },
-    },
-  };
-
   if (backend === "software") {
-    const cpuDef = CPU_PERFORMANCE_PRESET_DEFINITIONS[def.cpuPreset];
+    const cpuPreset = preset === "cpu_low_power" ? "cpu_low_power" : "cpu_balanced";
+    const cpuDef = CPU_PERFORMANCE_PRESET_DEFINITIONS[cpuPreset];
     return {
-      ...common,
-      preset: def.cpuPreset,
+      preset: cpuPreset,
       maxSize: cpuDef.maxSize,
       x264Preset: cpuDef.x264Preset,
     };
   }
 
-  const gpuDef = GPU_PERFORMANCE_PRESET_DEFINITIONS[def.gpuPreset];
+  const gpuPreset = preset === "high" || preset === "low_power" ? preset : "balanced";
+  const gpuDef = GPU_PERFORMANCE_PRESET_DEFINITIONS[gpuPreset];
   if (backend === "vaapi") {
     return {
-      ...common,
-      preset: def.gpuPreset,
+      preset: gpuPreset,
       maxSize: gpuDef.maxSize,
       vaapi: {
         compressionLevel: gpuDef.compressionLevel,
@@ -112,10 +128,74 @@ export function expandSetupQualityPreset(
   }
 
   return {
-    ...common,
-    preset: def.gpuPreset,
+    preset: gpuPreset,
     maxSize: gpuDef.maxSize,
   };
+}
+
+function expandClientProfilePatch(profile: SetupClientProfileChoice): Partial<StreamSettings> {
+  const def =
+    profile === "lightweight"
+      ? SETUP_QUALITY_PRESET_DEFINITIONS.lightweight
+      : SETUP_QUALITY_PRESET_DEFINITIONS.standard;
+  return {
+    fps: def.fps,
+    videoBitrate: def.videoBitrate,
+    displayScale: def.displayScale,
+    targetBufferMs: def.targetBufferMs,
+    clientProfile: {
+      active: profile,
+      custom: {
+        scale: DEFAULT_STREAM_SETTINGS.clientProfile.custom.scale,
+        allowedFps: [...DEFAULT_STREAM_SETTINGS.clientProfile.custom.allowedFps],
+      },
+    },
+  };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.3
+export function expandSetupQualityPreset(
+  choice: SetupQualityChoice,
+  backend: EncoderBackend,
+): Partial<StreamSettings> {
+  const def = SETUP_QUALITY_PRESET_DEFINITIONS[choice];
+  const serverPatch = expandServerPresetPatch(
+    backend === "software" ? def.cpuPreset : def.gpuPreset,
+    backend,
+  );
+  return {
+    ...expandClientProfilePatch(def.clientProfile),
+    fps: def.fps,
+    videoBitrate: def.videoBitrate,
+    displayScale: def.displayScale,
+    targetBufferMs: def.targetBufferMs,
+    ...serverPatch,
+  };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.3
+export function expandSetupStreamSettings(
+  input: {
+    readonly qualityPreset: SetupQualityChoice | null;
+    readonly serverPreset: SetupServerPreset | null;
+    readonly clientProfile: SetupClientProfileChoice | null;
+  },
+  backend: EncoderBackend,
+): Partial<StreamSettings> | undefined {
+  if (input.qualityPreset === null && input.serverPreset === null && input.clientProfile === null) {
+    return undefined;
+  }
+
+  let patch: Partial<StreamSettings> =
+    input.qualityPreset !== null ? expandSetupQualityPreset(input.qualityPreset, backend) : {};
+
+  if (input.clientProfile !== null) {
+    patch = { ...patch, ...expandClientProfilePatch(input.clientProfile) };
+  }
+  if (input.serverPreset !== null) {
+    patch = { ...patch, ...expandServerPresetPatch(input.serverPreset, backend) };
+  }
+  return patch;
 }
 
 // Spec: docs/specs/05-encoder-gpu.md#2.4

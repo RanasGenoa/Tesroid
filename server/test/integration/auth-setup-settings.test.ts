@@ -115,7 +115,12 @@ function createBoundaryEncoderFake(
       pauseWithTimelineComp: notUsed,
       clearTimelineComp: () => {},
       getCurrentEpoch: () => STREAM_EPOCH_INITIAL,
-      detectBackend: notUsed,
+      detectBackend: async () => ({
+        backend,
+        vaapiDevice: backend === "vaapi" ? "/dev/dri/renderD128" : null,
+        vaapiDriver: backend === "vaapi" ? "radeonsi" : null,
+        reason: `fake:${backend}`,
+      }),
       getActiveBackend: () => backend,
       getRenderNode: () => null,
       getVaapiDriver: () => null,

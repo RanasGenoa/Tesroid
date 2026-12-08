@@ -93,10 +93,15 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     });
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.2
+  // Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/05-encoder-gpu.md#2.2
   async initialize(): Promise<void> {
     await this.deps.auth.assertNotLockedAtStartup();
     await this.deps.settings.load();
+    try {
+      await this.deps.encoder.detectBackend();
+    } catch {
+      // Spec 05 §2.2 / AC-12: 起動時プローブ失敗はサーバー起動を中断せず安全に継続する。
+    }
     await this.deps.telemetry.initialize();
     this.deps.auth.startTokenSweep();
     this.stats.start();

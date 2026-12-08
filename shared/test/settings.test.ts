@@ -8,6 +8,7 @@ import {
   DEFAULT_HOME_URL,
   DEFAULT_STREAM_SETTINGS,
   expandSetupQualityPreset,
+  expandSetupStreamSettings,
   type FavoriteItem,
   HUD_BITRATE_FALLBACK_NEXT,
   HUD_BITRATE_STEPS,
@@ -68,8 +69,48 @@ describe("shared/settings (Spec 01, 05, 06, 07)", () => {
     });
     expect(validSetup).toEqual({
       ok: true,
-      value: { pin: "1234", timezone: "America/New_York", qualityPreset: "lightweight" },
+      value: {
+        pin: "1234",
+        timezone: "America/New_York",
+        qualityPreset: "lightweight",
+        serverPreset: null,
+        clientProfile: null,
+      },
     });
+
+    const validSplit = validateSetupRequest(
+      {
+        pin: "1234",
+        serverPreset: "low_power",
+        clientProfile: "standard",
+      },
+      "vaapi",
+    );
+    expect(validSplit).toEqual({
+      ok: true,
+      value: {
+        pin: "1234",
+        timezone: "Asia/Tokyo",
+        qualityPreset: null,
+        serverPreset: "low_power",
+        clientProfile: "standard",
+      },
+    });
+
+    const incompatibleServerPreset = validateSetupRequest(
+      { pin: "1234", serverPreset: "high" },
+      "software",
+    );
+    expect(incompatibleServerPreset.ok).toBe(false);
+    if (!incompatibleServerPreset.ok) {
+      expect(incompatibleServerPreset.code).toBe("INVALID_PRESET_FOR_BACKEND");
+    }
+
+    const badClientProfile = validateSetupRequest({ pin: "1234", clientProfile: "custom" });
+    expect(badClientProfile.ok).toBe(false);
+    if (!badClientProfile.ok) {
+      expect(badClientProfile.code).toBe("INVALID_CLIENT_PROFILE");
+    }
 
     const badTz = validateSetupRequest({ pin: "1234", timezone: "Invalid/Zone" });
     expect(badTz.ok).toBe(false);
@@ -132,6 +173,37 @@ describe("shared/settings (Spec 01, 05, 06, 07)", () => {
       displayScale: 70,
       targetBufferMs: 2_000,
       clientProfile: { active: "lightweight" },
+    });
+
+    // サーバー負荷プリセットとクライアント負荷プロファイルの独立組み合わせ展開
+    const mixedGpu = expandSetupStreamSettings(
+      { qualityPreset: null, serverPreset: "low_power", clientProfile: "standard" },
+      "vaapi",
+    );
+    expect(mixedGpu).toMatchObject({
+      preset: "low_power",
+      maxSize: 960,
+      vaapi: { compressionLevel: 7, lowPower: false, gpuColorConvert: true },
+      clientProfile: { active: "standard" },
+      fps: 30,
+      videoBitrate: 1_000_000,
+      displayScale: 100,
+      targetBufferMs: 10_000,
+    });
+
+    const mixedCpu = expandSetupStreamSettings(
+      { qualityPreset: null, serverPreset: "cpu_balanced", clientProfile: "lightweight" },
+      "software",
+    );
+    expect(mixedCpu).toMatchObject({
+      preset: "cpu_balanced",
+      maxSize: 1_280,
+      x264Preset: "veryfast",
+      clientProfile: { active: "lightweight" },
+      fps: 24,
+      videoBitrate: 500_000,
+      displayScale: 70,
+      targetBufferMs: 2_000,
     });
   });
 
