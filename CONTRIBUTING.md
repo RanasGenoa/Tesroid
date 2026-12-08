@@ -54,7 +54,7 @@ Tesroid では、迅速な反復開発と車載環境での安全な安定化を
 
 | ブランチ種別 | 命名プレフィックス | 説明・用途 |
 | :--- | :--- | :--- |
-| **統合ブランチ** | `main`（リリース後）/ `restart/v2`（V2 開発期） | **保護ブランチ**。常にテストが通り稼働可能な安定版。直接 push 禁止。 |
+| **統合ブランチ** | `main` | **保護ブランチ**。常にテストが通り稼働可能な安定版。直接 push 禁止。 |
 | **新機能開発** | `feat/<機能名>` | 新しい機能や画面の追加（例: `feat/pip-mode`, `feat/keyboard-input`） |
 | **バグ修正** | `fix/<バグ概要>` | 不具合の修正（例: `fix/audio-desync`, `fix/canvas-resize`） |
 | **検証・テスト** | `test/<検証対象>` | 車載環境テスト、自動テストスイート追加（例: `test/lte-packet-drop`） |
@@ -64,7 +64,7 @@ Tesroid では、迅速な反復開発と車載環境での安全な安定化を
 | **リリースブランチ** | `release/v<バージョン>` | **保護ブランチ**。大規模リリース前の検証・安定化専用 |
 
 > [!NOTE]
-> 統合先はリポジトリの現行活性ブランチが正です。V2 開発期は `restart/v2`、リリース後は `main` となります。判断に迷う場合はオーナーに確認してください。
+> 統合先は原則 `main` です（大規模リリース準備ブランチが稼働している場合のみオーナーの指示に従ってください）。
 
 ---
 
@@ -113,11 +113,11 @@ gh api --method PUT repos/RanasGenoa/Tesroid/actions/permissions/fork-pr-contrib
 ## 4. 開発・コントリビュートの手順 (ワークフロー)
 
 ### ステップ 1: トピックブランチの作成
-必ず最新の統合ブランチからブランチを派生させます（V2 開発期は `restart/v2`）：
+必ず最新の `main` ブランチからブランチを派生させます：
 
 ```bash
-git checkout restart/v2
-git pull origin restart/v2
+git checkout main
+git pull origin main
 git checkout -b feat/your-feature-name
 ```
 
@@ -155,11 +155,8 @@ npm run build
 
 ```bash
 git push -u origin feat/your-feature-name
-gh pr create --base restart/v2 --head feat/your-feature-name
+gh pr create --base main --head feat/your-feature-name
 ```
-
-> [!CAUTION]
-> `gh pr create` は **必ず `--base` で統合先を明示** してください。省略すると GitHub 既定の `main` を向くため、V2 開発期には誤った統合先になります。
 
 #### Pull Request 作成時の確認項目
 - [ ] 変更内容の概要と目的が記載されているか

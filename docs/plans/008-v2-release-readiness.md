@@ -58,69 +58,40 @@ V2 クリーンリライト（`restart/v2`）を正式版 `v2.0.0` として `ma
   - 削除完了後に HTTP `200 { ok: true, restarting: true }` をクライアントへ返却し、短い遅延（例: `200ms`）の後にサーバープロセスを終了する。
   - Docker の `restart: unless-stopped`（全 `docker-compose*.yml` 設定済み）によりコンテナが自動再起動する。クライアント側は「再起動待機中…」画面を表示しつつ `/api/status` をポーリングし、復帰を検知したら自動でオンボードガイド（`setup` 画面）へ遷移する（タイムアウト時は「手動でコンテナを再起動してください」の案内を表示）。
 
-#### 1.2 SDD 仕様追記（実装前）
-- [ ] `docs/specs/01-auth-security.md`:
-  - `/api/status` 応答に `legacyDataDetected: boolean` / `legacyPinRequired: boolean` を追加
-  - `POST /api/system/reset-legacy`（V0.X 残留リセット：旧 PIN 照合＋ロックアウト保護、V0.X 残留未検知時は `409 Conflict`）の AC を追加
-  - `POST /api/system/factory-reset`（通常稼働時リセット：Bearer 認証＋現 PIN 再入力検証＋稼働サブシステム停止＋完全削除＋再起動）の AC を追加
-- [ ] `docs/specs/07-ui-hud-settings.md`:
-  - V0.X 残留検知時の専用確認画面（説明文、旧 PIN 入力パッド／確認トグル、「データを初期化して再起動」ボタン、再起動待機ポーリング）の AC を追加
-  - 設定画面モーダル「一般・配信」タブ（`client/src/ui/views/settings/general-tab.ts`）下部への「データ完全リセット（オンボーディングからやり直す）」危険操作セクション＋確認モーダル（現 PIN 入力）の AC を追加
-- [ ] `docs/specs/10-power-lifecycle.md`:
-  - リセット後の安全なプロセス終了（終了コード規約と `restart: unless-stopped` / `on-failure` 互換性）の AC を追加
+#### 1.2 SDD 仕様追記（実装前 — PR #229 完了）
+- [x] `docs/specs/01-auth-security.md`（§2.4・AC-13〜15 追記、終了コード `0` 規約も本書へ一本化）
+- [x] `docs/specs/07-ui-hud-settings.md`（§2.4〜2.5・AC-17〜18 追記）
+- [x] `docs/domain/auth-settings.md`（フル DDD トラック向けドメイン設計書作成）
 
-#### 1.3 TDD 実装タスク
-- [ ] `shared/`: `/api/status` 型拡張、リセット API リクエスト/レスポンス型、エラーコード定義
-- [ ] `server/src/domains/settings/`（または `server/src/domains/lifecycle/`）:
-  - 残留検知関数 `detectLegacyData(dataDir)`（FileSystem Port 経由でユニットテスト可能に）
-  - 共通リセットサービス `FactoryResetService`（旧 PIN 照合・ホワイトリスト完全削除・プロセス終了コールバック）
-- [ ] `server/src/app/` & `server/src/interfaces/http/`:
-  - 残留検知時の軽量待機モード起動分岐
-  - `POST /api/system/reset-legacy` / `POST /api/system/factory-reset` ルート登録
-- [ ] `client/src/state/` & `client/src/ui/`:
-  - 残留検知ルート（`legacy-migration`）と再起動待機ビュー（`/api/status` ポーリング→復帰後オンボードガイド遷移）
-  - `client/src/ui/views/settings/general-tab.ts` に「保存データ完全リセット」ボタンと確認ダイアログ（現 PIN 入力）を追加
-- [ ] 単体テスト・結合テスト・ガードレールテスト（`npm run check && npm test && npm run build`）全 PASS
+#### 1.3 TDD 実装タスク（PR #229 完了）
+- [x] `shared/`: `/api/status` 型拡張・`SystemResetResponse`・`FACTORY_RESET_DATA_ENTRIES` SSOT 定義
+- [x] `server/src/infra/data-dir.ts` & `server/src/domains/settings/factory-reset.ts` & `server/src/domains/auth/auth-service.ts`
+- [x] `server/src/app/coordinator-reset-handlers.ts` & `server/src/interfaces/http/routes-auth-settings.ts`
+- [x] `client/src/state/slice-system-reset.ts` & `client/src/ui/views/legacy-reset-view.ts` & `general-tab.ts` / `modals-view.ts`
+- [x] 単体テスト・結合テスト・ガードレールテスト（48 ファイル / 427 テスト）全 PASS
 
-#### 1.4 実機検証タスク
-- [ ] V0.8.0 形式の `/data`（`config.json` + `browser-profile/`）をマウントして V2 コンテナを起動 → 残留検知画面が表示されること
-- [ ] 誤った旧 PIN で拒否（ロックアウトカウント加算）され、正しい旧 PIN で削除→自動再起動→オンボードガイドが表示されること
-- [ ] V2 通常稼働中、設定モーダル「一般・配信」タブから完全リセット実行 → Chrome/配信がクリーン停止→全データ削除→自動再起動→オンボードガイドへ戻ること
-- [ ] `config.json` 破損・`browser-profile/` のみ残留の異常系でもクラッシュせず初期化できること
+#### 1.4 実機検証タスク（Round 2 完了 — GO）
+- [x] T1/T2: V0.8.0 形式 `/data` 起動→軽量待機→誤 PIN 拒否→正旧 PIN 削除→自動再起動→オンボードガイド自動遷移
+- [x] T3: `config.json` 破損・`browser-profile/` のみ残留の同意トグル初期化→自動再起動→オンボードガイド
+- [x] T4: 通常稼働中「一般・配信」タブ完全リセット→誤 PIN 拒否→正 PIN 削除→自動再起動→オンボードガイド
+- [x] T5/T6: API 認証/状態ガード境界および車載小窓 `773×553` 表示確認
 
 ---
 
 ### Phase 2: ドキュメント全面監査（利用開始導線 & 過去資材の残存除去）
 
-#### 2.1 既に検出済みの修正必須箇所
-- [ ] `README.md:267-268`: `/data/browser-profile` → `/data/chrome-profile` へ修正
-- [ ] `docs/DEPLOYMENT.md:322`: `/data/browser-profile` → `/data/chrome-profile` へ修正
-- [ ] `THIRD_PARTY_NOTICES.md:30`: 廃止済みパッケージ（`xdotool`, `wmctrl` 等）を現行 `Dockerfile` の実インストール一覧と突き合わせて修正
-- [ ] `CONTRIBUTING.md:57, 67, 116, 119, 158`: V2 開発期の `restart/v2` 記述を `main` 基準へ更新（公開直前または Phase 4 直前）
+#### 2.1 既に検出済みの修正必須箇所（完了）
+- [x] `README.md`: `/data/browser-profile` → `/data/chrome-profile`、HUD 構成図・タブ名（「ブラウザ」）・V0.X 移行案内・`npm run check` 更新
+- [x] `docs/DEPLOYMENT.md`: `/data/browser-profile` → `/data/chrome-profile`、V0.X アップグレード手順・UI 完全リセット案内追記
+- [x] `THIRD_PARTY_NOTICES.md`: `Dockerfile` 実インストール一覧同期（`xdotool` 除去、`tzdata`/`tini`/`dbus-x11` 追記、`tsx` 除去・`@biomejs/biome` 追記、`client/src/ui/icons.ts` 修正）
+- [x] `CONTRIBUTING.md`: 統合ブランチ記述を `main` 基準へ更新
 
-#### 2.2 利用開始必須ドキュメントの全面チェック
-- [ ] `README.md`
-  - 機能説明・操作手順・動作要件・クイックスタート（ローカルビルド / Prebuilt / `install.sh`）が実コードと完全一致するか
-  - オンボーディング手順（サーバー/クライアント負荷プリセット選択）と、V0.X からのアップデート案内・完全リセット機能の説明を追記
-  - 全内部リンク（`docs/*.md` 等）の有効性確認
-- [ ] `docs/QUICKSTART.md`
-  - コマンド・ポート・環境変数・ヘルスチェック URL・初回ログイン手順を実機実行ベースで突き合わせ
-- [ ] `docs/DEPLOYMENT.md`
-  - Linux (VAAPI / NVENC / CPU)、Windows (Docker Desktop / WSL2)、TrueNAS SCALE の各手順と `.env.example` / `docker-compose*.yml` の変数一致確認
-  - V0.8.0 からのアップグレード手順（自動検知→旧 PIN 承認→初期化→再起動の流れ、事前に控えておく項目）を追記
-- [ ] `docs/NETWORK.md`
-  - Cloudflare Tunnel / リバースプロキシ設定、WebSocket タイムアウト、ヘルスチェック経路の整合確認
-- [ ] `.env.example`
-  - `server/src/infra/env.ts`・`docker/entrypoint.sh`・`docker-compose*.yml` の全環境変数と 1 対 1 で一致するか確認
+#### 2.2 利用開始必須ドキュメントの全面チェック（完了）
+- [x] `README.md` / `docs/QUICKSTART.md` / `docs/DEPLOYMENT.md` / `docs/NETWORK.md` / `.env.example` 整合確認・全 39 Markdown リンク切れゼロ確認
 
-#### 2.3 開発・OSS 運用・過去資材ドキュメントの全面チェック
-- [ ] `AGENTS.md`, `.github/ISSUE_TEMPLATE/*`, `.github/PULL_REQUEST_TEMPLATE.md`
-  - `restart/v2` や旧ファイルパス・旧スクリプト（`scripts/deploy.sh` 等）の残存を `git grep` で全件スキャンして修正
-- [ ] `docs/architecture.md`, `docs/OPTIMIZATION_KNOWLEDGE.md`
-  - V2 最終実装（Plan 007 完了後）のファイル構成・設計と乖離がないか確認
-- [ ] `docs/plans/001〜008`, `docs/audits/*`
-  - 履歴資料として残すものは冒頭にステータス（完了済み／アーカイブ）を明記し、現行手順と誤認されないように整理
-- [ ] `PRIVATE_ENVIRONMENT.md` が `.gitignore` 対象であり、`git ls-files` に含まれていないこと（個人情報・内部 IP 漏洩ゼロ）を再確認
+#### 2.3 開発・OSS 運用・過去資材ドキュメントの全面チェック（完了）
+- [x] `AGENTS.md`, `.github/ISSUE_TEMPLATE/*`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/architecture.md`, `docs/OPTIMIZATION_KNOWLEDGE.md` の旧仕様残存スキャン完了
+- [x] `PRIVATE_ENVIRONMENT.md` が `git ls-files` に未追跡であることを確認済み
 
 ---
 
