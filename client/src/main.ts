@@ -109,6 +109,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
         height: frame.height,
         dpr: frame.dprX100 / 100,
       };
+      touchProcessor.invalidateRect();
       applyEffectiveTouchSpace();
       metrics.setViewportMetrics(frame.width, frame.height, frame.dprX100 / 100);
     },
@@ -154,13 +155,75 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     settingsView.mount(settingsModalHost);
   }
 
+  let prevState = store.getState();
   const unsubscribe = store.subscribe((nextState) => {
-    hudView.render(nextState);
-    overlayView.render(nextState);
-    setupView.render(nextState);
-    pinStatusView.render(nextState);
-    modalsView.render(nextState);
-    settingsView.render(nextState);
+    const prev = prevState;
+    prevState = nextState;
+
+    if (
+      prev.route !== nextState.route ||
+      prev.wsStatus !== nextState.wsStatus ||
+      prev.role !== nextState.role ||
+      prev.settings !== nextState.settings ||
+      prev.hud !== nextState.hud ||
+      prev.errorBanner !== nextState.errorBanner
+    ) {
+      hudView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.powerState !== nextState.powerState ||
+      prev.wsStatus !== nextState.wsStatus ||
+      prev.role !== nextState.role ||
+      prev.health !== nextState.health ||
+      prev.audioUnlockNeeded !== nextState.audioUnlockNeeded ||
+      prev.localBufferSurvivalActive !== nextState.localBufferSurvivalActive ||
+      prev.hud.waitingForKeyframe !== nextState.hud.waitingForKeyframe
+    ) {
+      overlayView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.systemStatus !== nextState.systemStatus ||
+      prev.errorBanner !== nextState.errorBanner
+    ) {
+      setupView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.systemStatus !== nextState.systemStatus ||
+      prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
+      prev.errorBanner !== nextState.errorBanner ||
+      prev.lastCloseReason !== nextState.lastCloseReason ||
+      prev.preferSecondaryStandby !== nextState.preferSecondaryStandby
+    ) {
+      pinStatusView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.activeModal !== nextState.activeModal ||
+      prev.powerState !== nextState.powerState ||
+      prev.role !== nextState.role ||
+      prev.errorBanner !== nextState.errorBanner ||
+      prev.remainingPinAttempts !== nextState.remainingPinAttempts
+    ) {
+      modalsView.render(nextState);
+    }
+
+    if (
+      prev.route !== nextState.route ||
+      prev.activeModal !== nextState.activeModal ||
+      prev.settings !== nextState.settings ||
+      prev.health !== nextState.health ||
+      prev.metricsSummary !== nextState.metricsSummary ||
+      prev.errorBanner !== nextState.errorBanner
+    ) {
+      settingsView.render(nextState);
+    }
   });
 
   void store.bootstrap();

@@ -236,6 +236,10 @@ export class AudioPlaybackScheduler {
       this.ctx.videoProgress(),
     );
 
+    if (candidates.length === 0) {
+      return;
+    }
+
     const fadeInFirst = this.lifecycle.needsDeclickFade;
     let cursorSec = this.lifecycle.nextScheduleCtxTimeSec;
     this.transition({

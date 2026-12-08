@@ -71,6 +71,7 @@ export interface PlaybackRuntimeKernel {
   takeDecoderErrorsDelta(): number;
   recordFrameRender(nowMs: number, ptsUs: number, renderTimeMs: number | null): void;
   runSyncStep(): void;
+  hasRenderTimer(): boolean;
   scheduleRenderTimer(delayMs: number): void;
   cancelRenderTimer(): void;
   lastFeedbackAtMsValue(): number | null;
