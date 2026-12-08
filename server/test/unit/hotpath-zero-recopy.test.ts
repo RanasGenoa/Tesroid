@@ -20,7 +20,7 @@ function makeOggPage(payload: Uint8Array): Uint8Array {
   return header;
 }
 
-describe("Spec 03 AC-30 / Spec 05 §3: 14B ヘッダ先頭予約による単一確保・ゼロ再コピー等価性", () => {
+describe("仕様 03 AC-30 14B ヘッダ先頭予約による単一確保・ゼロ再コピー等価性", () => {
   it("H264AvccParser は headerReserveBytes 指定時に単一 ArrayBuffer を確保し writeMediaFrameHeader 結果が encodeMediaFrame とビット一致する", () => {
     const parser = new H264AvccParser({ headerReserveBytes: FRAME_SIZE.MEDIA_HEADER_BYTES });
     const stream = new Uint8Array([
@@ -71,7 +71,9 @@ describe("Spec 03 AC-30 / Spec 05 §3: 14B ヘッダ先頭予約による単一�
     const expected = encodeMediaFrame({ ...meta, payload: pkt.data });
     expect(pkt.frameBuffer).toEqual(expected);
   });
+});
 
+describe("仕様 02 AC-01 セッションロール別キャッシュの一貫性", () => {
   it("SessionRegistry のロール別キャッシュは登録・昇格・降格・削除で同一配列参照を返しつつ整合を保つ", () => {
     const registry = new SessionRegistry({ clock: new SystemClock(), onGraceExpired: () => {} });
     const fakeTransport = {

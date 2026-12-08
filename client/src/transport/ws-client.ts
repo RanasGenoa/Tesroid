@@ -1,9 +1,4 @@
-import {
-  calculateReconnectDelayMs,
-  isTerminalCloseCode,
-  WS_CLOSE_CODE,
-  type WsCloseCode,
-} from "@tesroid/shared";
+import { assertNever, isTerminalCloseCode, WS_CLOSE_CODE, type WsCloseCode } from "@tesroid/shared";
 import {
   type ClientClock,
   type ClientTimerHandle,
@@ -15,6 +10,13 @@ import {
   type WsConnectionStatus,
   type WsTransportPort,
 } from "./ports.js";
+import {
+  initialWsClientLifecycleState,
+  selectWsConnectionStatus,
+  transitionWsClientState,
+  type WsClientLifecycleEvent,
+  type WsClientLifecycleState,
+} from "./ws-client-state.js";
 
 export interface ReconnectingWsClientOptions {
   readonly clock?: ClientClock;
@@ -52,13 +54,10 @@ export class ReconnectingWsClient implements WsTransportPort {
   private readonly clock: ClientClock;
   private readonly createSocket: WebSocketFactory;
 
-  private status: WsConnectionStatus = "DISCONNECTED";
+  private lifecycle: WsClientLifecycleState = initialWsClientLifecycleState();
   private socket: WebSocketLike | null = null;
-  private url: string | null = null;
   private handlers: WsClientHandlers | null = null;
   private reconnectTimer: ClientTimerHandle | null = null;
-  private reconnectAttempt = 0;
-  private manualDisconnect = false;
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
   constructor(options?: ReconnectingWsClientOptions) {
@@ -68,21 +67,15 @@ export class ReconnectingWsClient implements WsTransportPort {
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
   connect(url: string, handlers: WsClientHandlers): void {
-    this.clearReconnectTimer();
-    this.teardownCurrentSocket(WS_CLOSE_CODE.NORMAL, "Reconnecting");
-
-    this.url = url;
     this.handlers = handlers;
-    this.manualDisconnect = false;
-    this.reconnectAttempt = 0;
-    this.openSocket();
+    this.dispatch({ type: "CONNECT", url }, WS_CLOSE_CODE.NORMAL, "Reconnecting");
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
   sendBinary(data: Uint8Array): boolean {
     if (
       this.socket === null ||
-      this.status !== "CONNECTED" ||
+      this.lifecycle.kind !== "CONNECTED" ||
       this.socket.readyState !== WS_READY_STATE.OPEN
     ) {
       return false;
@@ -97,38 +90,60 @@ export class ReconnectingWsClient implements WsTransportPort {
 
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   disconnect(code?: WsCloseCode, reason?: string): void {
-    this.manualDisconnect = true;
-    this.clearReconnectTimer();
-    this.teardownCurrentSocket(code ?? WS_CLOSE_CODE.NORMAL, reason);
-    this.status = "DISCONNECTED";
+    this.dispatch({ type: "MANUAL_DISCONNECT" }, code ?? WS_CLOSE_CODE.NORMAL, reason);
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#3
   getStatus(): WsConnectionStatus {
-    return this.status;
+    return selectWsConnectionStatus(this.lifecycle);
   }
 
-  private openSocket(): void {
-    if (this.url === null || this.handlers === null || this.manualDisconnect) {
+  private dispatch(
+    event: WsClientLifecycleEvent,
+    teardownCode: WsCloseCode = WS_CLOSE_CODE.NORMAL,
+    teardownReason?: string,
+  ): void {
+    const { state, effects } = transitionWsClientState(this.lifecycle, event);
+    this.lifecycle = state;
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "CLEAR_RECONNECT_TIMER":
+          this.clearReconnectTimer();
+          break;
+        case "TEARDOWN_SOCKET":
+          this.teardownCurrentSocket(teardownCode, teardownReason);
+          break;
+        case "OPEN_SOCKET":
+          this.openSocket(effect.url);
+          break;
+        case "SCHEDULE_RECONNECT":
+          this.scheduleReconnect(effect.delayMs);
+          break;
+        default:
+          assertNever(effect);
+      }
+    }
+  }
+
+  private openSocket(url: string): void {
+    if (this.handlers === null || this.lifecycle.kind !== "CONNECTING") {
       return;
     }
 
-    this.status = "CONNECTING";
-    const ws = this.createSocket(this.url);
+    const ws = this.createSocket(url);
     ws.binaryType = "arraybuffer";
     this.socket = ws;
 
     ws.onopen = () => {
-      if (this.socket !== ws || this.manualDisconnect) {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
         return;
       }
-      this.status = "CONNECTED";
-      this.reconnectAttempt = 0;
+      this.dispatch({ type: "SOCKET_OPENED" });
       this.handlers?.onOpen?.();
     };
 
     ws.onmessage = (event) => {
-      if (this.socket !== ws || this.manualDisconnect) {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
         return;
       }
       const bytes = toUint8Array(event.data);
@@ -138,7 +153,7 @@ export class ReconnectingWsClient implements WsTransportPort {
     };
 
     ws.onerror = () => {
-      if (this.socket !== ws || this.manualDisconnect) {
+      if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
         return;
       }
       this.handlers?.onError?.();
@@ -150,7 +165,7 @@ export class ReconnectingWsClient implements WsTransportPort {
       }
       detachSocketHandlers(ws);
       this.socket = null;
-      if (this.manualDisconnect) {
+      if (this.lifecycle.kind === "MANUAL_DISCONNECTED") {
         return;
       }
 
@@ -158,18 +173,17 @@ export class ReconnectingWsClient implements WsTransportPort {
       const reason = typeof event.reason === "string" ? event.reason : "";
       const terminal = isTerminalCloseCode(code);
 
-      this.status = terminal ? "TERMINAL_CLOSED" : "DISCONNECTED";
+      this.dispatch({ type: "SOCKET_CLOSED", code, reason });
       this.handlers?.onClose?.({ code, reason, terminal });
-
-      if (!terminal && !this.manualDisconnect && this.url !== null) {
-        const delayMs = calculateReconnectDelayMs(this.reconnectAttempt);
-        this.reconnectAttempt += 1;
-        this.reconnectTimer = this.clock.setTimeout(() => {
-          this.reconnectTimer = null;
-          this.openSocket();
-        }, delayMs);
-      }
     };
+  }
+
+  private scheduleReconnect(delayMs: number): void {
+    this.clearReconnectTimer();
+    this.reconnectTimer = this.clock.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.dispatch({ type: "RECONNECT_TIMER_FIRED" });
+    }, delayMs);
   }
 
   private clearReconnectTimer(): void {

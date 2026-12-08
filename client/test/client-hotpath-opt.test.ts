@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TouchInputProcessor } from "../src/input/touch-processor.js";
 import { createInitialAppState, reduceAppState } from "../src/state/app-state.js";
 
-describe("Spec 06 §2.2 / Spec 07 §3: クライアント側ホットパス最適化", () => {
+describe("仕様 06 AC-02 タッチ座標変換の矩形キャッシュ（Layout Thrashing 回避）", () => {
   it("TouchInputProcessor は pointermove 連続発火で getBoundingClientRect を再呼び出しせず、invalidateRect 後に再取得する", () => {
     let rectCalls = 0;
     const listeners = new Map<string, Set<(event: Event) => void>>();
@@ -59,7 +59,9 @@ describe("Spec 06 §2.2 / Spec 07 §3: クライアント側ホットパス最�
 
     processor.detach();
   });
+});
 
+describe("仕様 07 AC-02 HUD テレメトリ更新の同値ショートサーキット", () => {
   it("reduceAppState の UPDATE_HUD_TELEMETRY は同値パッチで同一 AppState 参照を返す", () => {
     const base = createInitialAppState();
     const updated = reduceAppState(base, {

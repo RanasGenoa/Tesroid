@@ -12,10 +12,10 @@
   - 運用タイマー（fps/bitrate デバウンス、`autoDimTimer`、`overlayHealthTimer`、`pingTickerTimer`、`reloadTimer`）の所有と `clearOperationalTimers` / `dispose` の後片付け。
 - スコープ外（明示的に他コンテキストへ委譲するもの）:
   - 映像・音声デコード、AV 同期、`transitionStreamingState` の実行: `client/media`（`playback-controller.ts`）へ委譲。`client/src/state` は `PlaybackControllerPort` 経由の制御面結線のみ。
-  - 生 WebSocket 接続・再接続タイマー・送信バッファ水位: `client/transport`（`ws-client.ts` の `reconnectTimer`）とサーバー streaming / `shared/src/geometry/watermarks.ts`（`calculateLiveWatermarks`）側。AppStore はソケット輻輳を一切扱わない。
+  - 生 WebSocket 接続・再接続タイマー・送信バッファ水位: `client/transport`（`ws-client.ts` および排他的ライフサイクル状態機械 `ws-client-state.ts` の `WsClientLifecycleState` / `transitionWsClientState`）とサーバー streaming / `shared/src/geometry/watermarks.ts`（`calculateLiveWatermarks`）側。AppStore はソケット輻輳を一切扱わない。
   - タッチ前処理・座標スロップ: `client/input`。DOM 構築・描画: `client/ui`。
   - 設定の保存権威: サーバー `domains/settings`。電源 FSM 権威: サーバー `domains/power`（本コンテキストは `PowerState` をミラーするのみ）。
-- 対応ディレクトリ: `client/src/state`（`app-store.ts`、`session-storage.ts`、`index.ts`）
+- 対応ディレクトリ: `client/src/state`（`app-store.ts`、`app-state.ts`（re-export バレル）、`app-state-types.ts`、`app-reducer.ts`、`hud-formatters.ts`、`slice-auth-session.ts`、`slice-stream-control.ts`、`slice-settings-sync.ts`、`slice-power-commands.ts`、`slice-hud-presentation.ts`、`session-storage.ts`、`index.ts`）
 
 ## 2. ユビキタス言語
 

@@ -63,12 +63,12 @@ Tesroid/
 │       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)
 └── client/                          # [Workspace] フロントエンド (ステートレス・タッチ専用)
     └── src/
-        ├── transport/               # WS 自動再接続・バイナリ送受信・REST API クライアント
-        ├── media/                   # playback-controller(facade+スライス)・streamEpochゲート・pre-decode圧縮蓄積・LIVE/CATCHUP描画スロット・マスタークロック(sync-clock+jitter-stall-estimator)・音声 lifecycle 状態機械(audio-player-state+scheduler+pcm-queue)
+        ├── transport/               # WS 自動再接続・排他的接続状態機械(ws-client-state)・バイナリ送受信・REST API クライアント
+        ├── media/                   # playback-controller(facade+スライス)・streamEpochゲート・pre-decode圧縮蓄積・LIVE/CATCHUP描画スロット・マスタークロック(sync-clock+jitter-stall-estimator)・映像/音声デコーダ状態機械(video-decoder-state/audio-decoder-state)・音声 lifecycle 状態機械(audio-player-state+scheduler+pcm-queue)
         ├── input/                   # 上端20pxガード・スロップ/デバウンス・余白除外座標変換
         ├── observability/           # 10秒差分メトリクス計測・オプトインJSONLバッチ送信
-        ├── state/                   # 単方向データフロー AppStore (sessionStorage は token/role のみ)
-        └── ui/                      # セットアップ・PIN・状態画面・常設HUD・3タブ設定・省電力/確認モーダル
+        ├── state/                   # 単方向データフロー AppStore (app-state-types/app-reducer/hud-formatters + スライス、sessionStorage は token/role のみ)
+        └── ui/                      # セットアップ・PIN・状態画面・常設HUD(hud-bar-layout/hud-telemetry-cluster)・3タブ設定・省電力/確認モーダル
 ```
 
 ### 1.3 レイヤー設計と依存方向
@@ -372,7 +372,7 @@ stateDiagram-v2
 | :--- | :--- | :--- | :--- |
 | **1. 純粋ドメイン・プロトコル単体テスト** | `shared/*`, `server/domains/*` 純粋ロジック, `client/media/sync-clock` / `jitter-stall-estimator` / `audio-pcm-queue` / `pre-decode-policy` / `audio-player-state` / `server/domains/encoder/audio-pts-clock` 等 | **モック不使用**（タイマー系のみ `Clock` 注入） | `transitionStreamingState` の状態×イベント全組み合わせテーブル駆動テスト、バイナリ往復対称性、`streamEpoch` 旧世代破棄、Annex-B→AVCC(1B分断/AUD欠落)、OggOpus、小窓基準（`773×553 CSS`）・可変 DPR 寸法アライメント、ビットレート連動ヒステリシス、リングバッファ GOP 破棄、リンク認識 CATCHUP、pre-decode 圧縮層の GOP 単位破棄・総投入深度上限・窓分離（AC-13/20/21/23）、音声 lifecycle 遷移表（underrun 復帰剪定の発火条件を含む状態×イベント網羅）、音声 PTS 採番遷移表（`transitionAudioClock` 状態×イベント: 起動バーストドレイン / `peekMasterPtsUs()` 逆算アンカー / TRACKING 閉ループ校正）、単一マスタークロック 4 秒以内 `\|音ズレ\|<=60ms` 収束・真の符号付きドリフト、電源状態機械・排他タイマー (`autoSleepMinutes=0` 含む)、10 秒差分メトリクス |
 | **2. 境界結合テスト** | Fastify HTTP + WS (`/ws`) + ファイル永続化 + Coordinator | **外部 OS 境界の Port のみ Fake**（FFmpeg / Xvfb / Chrome / CDP のみ、他ドメイン間は実オブジェクト結合） | セットアップ `403`/`400`、品質 3 択展開、ロックアウト 10 回→`1008`→起動ガード、PIN 変更時トークン全失効、同一トークン `4000` vs 競合 `4009`、代理昇格/非連鎖/降格同時リセット、後席待機保護、`POST /api/stream/reset`、テレメトリ `512 KiB`/`10 MiB`/`15` 世代/ループバック認証境界 |
-| **3. 不変条件ガードレールテスト** | リポジトリ全体・ビルド後 `dist/`・`Dockerfile` | 静的解析・ビルド成果物検査 | ソース/ビルド後 HTML の `<video>` ゼロ・`<canvas>` 存在・小窓基準 HUD 中央揃え、`1.53` 等 DPR ハードコード禁止、`localStorage` 不使用、`window.prompt`/`confirm`/`Escape` 閉じ禁止、禁止 Chrome フラグ非含有、`/etc/libva.conf` 非ハードコード、`no-systemd` Pinning & `dbus-x11`、機密情報ゼロ |
+| **3. 不変条件ガードレールテスト** | リポジトリ全体・ビルド後 `dist/`・`Dockerfile` | 静的解析・ビルド成果物検査 | ソース/ビルド後 HTML の `<video>` ゼロ・`<canvas>` 存在・小窓基準 HUD 中央揃え、`1.53` 等 DPR ハードコード禁止、`localStorage` 不使用、`window.prompt`/`confirm`/`Escape` 閉じ禁止、禁止 Chrome フラグ非含有、`/etc/libva.conf` 非ハードコード、`no-systemd` Pinning & `dbus-x11`、機密情報ゼロ、全ソース 500 行上限・禁止別名（`generationId`/`epochId`/`audioBacklogMode`）ゼロ |
 
 ### 4.3 禁止するテストアンチパターン
 
