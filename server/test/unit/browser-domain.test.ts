@@ -82,6 +82,7 @@ interface SyntheticDomHarness {
   };
   readonly windowEvents: string[];
   readonly docObj: {
+    readyState: string;
     cookie: string;
     fullscreenElement: unknown;
     fullscreenEnabled: boolean;
@@ -129,9 +130,10 @@ function createSyntheticDomHarness(options?: {
   hostname?: string;
   includeVideo?: boolean;
   ytSelfRefires?: boolean;
+  readyState?: string;
 }): SyntheticDomHarness {
   const clock = new FakeClock();
-  const docListeners = new Map<string, ((evt: unknown) => void)[]>();
+  const docListeners = new Map<string, { fn: (evt: unknown) => void; once: boolean }[]>();
   const dispatchedEvents: string[] = [];
   const passthroughCalls: unknown[] = [];
 
@@ -165,9 +167,16 @@ function createSyntheticDomHarness(options?: {
       this.removedAttributes.push(attr);
     },
   });
-  const emitLocal = (eventName: string): void => {
-    for (const fn of docListeners.get(eventName) ?? []) {
-      fn(new FakeEvent(eventName));
+  const emitLocal = (eventName: string, evt?: unknown): void => {
+    const entries = [...(docListeners.get(eventName) ?? [])];
+    const remaining = entries.filter((entry) => !entry.once);
+    if (remaining.length > 0) {
+      docListeners.set(eventName, remaining);
+    } else {
+      docListeners.delete(eventName);
+    }
+    for (const entry of entries) {
+      entry.fn(evt ?? new FakeEvent(eventName));
     }
   };
   const ytPlayer = {
@@ -227,6 +236,7 @@ function createSyntheticDomHarness(options?: {
 
   const cookies: string[] = [];
   const docObj = Object.assign(new FakeDocument(), {
+    readyState: options?.readyState ?? "complete",
     cookie: "",
     fullscreenElement: null as unknown,
     fullscreenEnabled: false,
@@ -270,9 +280,17 @@ function createSyntheticDomHarness(options?: {
       }
       return [videoElement];
     },
-    addEventListener(type: string, listener: (evt: unknown) => void): void {
+    addEventListener(
+      type: string,
+      listener: (evt: unknown) => void,
+      listenerOptions?: boolean | { once?: boolean },
+    ): void {
+      const once =
+        typeof listenerOptions === "object" && listenerOptions !== null
+          ? Boolean(listenerOptions.once)
+          : false;
       const list = docListeners.get(type) ?? [];
-      list.push(listener);
+      list.push({ fn: listener, once });
       docListeners.set(type, list);
     },
     dispatchEvent(evt: unknown): boolean {
@@ -357,9 +375,7 @@ function createSyntheticDomHarness(options?: {
     dispatchedEvents,
     windowEvents,
     triggerDocumentEvent: (eventName: string, evt?: unknown) => {
-      for (const listener of docListeners.get(eventName) ?? []) {
-        listener(evt ?? new FakeEvent(eventName));
-      }
+      emitLocal(eventName, evt);
     },
     advanceIntervals: (ms: number) => {
       clock.advanceByMs(ms);
@@ -1307,6 +1323,7 @@ describe("server/domains/browser (Spec 06)", () => {
       // セッション開始時に 1 回だけ音量最大化を適用し、以降は監視・再介入しない。
       expect(ytHarness.videoElement.muted).toBe(false);
       expect(ytHarness.videoElement.volume).toBe(1);
+      expect(ytHarness.videoElement.removedAttributes).toEqual(["muted"]);
       expect(ytHarness.ytPlayer.unMuteCalls).toBe(1);
       expect(ytHarness.ytPlayer.lastVolume).toBe(100);
 
@@ -1319,7 +1336,38 @@ describe("server/domains/browser (Spec 06)", () => {
       vm.runInContext(buildCombinedPageInitScript({ displayScale: 150 }), ytHarness.context);
       expect(ytHarness.videoElement.muted).toBe(true);
       expect(ytHarness.videoElement.volume).toBe(0.1);
+      expect(ytHarness.videoElement.removedAttributes).toEqual(["muted"]);
       expect(ytHarness.ytPlayer.unMuteCalls).toBe(1);
+
+      // document_start (readyState === "loading") 注入時は DOMContentLoaded で 1 回だけ適用し、以降は再介入しない。
+      const loadingHarness = createSyntheticDomHarness({
+        hostname: "www.youtube.com",
+        readyState: "loading",
+      });
+      vm.runInContext(buildCombinedPageInitScript({ displayScale: 100 }), loadingHarness.context);
+      expect(loadingHarness.videoElement.muted).toBe(true);
+      expect(loadingHarness.videoElement.volume).toBe(0.25);
+      expect(loadingHarness.videoElement.removedAttributes).toEqual([]);
+      expect(loadingHarness.ytPlayer.unMuteCalls).toBe(0);
+      expect(loadingHarness.ytPlayer.lastVolume).toBeNull();
+
+      loadingHarness.triggerDocumentEvent("DOMContentLoaded");
+      expect(loadingHarness.videoElement.muted).toBe(false);
+      expect(loadingHarness.videoElement.volume).toBe(1);
+      expect(loadingHarness.videoElement.removedAttributes).toEqual(["muted"]);
+      expect(loadingHarness.ytPlayer.unMuteCalls).toBe(1);
+      expect(loadingHarness.ytPlayer.lastVolume).toBe(100);
+
+      loadingHarness.videoElement.muted = true;
+      loadingHarness.videoElement.volume = 0.2;
+      loadingHarness.triggerDocumentEvent("DOMContentLoaded");
+      loadingHarness.triggerDocumentEvent("volumechange");
+      loadingHarness.triggerDocumentEvent("play");
+      loadingHarness.advanceIntervals(6_000);
+      expect(loadingHarness.videoElement.muted).toBe(true);
+      expect(loadingHarness.videoElement.volume).toBe(0.2);
+      expect(loadingHarness.videoElement.removedAttributes).toEqual(["muted"]);
+      expect(loadingHarness.ytPlayer.unMuteCalls).toBe(1);
 
       // イベントストーム回帰: unMute/setVolume が volumechange を再発火しても一切再突入しない。
       const stormHarness = createSyntheticDomHarness({

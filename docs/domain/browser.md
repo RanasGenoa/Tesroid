@@ -56,7 +56,7 @@
 2. **プロセス起動・停止の固定順序**: 起動は pulse → Xvfb → openbox → Chrome、解放は chrome → openbox → xvfb → pulse の直列逆順のみ（仕様 06 AC-05）。停止猶予は `PROCESS_TERMINATE_GRACE_MS = 1,500 ms` で `terminateWithEscalation` を用いる。
 3. **ゲート優先とハンドル一致**: `stopping` / `restarting` が有効な間、クラッシュ再起動・CDP 再接続・ページポーリングは発火しない。Chrome の `onExit` コールバックは自分のハンドル一致（`chromeProc === proc`）を先に確認する。
 4. **URL 許可リスト**: `navigate()` は `isAllowedHttpUrl` を通らない URL を拒否し、`currentPageInfo.url` も検証を通った値のみ更新（不正時は旧値保持）、他へ露出しない（仕様 06 §2.4）。宅内 IP・ホストパスを公開契約に載せない。
-5. **単一ページスクリプト注入元**: `setPageInitScript` は `buildCombinedPageInitScript()` の結果のみを渡す。WebAuthn・パスワード保存・翻訳のネイティブ Views バブル抑止はこの単一注入元に依存する（architecture §2.3-5、AGENTS.md §4）。
+5. **単一ページスクリプト注入元と初期音量の非監視原則**: `setPageInitScript` は `buildCombinedPageInitScript()` の結果のみを渡す。WebAuthn・パスワード保存・翻訳のネイティブ Views バブル抑止はこの単一注入元に依存する（architecture §2.2-5、AGENTS.md §4）。またページ側動画音量の最大化はセッション開始時（初回ドキュメント適用時）に 1 回だけ実行し、`volumechange` / `play` 監視や定期ポーリングによる再介入は行わない（仕様 06 §2.4）。
 6. **CDP 未接続時の安全破棄**: 入力・ナビゲーション系コマンドは CDP 未接続時に例外を投げず `onDroppedInput` を発火して終了する。X11 フォールバック（`xdotool` 等）へ戻さない（AGENTS.md §4-5）。
 7. **表示スケール・寸法のクランプ**: `displayScale` は `clampDisplayScale()`（範囲 `[50, 250]`）を通った値のみ保持し、`viewport` は `AlignedDimensions` のみを受け取る（仕様 06 AC-04、仕様 05 §2.3）。
 8. **タイマーの単一所有と固定順序クリア**: 3 タイマーは facade が start/stop し、`Clock` 抽象のみを用いる。`stop()` は `clearAllTimers()`（monitor → cdpReconnect → crashRestart）→ CDP 切断 → プロセス逆順解放の唯一経路を通る。
