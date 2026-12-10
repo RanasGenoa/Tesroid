@@ -70,16 +70,16 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 ### 2.6 User-Agent プリセット解決 & CDP オーバーライド
 - **単一軸の実効 UA 解決**: サーバー設定 `userAgent`（`globalPresetId` + `customPresets` 最大 20 件）およびお気に入り各項目の `userAgentPresetId`（`null` / 未指定はグローバル設定に従う）に基づき、対象 URL の実効プリセットを単一ルールで決定する。
   - 組み込みプリセット（読み取り専用・削除不可）: `default`（標準 Linux / Chrome、オーバーライド解除）、`windows`（Windows Chrome、`platform: "Win32"` / `Sec-CH-UA-Platform: "Windows"` / `mobile: false`）、`android`（Android モバイル Chrome、`platform: "Linux armv8l"` / `Sec-CH-UA-Platform: "Android"` / `mobile: true`）。
-  - ホスト照合は `www.` / `m.` 等のサブドメイン差異を吸収し、同一サイト（例: `tver.jp` と `*.tver.jp`、`youtube.com` と `www.youtube.com` / `m.youtube.com`）でお気に入り別 UA を優先適用する。無関係なホスト（例: `accounts.google.com`）は一致させず `globalPresetId` へフォールバックする。
+  - ホスト照合は `www.` / `m.` 等のサブドメイン差異を吸収しつつ、同一ルートドメイン配下に複数のお気に入りがある場合は登録順に依存せず **最長一致（完全ホスト一致 ＞ より長いサブドメインサフィックス一致）** を優先適用する。無関係なホスト（例: `accounts.google.com`）は一致させず `globalPresetId` へフォールバックする。
 - **CDP `Emulation.setUserAgentOverride` の適用と整合性**:
-  - 非 `default` プリセット適用時は `Emulation.setUserAgentOverride` へ `userAgent` に加えて `platform` および `userAgentMetadata`（`brands` / `fullVersionList` / `platform` / `mobile` 等）を同時送信し、`User-Agent` ヘッダーと Client Hints（`Sec-CH-UA-*` / `navigator.userAgentData`）の不整合を防ぐ。カスタムプリセットの `platform` / `userAgentMetadata` は UA 文字列から純粋関数で推論する。
-  - `default` プリセット適用時は `{ userAgent: "" }` を送出してオーバーライドを解除し、ブラウザ本来の UA へ戻す。
+  - 非 `default` プリセット適用時は `Emulation.setUserAgentOverride` へ `userAgent` と `platform` を送信し、Chromium 系 UA については `userAgentMetadata`（`brands` / `fullVersionList` / `platform` / `mobile` 等、`platformVersion` は 3 セグメント正規化）を同時送信して `User-Agent` ヘッダーと Client Hints（`Sec-CH-UA-*` / `navigator.userAgentData`）の不整合を防ぐ。非 Chromium 系カスタム UA（Safari / Firefox 等）では偽の Chrome Client Hints を付与しないよう `userAgentMetadata` を省略する。
+  - `default` プリセット適用時は `{ userAgent: "" }` を送出してオーバーライドを解除し、Chrome 本来の Linux 標準 UA へ戻す。これを常に保証するため、Chrome 起動引数へ `--user-agent=` は付与しない。
   - `Emulation.setDeviceMetricsOverride` は一切呼び出さない（AC-21 の物理ウィンドウ寸法追従不変条件を維持する）。
-- **適用タイミングとリロードループ防止**:
-  1. Chrome 起動時: 初期ホーム URL が非 `default` プリセットへ解決される場合、起動引数 `--user-agent=<ua>` を付与し、さらに CDP 初期接続時にもオーバーライドを同期適用する。
+- **適用タイミングと直列化・リロードループ防止**:
+  1. Chrome 起動時・CDP 初期接続時: Chrome は標準 UA のまま起動し、CDP 初期接続時に初期ホーム URL の実効 UA を `Emulation.setUserAgentOverride` で同期適用する。非 `default` プリセットが解決された場合は 1 回リロードして初回表示から整合した UA / Client Hints を反映する。
   2. `navigate(url)` 直前: 遷移先 URL の実効 UA を解決し、前回適用値と異なる場合は `Page.navigate` の前に `Emulation.setUserAgentOverride` を適用する。
   3. 設定保存時（`PUT /api/settings` ライブ反映）: 現在ページ URL の実効 UA が変化した場合、Chrome を再起動せずオーバーライド適用 + 現在ページリロードで即時反映する（ライブ反映失敗は設定永続化と分離する）。
-  4. ページ内リンク遷移・リダイレクト（`Page.frameNavigated`）: 遷移先ドメインで実効 UA が変化した場合、オーバーライド適用後に同一 URL での無限リロードを防ぐループガード付きで 1 回のみリロードする。
+  4. ページ内リンク遷移・リダイレクト（`Page.frameNavigated`）: すべての UA 適用・リロード判定を単一直列キューで実行し、遷移先ドメインで実効 UA が変化した場合のみオーバーライド適用後にループガード付きで 1 回のみリロードする。
 
 ---
 

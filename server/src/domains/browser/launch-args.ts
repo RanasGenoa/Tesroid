@@ -107,9 +107,6 @@ export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly str
     "--disable-gpu",
     `--disable-features=${DISABLED_CHROME_FEATURES}`,
     "--autoplay-policy=no-user-gesture-required",
-    ...(config.initialUserAgent !== undefined && config.initialUserAgent.trim().length > 0
-      ? [`--user-agent=${config.initialUserAgent.trim()}`]
-      : []),
   ];
 }
 

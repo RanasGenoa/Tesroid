@@ -63,7 +63,7 @@
 7. **表示スケール・寸法のクランプ**: `displayScale` は `clampDisplayScale()`（範囲 `[50, 250]`）を通った値のみ保持し、`viewport` は `AlignedDimensions` のみを受け取る（仕様 06 AC-04、仕様 05 §2.3）。
 8. **タイマーの単一所有と固定順序クリア**: 3 タイマーは facade が start/stop し、`Clock` 抽象のみを用いる。`stop()` は `clearAllTimers()`（monitor → cdpReconnect → crashRestart）→ CDP 切断 → プロセス逆順解放の唯一経路を通る。
 9. **PulseAudio 自己修復**: 起動前掃除（stale ソケット除去 + デーモン停止）→ 起動 → 最大 3 秒待機、無応答時は掃除・再生成を 1 度だけ再試行してから失敗とする（fail-fast は自己修復の後。仕様 06 §2.1 / AC-08）。仮想シンクは既定・音量 100%・ミュート解除を強制する。
-10. **UA 上書きと画面寸法の分離**: UA 変更は `Emulation.setUserAgentOverride`（Client Hints `userAgentMetadata` 含む）と起動時 `--user-agent=` のみで行い、`Emulation.setDeviceMetricsOverride` は絶対に呼ばない（物理ウィンドウ境界・Xvfb 配信寸法との不整合防止、仕様 06 AC-23・AC-24）。同一 UA 適用済み状態での重複リロードを抑止する。
+10. **UA 上書きと画面寸法の分離**: UA 変更は CDP `Emulation.setUserAgentOverride`（Chromium 系は Client Hints `userAgentMetadata` 含む）のみで行い、起動引数 `--user-agent=`（`default` 復帰不能の要因）および `Emulation.setDeviceMetricsOverride`（物理ウィンドウ境界・Xvfb 配信寸法との不整合要因）は絶対に呼ばない（仕様 06 AC-23・AC-24）。すべての UA 適用とリロード判定は単一直列キュー（`enqueueUserAgentSync`）経由で実行し、同一 UA 適用済み状態での重複リロードを抑止する。
 
 ## 5. 値オブジェクトと公開契約
 

@@ -694,6 +694,24 @@ describe("Integration: Auth, Setup & Settings (Spec 01, 05, 07)", () => {
       expect(afterAdd.userAgent.customPresets).toHaveLength(1);
       expect(browserFake.uaApplyCalls).toHaveLength(1);
 
+      const invalidFavUaRes = await app.inject({
+        method: "PUT",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          favorites: [
+            {
+              id: "yt",
+              title: "YouTube",
+              url: "https://www.youtube.com",
+              isHome: true,
+              userAgentPresetId: "unknown-preset-id",
+            },
+          ],
+        },
+      });
+      expect(invalidFavUaRes.statusCode).toBe(400);
+
       const delRes = await app.inject({
         method: "PUT",
         url: "/api/settings",

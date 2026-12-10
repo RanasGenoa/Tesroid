@@ -236,6 +236,19 @@ export class SettingsService implements SettingsRepository {
       }
     }
 
+    if (favorites !== undefined) {
+      for (const fav of favorites) {
+        const presetId = fav.userAgentPresetId ?? null;
+        if (presetId !== null && findUserAgentPreset(nextUserAgent, presetId) === null) {
+          throw new SettingsDomainError(
+            "INVALID_SETTINGS_UPDATE",
+            `Unknown favorite userAgentPresetId: ${presetId}`,
+            400,
+          );
+        }
+      }
+    }
+
     return this.save({
       isSetupCompleted: this.current.isSetupCompleted,
       pinHash: options.pinHash ?? this.current.pinHash,

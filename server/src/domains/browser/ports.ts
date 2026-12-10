@@ -14,7 +14,6 @@ export interface BrowserLaunchConfig {
   readonly pulseSocketPath: string;
   readonly cdpPort: number;
   readonly initialUrl: string;
-  readonly initialUserAgent?: string;
   readonly viewport: AlignedDimensions;
 }
 

@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { clampDisplayScale, resolveEffectiveUserAgent, resolveHomeUrl } from "@tesroid/shared";
+import { clampDisplayScale, resolveHomeUrl } from "@tesroid/shared";
 import type { ManagedProcess } from "../../infra/index.js";
 import type { BrowserRuntimeKernel } from "./browser-kernel.js";
 import {
@@ -232,14 +232,12 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
 
   const currentSettings = k.deps.settings.getCurrent();
   const initialUrl = resolveHomeUrl(currentSettings.favorites);
-  const initialUa = resolveEffectiveUserAgent(initialUrl, currentSettings);
   const timezone = currentSettings.timezone;
   k.setDisplayScaleValue(clampDisplayScale(currentSettings.stream.displayScale));
 
   const args = buildChromeLaunchArgs({
     ...k.deps.config,
     initialUrl,
-    initialUserAgent: initialUa.isDefault ? undefined : initialUa.userAgent,
     timezone,
     viewport: k.viewport(),
   });

@@ -61,6 +61,7 @@ export class BrowserService implements BrowserControlPort {
   private currentPageInfo: BrowserPageInfo = { url: null, title: null };
   private appliedUserAgentKey: string | null = null;
   private lastUaReloadUrl: string | null = null;
+  private uaSyncChain: Promise<void> = Promise.resolve();
   private chromeBinary: string | null = null;
 
   private started = false;
@@ -130,6 +131,14 @@ export class BrowserService implements BrowserControlPort {
       lastUaReloadUrl: () => this.lastUaReloadUrl,
       setLastUaReloadUrl: (url) => {
         this.lastUaReloadUrl = url;
+      },
+      enqueueUserAgentSync: <T>(task: () => Promise<T>): Promise<T> => {
+        const run = this.uaSyncChain.then(task, task);
+        this.uaSyncChain = run.then(
+          () => undefined,
+          () => undefined,
+        );
+        return run;
       },
       scheduleCdpReconnect: () => this.scheduleCdpReconnect(),
       clearCdpReconnectTimer: () => this.clearCdpReconnectTimer(),

@@ -178,7 +178,7 @@ flowchart LR
 
 | ファイル / ストア | 保持データ | 不変条件・障害時挙動 |
 | :--- | :--- | :--- |
-| **`settings.json`** | `isSetupCompleted`, `pinHash` (bcrypt cost 10), `timezone` (既定 `Asia/Tokyo`), `stream` (`fps`, `videoBitrate`, `audioBitrate`, `maxSize`, `preset`, `x264Preset`, `clientProfile`, `displayScale`, `targetBufferMs`, `autoSleepMinutes`, `telemetryEnabled`), `favorites` (`id`, `title`, `url`, `isHome`, 最大 100 件) | `pinHash` 以外の平文 PIN は保持しない。URL 重複を全経路で拒否。JSON 破損起動時は初期未セットアップ規定値へ安全フォールバックする |
+| **`settings.json`** | `isSetupCompleted`, `pinHash` (bcrypt cost 10), `timezone` (既定 `Asia/Tokyo`), `stream` (`fps`, `videoBitrate`, `audioBitrate`, `maxSize`, `preset`, `x264Preset`, `clientProfile`, `displayScale`, `targetBufferMs`, `autoSleepMinutes`, `telemetryEnabled`), `favorites` (`id`, `title`, `url`, `isHome`, `userAgentPresetId?`, 最大 100 件), `userAgent` (`globalPresetId`, `customPresets` 最大 20 件) | `pinHash` 以外の平文 PIN は保持しない。URL 重複を全経路で拒否。カスタム UA プリセット削除時は参照先を自動フォールバック。JSON 破損起動時は初期未セットアップ規定値へ安全フォールバックする |
 | **`lockout.json`** | `consecutiveFailures` (`0..10`), `isLocked`, `lastFailureAt` | PIN 検証失敗ごとに即時永続化。`10` 回到達時は永続化 → 全 WS へコード `1008` 送出 → `200 ms` 後 `exit 1`。起動時 `isLocked \|\| consecutiveFailures >= 10` なら即時 `exit 1` |
 | **`telemetry/*.jsonl`** | 許可種別 (`av_sync`, `buffering`, `decoder`, `pacer`, `audio`, `network`, `log`) のイベント行 | `telemetryEnabled === false` 時は I/O ゼロ。最初の有効イベント到着時に遅延作成（`session-YYYYMMDD-HHMMSS-<rand>`）。1 ファイル上限 `10 MiB`、最大 `15` セッションローテーション、直列書き込みキュー、ID サニタイズ |
 

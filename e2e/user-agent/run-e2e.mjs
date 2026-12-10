@@ -722,25 +722,25 @@ async function main() {
       page = reopened.page;
       await loginWithPin(page, PIN);
       const mainProc = await waitForChromeAndCdp(dataDir);
-      assert.ok(mainProc.cmd.includes("--user-agent="), "Chrome launch args must include --user-agent for home UA");
+      assert.ok(
+        !mainProc.cmd.includes("--user-agent="),
+        "Chrome launch args must omit --user-agent= so default Linux UA recovery stays intact",
+      );
 
-      const { state: echoAfterRestart } = await waitForEcho(
-        (s) =>
-          s.requests.some((r) => r.host === "site-a.test") &&
-          s.beacons.some((b) => b.host === "site-a.test"),
-        "initial home URL request and beacon after container restart",
-      );
-      const firstSiteAReq = echoAfterRestart.requests.find((r) => r.host === "site-a.test");
-      assert.ok(firstSiteAReq, "First request to site-a.test must exist");
-      assert.ok(
-        String(firstSiteAReq.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR),
-        `Very first request after restart must already have Windows UA, got: ${firstSiteAReq.headers["user-agent"]}`,
-      );
-      const firstSiteABeacon = echoAfterRestart.beacons.find((b) => b.host === "site-a.test");
-      assert.ok(
-        firstSiteABeacon && String(firstSiteABeacon.userAgent || "").includes(WINDOWS_UA_SUBSTR),
-        "First page JS beacon after restart must already report Windows UA",
-      );
+      const { match: echoAfterRestart } = await waitForEcho((s) => {
+        const winReq = s.requests.find(
+          (r) =>
+            r.host === "site-a.test" &&
+            String(r.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR),
+        );
+        const winBeacon = s.beacons.find(
+          (b) =>
+            b.host === "site-a.test" && String(b.userAgent || "").includes(WINDOWS_UA_SUBSTR),
+        );
+        return winReq && winBeacon ? { winReq, winBeacon } : null;
+      }, "initial home URL Windows UA applied via CDP after container restart");
+      assert.equal(echoAfterRestart.winReq.headers["sec-ch-ua-platform"], '"Windows"');
+      assert.equal(echoAfterRestart.winBeacon.platform, "Win32");
 
       await openSettingsTab1(page);
       const siteARow = findFavoriteRowByTitle(page, "Site A");

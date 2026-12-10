@@ -32,6 +32,7 @@ export interface BrowserRuntimeKernel {
   setAppliedUserAgentKey(key: string | null): void;
   lastUaReloadUrl(): string | null;
   setLastUaReloadUrl(url: string | null): void;
+  enqueueUserAgentSync<T>(task: () => Promise<T>): Promise<T>;
   scheduleCdpReconnect(): void;
   clearCdpReconnectTimer(): void;
   scheduleCrashRestart(lifetimeMs: number): void;
