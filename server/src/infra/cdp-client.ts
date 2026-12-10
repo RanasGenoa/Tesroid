@@ -1,4 +1,4 @@
-import type { AlignedDimensions, SpecialKey } from "@tesroid/shared";
+import type { AlignedDimensions, CdpUserAgentOverrideParams, SpecialKey } from "@tesroid/shared";
 import { type Clock, SystemClock, type TimerHandle } from "./clock.js";
 
 const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 5_000;
@@ -195,6 +195,18 @@ export class NodeCdpClient {
       windowId,
       bounds: { left: 0, top: 0, width: dimensions.width, height: dimensions.height },
     });
+  }
+
+  // 仕様 06 §2.6: Emulation.setUserAgentOverride で UA と Client Hints を整合適用する。
+  async setUserAgentOverride(params: CdpUserAgentOverrideParams): Promise<void> {
+    const payload: Record<string, unknown> = { userAgent: params.userAgent };
+    if (params.platform !== undefined) {
+      payload.platform = params.platform;
+    }
+    if (params.userAgentMetadata !== undefined) {
+      payload.userAgentMetadata = params.userAgentMetadata;
+    }
+    await this.command("Emulation.setUserAgentOverride", payload);
   }
 
   async evaluate<T = unknown>(expression: string): Promise<T> {

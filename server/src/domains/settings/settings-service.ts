@@ -2,11 +2,14 @@ import {
   type AppSettings,
   applyPerformancePreset,
   DEFAULT_STREAM_SETTINGS,
+  findUserAgentPreset,
   isValidTimezone,
+  reconcileUserAgentReferences,
   type SettingsUpdateInput,
   type SharedErrorCode,
   type StreamSettings,
   sanitizeStoredSettings,
+  type UserAgentSettings,
   validateFavorites,
   validateSettingsUpdate,
 } from "@tesroid/shared";
@@ -38,11 +41,19 @@ function cloneStreamSettings(stream: StreamSettings): StreamSettings {
   };
 }
 
+function cloneUserAgentSettings(userAgent: UserAgentSettings): UserAgentSettings {
+  return {
+    globalPresetId: userAgent.globalPresetId,
+    customPresets: userAgent.customPresets.map((preset) => ({ ...preset })),
+  };
+}
+
 function cloneAppSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
     stream: cloneStreamSettings(settings.stream),
     favorites: settings.favorites.map((item) => ({ ...item })),
+    userAgent: cloneUserAgentSettings(settings.userAgent),
   };
 }
 
@@ -97,9 +108,11 @@ export class SettingsService implements SettingsRepository {
       throw new SettingsDomainError("INVALID_SETTINGS_UPDATE", "Invalid IANA timezone", 400);
     }
 
+    const reconciled = reconcileUserAgentReferences(next.userAgent, favoritesResult.value);
     const snapshot = cloneAppSettings({
       ...next,
-      favorites: favoritesResult.value,
+      favorites: reconciled.favorites,
+      userAgent: reconciled.userAgent,
     });
     await this.deps.store.writeJsonAtomic(this.deps.filePath, snapshot);
     this.current = snapshot;
@@ -151,6 +164,7 @@ export class SettingsService implements SettingsRepository {
       timezone: input.timezone,
       stream: mergedStream,
       favorites: this.current.favorites,
+      userAgent: this.current.userAgent,
     });
   }
 
@@ -164,7 +178,7 @@ export class SettingsService implements SettingsRepository {
       throw mapValidationError(validated.code, validated.message);
     }
 
-    const { timezone, stream: streamPatch, favorites } = validated.value;
+    const { timezone, stream: streamPatch, favorites, userAgent: userAgentPatch } = validated.value;
     let nextStream = cloneStreamSettings(this.current.stream);
 
     if (streamPatch !== undefined) {
@@ -204,12 +218,31 @@ export class SettingsService implements SettingsRepository {
       };
     }
 
+    let nextUserAgent = cloneUserAgentSettings(this.current.userAgent);
+    if (userAgentPatch !== undefined) {
+      const customPresets = userAgentPatch.customPresets ?? nextUserAgent.customPresets;
+      if (userAgentPatch.globalPresetId !== undefined) {
+        const candidate = { globalPresetId: userAgentPatch.globalPresetId, customPresets };
+        if (findUserAgentPreset(candidate, userAgentPatch.globalPresetId) === null) {
+          throw new SettingsDomainError(
+            "INVALID_SETTINGS_UPDATE",
+            `Unknown globalPresetId: ${userAgentPatch.globalPresetId}`,
+            400,
+          );
+        }
+        nextUserAgent = candidate;
+      } else {
+        nextUserAgent = { ...nextUserAgent, customPresets };
+      }
+    }
+
     return this.save({
       isSetupCompleted: this.current.isSetupCompleted,
       pinHash: options.pinHash ?? this.current.pinHash,
       timezone: timezone ?? this.current.timezone,
       stream: nextStream,
       favorites: favorites ?? this.current.favorites,
+      userAgent: nextUserAgent,
     });
   }
 

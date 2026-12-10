@@ -1,5 +1,11 @@
 import path from "node:path";
-import type { AlignedDimensions, EncoderBackend, SpecialKey, WsCloseCode } from "@tesroid/shared";
+import type {
+  AlignedDimensions,
+  CdpUserAgentOverrideParams,
+  EncoderBackend,
+  SpecialKey,
+  WsCloseCode,
+} from "@tesroid/shared";
 import type {
   BrowserPageInfo,
   CdpClientPort,
@@ -484,6 +490,7 @@ export class FakeCdpClient implements CdpClientPort {
   forwardCount = 0;
   reloadCount = 0;
   readonly windowBounds: { left: number; top: number; width: number; height: number }[] = [];
+  readonly userAgentOverrides: CdpUserAgentOverrideParams[] = [];
   readonly evaluatedExpressions: string[] = [];
   readonly initScripts: string[] = [];
   evaluateHandler: ((expression: string) => unknown) | null = null;
@@ -557,6 +564,11 @@ export class FakeCdpClient implements CdpClientPort {
   // Spec: docs/specs/06-browser-input-cdp.md#5（AC-21）
   async setWindowBounds(dimensions: AlignedDimensions): Promise<void> {
     this.windowBounds.push({ left: 0, top: 0, width: dimensions.width, height: dimensions.height });
+  }
+
+  // Spec: docs/specs/06-browser-input-cdp.md#2.6
+  async setUserAgentOverride(params: CdpUserAgentOverrideParams): Promise<void> {
+    this.userAgentOverrides.push(params);
   }
 
   // Spec: docs/architecture.md#4.2

@@ -1,4 +1,9 @@
-import type { AlignedDimensions, SpecialKey, TouchFrame } from "@tesroid/shared";
+import type {
+  AlignedDimensions,
+  CdpUserAgentOverrideParams,
+  SpecialKey,
+  TouchFrame,
+} from "@tesroid/shared";
 import type { PowerBrowserPort } from "../power/ports.js";
 
 export interface BrowserLaunchConfig {
@@ -9,6 +14,7 @@ export interface BrowserLaunchConfig {
   readonly pulseSocketPath: string;
   readonly cdpPort: number;
   readonly initialUrl: string;
+  readonly initialUserAgent?: string;
   readonly viewport: AlignedDimensions;
 }
 
@@ -38,8 +44,10 @@ export interface CdpClientPort {
   goBack(): Promise<void>;
   goForward(): Promise<void>;
   reload(): Promise<void>;
-  // Emulation override は呼び出さず、物理ウィンドウ寸法とキャプチャ矩形の一致のみを適用する（仕様 06 §2.4 AC-21）。
+  // Emulation.setDeviceMetricsOverride は呼び出さず、物理ウィンドウ寸法とキャプチャ矩形の一致のみを適用する（仕様 06 §2.4 AC-21）。
   setWindowBounds(dimensions: AlignedDimensions): Promise<void>;
+  // 仕様 06 §2.6: User-Agent および Client Hints メタデータのオーバーライド適用。
+  setUserAgentOverride(params: CdpUserAgentOverrideParams): Promise<void>;
   evaluate<T = unknown>(expression: string): Promise<T>;
   setPageInitScript(source: string): Promise<void>;
   // 接続ごとに 1 回登録する。null で解除（仕様 06 §2.4 の即時同期）。
@@ -54,6 +62,7 @@ export interface BrowserControlPort extends PowerBrowserPort {
   reload(): Promise<void>;
   toggleFullscreen(): Promise<void>;
   setDisplayScale(scale: number): Promise<void>;
+  applyUserAgentSettings(): Promise<void>;
   resizeViewport(dimensions: AlignedDimensions): Promise<void>;
   getCurrentViewport(): AlignedDimensions;
   injectTouch(frame: TouchFrame): Promise<void>;

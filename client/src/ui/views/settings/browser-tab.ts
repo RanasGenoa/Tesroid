@@ -1,4 +1,4 @@
-import { DEFAULT_FAVORITES, isAllowedHttpUrl } from "@tesroid/shared";
+import { DEFAULT_FAVORITES, DEFAULT_USER_AGENT_SETTINGS, isAllowedHttpUrl } from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
@@ -9,14 +9,28 @@ import {
   renderFavoriteEditRow,
   renderFavoriteRow,
 } from "./favorites-section.js";
+import {
+  buildUserAgentPickerOptions,
+  GLOBAL_FOLLOW_PICKER_VALUE,
+  getUserAgentPresetLabel,
+  renderUserAgentSection,
+} from "./user-agent-section.js";
 
 export interface BrowserTabState {
   directUrlDraft: string;
   newFavTitleDraft: string;
   newFavUrlDraft: string;
+  newFavUaPresetId: string | null;
   editingFavId: string | null;
   editingFavTitle: string;
   editingFavUrl: string;
+  editingFavUaPresetId: string | null;
+  uaManagerExpanded: boolean;
+  newPresetNameDraft: string;
+  newPresetUaDraft: string;
+  editingPresetId: string | null;
+  editingPresetName: string;
+  editingPresetUa: string;
   error: string | null;
   resetPresetsArmedUntilMs: number | null;
 }
@@ -26,9 +40,17 @@ export function createBrowserTabState(): BrowserTabState {
     directUrlDraft: "",
     newFavTitleDraft: "",
     newFavUrlDraft: "",
+    newFavUaPresetId: null,
     editingFavId: null,
     editingFavTitle: "",
     editingFavUrl: "",
+    editingFavUaPresetId: null,
+    uaManagerExpanded: false,
+    newPresetNameDraft: "",
+    newPresetUaDraft: "",
+    editingPresetId: null,
+    editingPresetName: "",
+    editingPresetUa: "",
     error: null,
     resetPresetsArmedUntilMs: null,
   };
@@ -38,9 +60,17 @@ export function resetBrowserTabState(tab: BrowserTabState): void {
   tab.directUrlDraft = "";
   tab.newFavTitleDraft = "";
   tab.newFavUrlDraft = "";
+  tab.newFavUaPresetId = null;
   tab.editingFavId = null;
   tab.editingFavTitle = "";
   tab.editingFavUrl = "";
+  tab.editingFavUaPresetId = null;
+  tab.uaManagerExpanded = false;
+  tab.newPresetNameDraft = "";
+  tab.newPresetUaDraft = "";
+  tab.editingPresetId = null;
+  tab.editingPresetName = "";
+  tab.editingPresetUa = "";
   tab.error = null;
   tab.resetPresetsArmedUntilMs = null;
 }
@@ -67,6 +97,7 @@ export function renderBrowserTab(
     attrs: { "data-testid": "settings-tab-browser" },
   });
   const favorites = state.settings?.favorites ?? [];
+  const uaSettings = state.settings?.userAgent ?? DEFAULT_USER_AGENT_SETTINGS;
   const isStandby = state.role === "SECONDARY_STANDBY";
 
   if (tab.error !== null) {
@@ -119,6 +150,8 @@ export function renderBrowserTab(
     ]),
   );
 
+  root.appendChild(renderUserAgentSection(doc, state, ctx, tab));
+
   const addTitleInput = el(doc, "input", {
     className: "form-input form-input--compact",
     attrs: {
@@ -145,6 +178,33 @@ export function renderBrowserTab(
     tab.newFavUrlDraft = addUrlInput.value;
   });
 
+  const addUaPickerBtn = el(doc, "button", {
+    className: "form-picker",
+    text: getUserAgentPresetLabel(uaSettings, tab.newFavUaPresetId, true),
+    attrs: {
+      type: "button",
+      "data-testid": "settings-fav-add-ua-picker",
+    },
+  });
+  addUaPickerBtn.disabled = state.settings === null;
+  addUaPickerBtn.addEventListener("click", () => {
+    void ctx
+      .openOptionPicker(
+        doc,
+        "settings-fav-add-ua",
+        "新規お気に入りの User-Agent",
+        buildUserAgentPickerOptions(uaSettings, true),
+        tab.newFavUaPresetId ?? GLOBAL_FOLLOW_PICKER_VALUE,
+      )
+      .then((selected) => {
+        if (selected === null) {
+          return;
+        }
+        tab.newFavUaPresetId = selected === GLOBAL_FOLLOW_PICKER_VALUE ? null : selected;
+        ctx.rerender();
+      });
+  });
+
   const listWrap = el(doc, "div", {
     className: "fav-manage-list",
     attrs: { "data-testid": "settings-favorites-list" },
@@ -156,9 +216,11 @@ export function renderBrowserTab(
       continue;
     }
     if (tab.editingFavId === fav.id) {
-      listWrap.appendChild(renderFavoriteEditRow(doc, ctx, tab, favorites, fav));
+      listWrap.appendChild(renderFavoriteEditRow(doc, ctx, tab, favorites, fav, uaSettings));
     } else {
-      listWrap.appendChild(renderFavoriteRow(doc, ctx, tab, favorites, fav, index, isStandby));
+      listWrap.appendChild(
+        renderFavoriteRow(doc, ctx, tab, favorites, fav, index, isStandby, uaSettings),
+      );
     }
   }
 
@@ -185,6 +247,7 @@ export function renderBrowserTab(
                 favorites,
                 latestHud.currentTitle?.trim() || latestHud.currentUrl || "",
                 latestHud.currentUrl ?? "",
+                null,
               );
             },
             {
@@ -213,7 +276,14 @@ export function renderBrowserTab(
           doc,
           "追加",
           () => {
-            void handleAddFavorite(ctx, tab, favorites, tab.newFavTitleDraft, tab.newFavUrlDraft);
+            void handleAddFavorite(
+              ctx,
+              tab,
+              favorites,
+              tab.newFavTitleDraft,
+              tab.newFavUrlDraft,
+              tab.newFavUaPresetId,
+            );
           },
           {
             className: "btn btn--primary btn--sm",
@@ -221,6 +291,10 @@ export function renderBrowserTab(
             attrs: { "data-action": "settings-fav-add-manual" },
           },
         ),
+      ]),
+      el(doc, "div", { className: "settings-fav-ua-row" }, [
+        el(doc, "span", { className: "form-label", text: "UA:" }),
+        addUaPickerBtn,
       ]),
       listWrap,
     ]),

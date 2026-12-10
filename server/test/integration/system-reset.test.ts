@@ -78,6 +78,7 @@ function createTrackingSubsystems() {
     reload: notUsed,
     toggleFullscreen: notUsed,
     setDisplayScale: async () => {},
+    applyUserAgentSettings: async () => {},
     resizeViewport: async () => {},
     getCurrentViewport: () => ({ width: 1280, height: 720 }),
     injectTouch: notUsed,

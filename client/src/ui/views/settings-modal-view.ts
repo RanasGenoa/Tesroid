@@ -15,7 +15,7 @@ import {
   type SettingsPollingClock,
   type SettingsPollingTimerHandle,
 } from "./settings/clock.js";
-import type { GeneralTabContext, SettingsTabContext } from "./settings/context.js";
+import type { SettingsTabContext } from "./settings/context.js";
 import { createDraftFromState, type GeneralDraft } from "./settings/draft.js";
 import {
   createGeneralTabState,
@@ -227,9 +227,6 @@ export class SettingsModalView {
         this.forceRerender = true;
         this.render(this.store.getState());
       },
-    };
-    const generalTabContext: GeneralTabContext = {
-      ...tabContext,
       openOptionPicker: <T extends PickerValue>(
         doc: Document,
         testid: string,
@@ -255,7 +252,7 @@ export class SettingsModalView {
             doc,
             state,
             this.generalDraft,
-            generalTabContext,
+            tabContext,
             this.generalTabState,
             (draft) => this.handleChangePin(draft),
             () => this.store.openModal({ kind: "factory_reset_confirm" }),
@@ -279,7 +276,8 @@ export class SettingsModalView {
     const base = `${activeTab}|${state.role ?? ""}|${state.errorBanner ?? ""}`;
     if (activeTab === "browser") {
       const favs = state.settings?.favorites ?? null;
-      return `${base}|${JSON.stringify(favs)}`;
+      const ua = state.settings?.userAgent ?? null;
+      return `${base}|${JSON.stringify(favs)}|${JSON.stringify(ua)}`;
     }
     if (activeTab === "general") {
       const enc = state.health?.encoder;

@@ -1,0 +1,8 @@
+{
+  "OverrideSecurityRestrictionsOnInsecureOrigin": [
+    "http://site-a.test",
+    "http://www.site-a.test",
+    "http://play.site-a.test",
+    "http://site-b.test"
+  ]
+}

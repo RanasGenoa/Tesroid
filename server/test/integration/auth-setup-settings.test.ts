@@ -50,9 +50,11 @@ function createBoundaryBrowserFake(options?: { failScale?: boolean }): {
   port: BrowserControlPort;
   scaleCalls: number[];
   viewportCalls: AlignedDimensions[];
+  uaApplyCalls: number[];
 } {
   const scaleCalls: number[] = [];
   const viewportCalls: AlignedDimensions[] = [];
+  const uaApplyCalls: number[] = [];
   let currentViewport: AlignedDimensions = { width: 1_280, height: 720 };
   const notUsed = (): never => {
     throw new Error("UNEXPECTED_CALL");
@@ -60,6 +62,7 @@ function createBoundaryBrowserFake(options?: { failScale?: boolean }): {
   return {
     scaleCalls,
     viewportCalls,
+    uaApplyCalls,
     port: {
       start: notUsed,
       stop: async () => {},
@@ -78,6 +81,9 @@ function createBoundaryBrowserFake(options?: { failScale?: boolean }): {
         if (options?.failScale) {
           throw new Error("Browser scale apply failed");
         }
+      },
+      applyUserAgentSettings: async () => {
+        uaApplyCalls.push(1);
       },
       resizeViewport: async (dimensions: AlignedDimensions) => {
         currentViewport = dimensions;
@@ -644,6 +650,65 @@ describe("Integration: Auth, Setup & Settings (Spec 01, 05, 07)", () => {
       // Spec 05 §2.3: maxSize 更新はクライアントリサイズを待たず仮想ブラウザ寸法へ即反映される。
       expect(browserFake.viewportCalls).toEqual([{ width: 960, height: 540 }]);
       expect(encoderFake.applyCalls).toEqual([]);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+
+  it("Spec 06 AC-24: persists userAgent presets via PUT /api/settings, reconciles deleted preset references, and triggers live UA apply", async () => {
+    const dataDir = await makeTempDataDir();
+    const browserFake = createBoundaryBrowserFake();
+    const container = createAppContainer(makeEnv(dataDir), {
+      clock: new FakeClock(1_700_000_000_000),
+      browser: browserFake.port,
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      await app.inject({ method: "POST", url: "/api/setup", payload: { pin: "1234" } });
+      const loginRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        payload: { pin: "1234" },
+      });
+      const token = (loginRes.json() as { token: string }).token;
+
+      const addRes = await app.inject({
+        method: "PUT",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          userAgent: {
+            globalPresetId: "my-custom",
+            customPresets: [
+              { id: "my-custom", name: "My Custom", userAgent: "Mozilla/5.0 Custom" },
+            ],
+          },
+        },
+      });
+      expect(addRes.statusCode).toBe(200);
+      const afterAdd = addRes.json() as PublicAppSettings;
+      expect(afterAdd.userAgent.globalPresetId).toBe("my-custom");
+      expect(afterAdd.userAgent.customPresets).toHaveLength(1);
+      expect(browserFake.uaApplyCalls).toHaveLength(1);
+
+      const delRes = await app.inject({
+        method: "PUT",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          userAgent: {
+            customPresets: [],
+          },
+        },
+      });
+      expect(delRes.statusCode).toBe(200);
+      const afterDel = delRes.json() as PublicAppSettings;
+      expect(afterDel.userAgent.globalPresetId).toBe("default");
+      expect(afterDel.userAgent.customPresets).toEqual([]);
+      expect(browserFake.uaApplyCalls).toHaveLength(2);
     } finally {
       await app.close();
       await container.dispose();

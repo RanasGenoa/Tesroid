@@ -1,4 +1,5 @@
 import type { SharedErrorCode, VideoPerformancePreset, X264Preset } from "../types/index.js";
+import type { UserAgentSettings, UserAgentSettingsUpdateInput } from "./user-agent.js";
 
 export const CLIENT_PROFILE_NAMES = ["standard", "lightweight", "custom"] as const;
 
@@ -65,6 +66,7 @@ export interface FavoriteItem {
   readonly title: string;
   readonly url: string;
   readonly isHome: boolean;
+  readonly userAgentPresetId?: string | null;
 }
 
 export interface AppSettings {
@@ -73,6 +75,7 @@ export interface AppSettings {
   readonly timezone: string;
   readonly stream: StreamSettings;
   readonly favorites: readonly FavoriteItem[];
+  readonly userAgent: UserAgentSettings;
 }
 
 export type PublicAppSettings = Omit<AppSettings, "pinHash">;
@@ -96,6 +99,7 @@ export interface SettingsUpdateInput {
     };
   };
   readonly favorites?: readonly FavoriteItem[];
+  readonly userAgent?: UserAgentSettingsUpdateInput;
 }
 
 export type SettingsValidationResult<T> =

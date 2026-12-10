@@ -1,0 +1,46 @@
+services:
+  echo:
+    image: node:22-slim
+    command: ["node", "/app/echo-server.mjs"]
+    volumes:
+      - "./echo-server.mjs:/app/echo-server.mjs:ro"
+    ports:
+      - "127.0.0.1:${E2E_ECHO_PORT:-18081}:80"
+    networks:
+      e2e-net:
+        aliases:
+          - site-a.test
+          - www.site-a.test
+          - play.site-a.test
+          - site-b.test
+
+  tesroid:
+    image: tesroid-e2e:ua-presets
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        INSTALL_CHROME: "true"
+    platform: linux/amd64
+    init: true
+    shm_size: "1g"
+    ports:
+      - "127.0.0.1:${E2E_TESROID_PORT:-18080}:8080"
+    volumes:
+      - "${E2E_DATA_DIR}:/data"
+      - "./chrome-e2e-origins.json:/etc/opt/chrome/policies/managed/e2e-origins.json:ro"
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      DISPLAY: ":99"
+      LOCALE: "ja-JP"
+      TZ: "Asia/Tokyo"
+      ENCODER_MODE: "software"
+    depends_on:
+      - echo
+    networks:
+      - e2e-net
+
+networks:
+  e2e-net:
+    driver: bridge

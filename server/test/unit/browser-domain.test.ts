@@ -559,7 +559,7 @@ describe("server/domains/browser (Spec 06)", () => {
         viewport: { width: 1280, height: 720 },
       },
     });
-    return { service, processRunner, cdp, clock, dropped, userDataDir };
+    return { service, settings, processRunner, cdp, clock, dropped, userDataDir };
   }
 
   describe("Spec 06 AC-17 即死時即時再起動と通常クラッシュ時バックオフ", () => {
@@ -1563,6 +1563,64 @@ describe("server/domains/browser (Spec 06)", () => {
 
       await browser.stop();
       power.dispose();
+    });
+  });
+
+  describe("Spec 06 AC-23 起動時およびナビゲーション時の User-Agent 適用", () => {
+    it("遷移先のホストに応じて CDP オーバーライドと標準復帰を切り替える", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+
+      const tverFav = h.settings.getCurrent().favorites.find((f) => f.id === "tver");
+      const ytFav = h.settings.getCurrent().favorites.find((f) => f.id === "youtube");
+      expect(tverFav).toBeDefined();
+      expect(ytFav).toBeDefined();
+
+      await h.service.navigate(tverFav?.url ?? "");
+      expect(h.cdp.userAgentOverrides.at(-1)?.userAgent.length).toBeGreaterThan(0);
+
+      await h.service.navigate(ytFav?.url ?? "");
+      expect(h.cdp.userAgentOverrides.at(-1)?.userAgent).toBe("");
+
+      await h.service.stop();
+    });
+  });
+
+  describe("Spec 06 AC-24 UA 設定ライブ反映とクロスドメイン遷移同期", () => {
+    it("UA 設定変更のライブ適用でページを再読み込みし、クロスドメイン遷移でも同一 URL の無限リロードを防ぐ", async () => {
+      const h = await createCrashRestartHarness();
+      await h.service.start();
+
+      const tverFav = h.settings.getCurrent().favorites.find((f) => f.id === "tver");
+      expect(tverFav).toBeDefined();
+
+      const reloadsBefore = h.cdp.reloadCount;
+      await h.settings.updateSettings(
+        {
+          userAgent: {
+            globalPresetId: "custom-a",
+            customPresets: [{ id: "custom-a", name: "Custom A", userAgent: "AgentA/1.0" }],
+          },
+        },
+        { backend: "vaapi" },
+      );
+      await h.service.applyUserAgentSettings();
+      expect(h.cdp.userAgentOverrides.at(-1)?.userAgent).toBe("AgentA/1.0");
+      expect(h.cdp.reloadCount).toBe(reloadsBefore + 1);
+
+      const reloadsBeforeCross = h.cdp.reloadCount;
+      h.cdp.pageInfo = { url: tverFav?.url ?? "", title: "TVer" };
+      h.cdp.emitPageEvent("frameNavigated");
+      await vi.waitFor(() => {
+        expect(h.cdp.reloadCount).toBe(reloadsBeforeCross + 1);
+      });
+      expect(h.cdp.userAgentOverrides.at(-1)?.userAgent).not.toBe("AgentA/1.0");
+
+      h.cdp.emitPageEvent("frameNavigated");
+      await Promise.resolve();
+      expect(h.cdp.reloadCount).toBe(reloadsBeforeCross + 1);
+
+      await h.service.stop();
     });
   });
 });

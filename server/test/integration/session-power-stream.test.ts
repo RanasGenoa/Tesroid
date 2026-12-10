@@ -97,6 +97,7 @@ function createPhase3BrowserFake() {
     reload: async () => {},
     toggleFullscreen: async () => {},
     setDisplayScale: async () => {},
+    applyUserAgentSettings: async () => {},
     resizeViewport: async (dimensions) => {
       resizeCalls.push(dimensions);
     },

@@ -499,3 +499,118 @@ describe("仕様 07 AC-16 設定コンソールの固定ヘッダー高密度構
     h.dispose();
   });
 });
+
+describe("仕様 07 AC-19 グローバル User-Agent 選択とカスタムプリセット管理", () => {
+  it("表示名ピッカーでグローバル UA を即時保存でき、折りたたみ管理パネルからカスタムプリセットを追加・編集・削除できる", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "browser" });
+    await Promise.resolve();
+
+    const globalPicker = h.settingsModalRoot.querySelector('[data-testid="settings-global-ua"]');
+    expect(globalPicker?.textContent).toBe("標準 (Linux / Chrome)");
+
+    globalPicker?.click();
+    const pickerRows =
+      h.doc.body
+        .querySelector('[data-testid="picker-settings-global-ua"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    expect(pickerRows.map((r) => r.textContent)).toEqual([
+      "標準 (Linux / Chrome)",
+      "Windows (Chrome)",
+      "Android (モバイル Chrome)",
+    ]);
+
+    pickerRows.find((r) => r.getAttribute("data-option-value") === "windows")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.rest.updatePatches.at(-1)).toEqual({ userAgent: { globalPresetId: "windows" } });
+    expect(h.store.getState().settings?.userAgent.globalPresetId).toBe("windows");
+
+    // プリセット管理パネルを開いてカスタムプリセットを追加・編集・削除
+    expect(h.settingsModalRoot.querySelector('[data-testid="ua-preset-manager"]')).toBeNull();
+    h.settingsModalRoot.querySelector('[data-action="ua-manager-toggle"]')?.click();
+    expect(h.settingsModalRoot.querySelector('[data-testid="ua-preset-manager"]')).not.toBeNull();
+    // 内蔵プリセットには編集・削除ボタンが無い
+    const defaultRow = h.settingsModalRoot.querySelector('[data-testid="ua-preset-row-default"]');
+    expect(defaultRow?.querySelector('[data-action="ua-preset-delete"]')).toBeNull();
+
+    const addName = h.settingsModalRoot.querySelector('[data-testid="ua-preset-add-name"]');
+    const addVal = h.settingsModalRoot.querySelector('[data-testid="ua-preset-add-value"]');
+    if (addName && addVal) {
+      addName.value = "My Tablet";
+      addName.dispatchEvent(new MockEvent("input"));
+      addVal.value = "TabletAgent/2.0";
+      addVal.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="ua-preset-add"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    const added = h.store.getState().settings?.userAgent.customPresets[0];
+    expect(added?.name).toBe("My Tablet");
+    expect(added?.userAgent).toBe("TabletAgent/2.0");
+
+    // 編集
+    h.settingsModalRoot.querySelector('[data-action="ua-preset-edit"]')?.click();
+    const editName = h.settingsModalRoot.querySelector('[data-testid="ua-preset-edit-name"]');
+    if (editName) {
+      editName.value = "My Tablet Pro";
+      editName.dispatchEvent(new MockEvent("input"));
+    }
+    h.settingsModalRoot.querySelector('[data-action="ua-preset-edit-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.store.getState().settings?.userAgent.customPresets[0]?.name).toBe("My Tablet Pro");
+
+    // 削除
+    h.settingsModalRoot.querySelector('[data-action="ua-preset-delete"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+    expect(h.store.getState().settings?.userAgent.customPresets).toEqual([]);
+
+    h.dispose();
+  });
+});
+
+describe("仕様 07 AC-20 お気に入り別 User-Agent 選択とバッジ表示", () => {
+  it("TVer 行に既定 UA バッジが表示され、お気に入り編集からタッチ専用ピッカーでサイト別 UA を変更・解除できる", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "browser" });
+    await Promise.resolve();
+
+    const tverRow = h.settingsModalRoot.querySelector('[data-testid="favorite-row-tver"]');
+    expect(tverRow?.textContent).toContain("UA: Windows (Chrome)");
+
+    const ytRow = h.settingsModalRoot.querySelector('[data-testid="favorite-row-youtube"]');
+    expect(ytRow?.textContent).not.toContain("UA:");
+
+    // YouTube の編集を開き、タッチ専用ピッカーで Android プリセットを選択して保存
+    ytRow?.querySelector('[data-action="fav-edit"]')?.click();
+    const editUaBtn = h.settingsModalRoot.querySelector('[data-testid="fav-edit-ua-picker"]');
+    expect(editUaBtn?.textContent).toBe("グローバル設定を使用");
+
+    editUaBtn?.click();
+    const rows =
+      h.doc.body
+        .querySelector('[data-testid="picker-fav-edit-ua"]')
+        ?.querySelectorAll(".picker-option") ?? [];
+    expect(rows[0]?.textContent).toBe("グローバル設定を使用");
+    rows.find((r) => r.getAttribute("data-option-value") === "android")?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    h.settingsModalRoot.querySelector('[data-action="fav-edit-save"]')?.click();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    const updatedYt = h.store.getState().settings?.favorites.find((f) => f.id === "youtube");
+    expect(updatedYt?.userAgentPresetId).toBe("android");
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="favorite-row-youtube"]')?.textContent,
+    ).toContain("UA: Android (モバイル Chrome)");
+
+    h.dispose();
+  });
+});

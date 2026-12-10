@@ -14,6 +14,7 @@ import type {
   SetupQualityChoice,
   SetupServerPreset,
 } from "./schema.js";
+import { validateUserAgentSettingsUpdate } from "./user-agent.js";
 import { isRecord } from "./validation-helpers.js";
 import { isValidPin, isValidTimezone } from "./validation-scalars.js";
 import { validateStreamUpdate } from "./validation-stream-update.js";
@@ -163,6 +164,7 @@ export function validateSettingsUpdate(
     timezone?: string;
     stream?: SettingsUpdateInput["stream"];
     favorites?: SettingsUpdateInput["favorites"];
+    userAgent?: SettingsUpdateInput["userAgent"];
   } = {};
 
   if (input.pin !== undefined) {
@@ -213,6 +215,14 @@ export function validateSettingsUpdate(
       return favoritesResult;
     }
     out.favorites = favoritesResult.value;
+  }
+
+  if (input.userAgent !== undefined) {
+    const userAgentResult = validateUserAgentSettingsUpdate(input.userAgent);
+    if (!userAgentResult.ok) {
+      return userAgentResult;
+    }
+    out.userAgent = userAgentResult.value;
   }
 
   return { ok: true, value: out };

@@ -15,7 +15,8 @@ export type SharedErrorCode =
   | "FAVORITES_LIMIT_EXCEEDED"
   | "INVALID_URL_SCHEME"
   | "INVALID_DIMENSIONS"
-  | "INVALID_BITRATE";
+  | "INVALID_BITRATE"
+  | "INVALID_USER_AGENT";
 
 export type ProtocolErrorCode = Extract<
   SharedErrorCode,

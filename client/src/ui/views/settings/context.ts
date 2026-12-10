@@ -9,9 +9,6 @@ export interface SettingsTabContext {
   readonly store: AppStore;
   readonly clock: SettingsPollingClock;
   rerender(): void;
-}
-
-export interface GeneralTabContext extends SettingsTabContext {
   openOptionPicker<T extends PickerValue>(
     doc: Document,
     testid: string,
@@ -21,3 +18,5 @@ export interface GeneralTabContext extends SettingsTabContext {
   ): Promise<T | null>;
   savePatch(patch: SettingsUpdateInput, successMessage?: string): Promise<boolean>;
 }
+
+export type GeneralTabContext = SettingsTabContext;

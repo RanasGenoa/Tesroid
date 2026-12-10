@@ -19,6 +19,7 @@
 | V0.X 残留データ検知 | `detectLegacyData` / `LegacyDataStatus` | `settings.json` 未存在かつ `config.json` または `browser-profile` が存在する V0.X アップグレード直後の非互換残留状態 | `oldConfig`, `v1Migration` |
 | 保存データ完全リセット | `wipeTesroidDataDirectory` / `FACTORY_RESET_DATA_ENTRIES` | `DATA_DIR` 直下の Tesroid 管理ホワイトリスト 6 項目のみを削除し、コンテナ再起動でオンボードガイドへ戻す操作 | `cleanAll`, `rmDataDir` |
 | 認証ロックアウト | `LockoutManager` / `AuthLockoutStatus` | 連続 10 回の PIN 照合失敗でサービスを強制停止し、`lockout.json` 削除まで起動を拒否する保護機構 | `ban`, `rateLimit` |
+| User-Agent プリセット管理 | `UserAgentSettings` / `CustomUserAgentPreset` / `reconcileUserAgentReferences` | グローバル UA プリセット ID・カスタムプリセット一覧（最大 20 件）・お気に入り別 `userAgentPresetId` の単一軸モデルと、削除時の参照整合（仕様 07 §2.3・§2.4） | `siteUaMap`, `uaOverride` |
 
 ## 3. ドメインイベントとコマンド
 
@@ -50,6 +51,7 @@
   2. `legacyDataDetected = true` の待機モードでは Chrome・エンコーダ・テレメトリを起動せず、`POST /api/setup` は HTTP `409` で拒否する。
   3. 完全削除の対象は `shared/src/types/session.ts` の `FACTORY_RESET_DATA_ENTRIES`（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）に厳格限定し、`DATA_DIR` マウントポイント自体およびユーザーの任意ファイルは絶対に削除しない。
   4. `NodeDataDirectoryStore` は単一パスセグメント検証および `path.dirname` 照合によりパストラバーサルを構造的に拒否する。
+  5. `userAgent` 設定はビルトイン 3 種（`default` / `windows` / `android`、読取専用）＋カスタム最大 20 件で管理し、カスタムプリセット削除または無効 ID 検出時は `reconcileUserAgentReferences` により `globalPresetId` を `default` へ、該当お気に入りの `userAgentPresetId` を `null`（グローバルに従う）へ自動修復する。旧 `settings.json`（`userAgent` 未定義）読み込み時は既存の `favorites` を上書きせず `userAgent` のみ既定値で補完する。
 - 状態変更経路: `SettingsService` / `SystemResetHandlers` 経由のみ。
 
 ## 5. 値オブジェクトと公開契約
@@ -59,6 +61,7 @@
 | `LegacyDataStatus` | `legacyDataDetected`, `legacyPinRequired`, `legacyPinHash` | すべて `readonly`。起動時スナップショットとして不変 |
 | `FACTORY_RESET_DATA_ENTRIES` | 固定 6 エントリ配列 | `shared/src/types/session.ts` の `as const` 単一正典 |
 | `SystemResetResponse` | `ok`, `restarting` | `readonly` DTO |
+| `UserAgentSettings` / `ResolvedUserAgent` | `globalPresetId`, `customPresets`, `userAgent`, `userAgentMetadata` | `shared/src/settings/user-agent.ts`・`user-agent-resolver.ts` の純粋解決モデル。URL ホスト一致（`www.` / `play.` 等のサブドメイン吸収）でお気に入り別 UA を解決 |
 
 - 他コンテキストへ公開する DTO / イベント / Port:
   - `shared/src/types/session.ts`: `SystemStatusResponse`（`legacyDataDetected`, `legacyPinRequired`）、`SystemResetResponse`、`FACTORY_RESET_DATA_ENTRIES`
