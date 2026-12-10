@@ -81,6 +81,11 @@ interface SyntheticDomHarness {
     screen: { width: number; height: number; availWidth: number; availHeight: number };
   };
   readonly windowEvents: string[];
+  readonly windowEventDetails: {
+    readonly type: string;
+    readonly bubbles: boolean;
+    readonly composed: boolean;
+  }[];
   readonly docObj: {
     readyState: string;
     cookie: string;
@@ -335,6 +340,11 @@ function createSyntheticDomHarness(options?: {
   });
 
   const windowEvents: string[] = [];
+  const windowEventDetails: {
+    readonly type: string;
+    readonly bubbles: boolean;
+    readonly composed: boolean;
+  }[] = [];
   const windowObj = {
     innerWidth: 1184,
     innerHeight: 848,
@@ -345,7 +355,14 @@ function createSyntheticDomHarness(options?: {
       availHeight: 1080,
     },
     dispatchEvent(evt: unknown): boolean {
-      windowEvents.push((evt as { type?: string }).type ?? "");
+      const eventObj = evt as { type?: string; bubbles?: boolean; composed?: boolean };
+      const type = eventObj.type ?? "";
+      windowEvents.push(type);
+      windowEventDetails.push({
+        type,
+        bubbles: Boolean(eventObj.bubbles),
+        composed: Boolean(eventObj.composed),
+      });
       return true;
     },
   };
@@ -395,6 +412,7 @@ function createSyntheticDomHarness(options?: {
     passthroughCalls,
     dispatchedEvents,
     windowEvents,
+    windowEventDetails,
     triggerDocumentEvent: (eventName: string, evt?: unknown) => {
       emitLocal(eventName, evt);
     },
@@ -1058,15 +1076,15 @@ describe("server/domains/browser (Spec 06)", () => {
       expect(harness.playerElement.classList.has("tesroid-vfs-target")).toBe(false);
     });
   });
-  describe("Spec 06 AC-20 レイアウト再フロー通知", () => {
+  describe("Spec 06 AC-20 レイアウト再フロー通知とイベント伝播", () => {
     it("仮想フルスクリーンの進入/解除とズーム再適用で window resize と W3C 準拠でバブリングする fullscreenchange が発火し webkitFullscreenElement も同期する", () => {
       const harness = createSyntheticDomHarness();
       vm.runInContext(buildVirtualFullscreenScript(), harness.context);
       vm.runInContext(buildDisplayScaleScript(150), harness.context);
 
       const resizeCount = (): number => harness.windowEvents.filter((t) => t === "resize").length;
-      const fsChangeCount = (): number =>
-        harness.windowEvents.filter((t) => t === "fullscreenchange").length;
+      const fsChangeEvents = () =>
+        harness.windowEventDetails.filter((e) => e.type === "fullscreenchange");
       const docWithWebkit = harness.docObj as {
         exitFullscreen?(): Promise<void>;
         webkitFullscreenElement?: unknown;
@@ -1082,7 +1100,9 @@ describe("server/domains/browser (Spec 06)", () => {
       // 接続済みターゲット要素から発火し、element -> document -> window へバブリングすること。
       expect(harness.playerElement.dispatchedEvents).toEqual(["fullscreenchange"]);
       expect(harness.dispatchedEvents).toContain("fullscreenchange");
-      expect(fsChangeCount()).toBe(1);
+      expect(fsChangeEvents()).toEqual([
+        { type: "fullscreenchange", bubbles: true, composed: true },
+      ]);
       expect(docWithWebkit.webkitFullscreenElement).toBe(harness.playerElement);
       expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true]);
 
@@ -1092,7 +1112,12 @@ describe("server/domains/browser (Spec 06)", () => {
         "fullscreenchange",
         "fullscreenchange",
       ]);
-      expect(fsChangeCount()).toBe(2);
+      expect(fsChangeEvents()).toHaveLength(2);
+      expect(fsChangeEvents().at(-1)).toEqual({
+        type: "fullscreenchange",
+        bubbles: true,
+        composed: true,
+      });
       expect(docWithWebkit.webkitFullscreenElement).toBeNull();
       expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true, false]);
 
@@ -1100,9 +1125,19 @@ describe("server/domains/browser (Spec 06)", () => {
       harness.playerElement.isConnected = false;
       void target.requestFullscreen?.();
       expect(harness.playerElement.dispatchedEvents).toHaveLength(2);
-      expect(fsChangeCount()).toBe(3);
+      expect(fsChangeEvents()).toHaveLength(3);
+      expect(fsChangeEvents().at(-1)).toEqual({
+        type: "fullscreenchange",
+        bubbles: true,
+        composed: true,
+      });
       void docWithWebkit.exitFullscreen?.();
-      expect(fsChangeCount()).toBe(4);
+      expect(fsChangeEvents()).toHaveLength(4);
+      expect(fsChangeEvents().at(-1)).toEqual({
+        type: "fullscreenchange",
+        bubbles: true,
+        composed: true,
+      });
     });
   });
   describe("Spec 06 AC-02 タッチ注入と切断時安全破棄", () => {
