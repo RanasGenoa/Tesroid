@@ -1277,9 +1277,9 @@ describe("server/domains/browser (Spec 06)", () => {
       });
     });
   });
-  describe("Spec 06 AC-04 ズーム既定・Web フルスクリーン・音量固定", () => {
-    it("AC-04: clamps displayScale [50, 250]% (default 100%), enforces virtual Web fullscreen & 100% volume lock, and pauses 3s URL monitoring during freeze", async () => {
-      // 1) Virtual fullscreen, zoom clamping, screen dims, YouTube cookies, volume lock.
+  describe("Spec 06 AC-04 ズーム既定・Web フルスクリーン・初期音量 1 回適用", () => {
+    it("AC-04: clamps displayScale [50, 250]% (default 100%), enforces virtual Web fullscreen, sets max volume once at start without ongoing intervention, and pauses 3s URL monitoring during freeze", async () => {
+      // 1) Virtual fullscreen, zoom clamping, screen dims, YouTube cookies, one-shot initial volume.
       const ytHarness = createSyntheticDomHarness({ hostname: "www.youtube.com" });
       vm.runInContext(buildCombinedPageInitScript({ displayScale: 400 }), ytHarness.context);
       expect(ytHarness.docObj.documentElement.style.zoom).toBe("2.5");
@@ -1304,7 +1304,7 @@ describe("server/domains/browser (Spec 06)", () => {
       expect(ytHarness.docObj.fullscreenElement).toBeNull();
       expect(ytHarness.docObj.documentElement.style.zoom).toBe("1.5");
 
-      // Volume lock enforced initially, on volumechange, and on 2s interval.
+      // セッション開始時に 1 回だけ音量最大化を適用し、以降は監視・再介入しない。
       expect(ytHarness.videoElement.muted).toBe(false);
       expect(ytHarness.videoElement.volume).toBe(1);
       expect(ytHarness.ytPlayer.unMuteCalls).toBe(1);
@@ -1313,27 +1313,26 @@ describe("server/domains/browser (Spec 06)", () => {
       ytHarness.videoElement.muted = true;
       ytHarness.videoElement.volume = 0.1;
       ytHarness.triggerDocumentEvent("volumechange");
-      expect(ytHarness.videoElement.muted).toBe(false);
-      expect(ytHarness.videoElement.volume).toBe(1);
+      ytHarness.triggerDocumentEvent("play");
+      ytHarness.advanceIntervals(6_000);
+      // 同一ドキュメントへ初期化スクリプトが再評価されても音量には再介入しない。
+      vm.runInContext(buildCombinedPageInitScript({ displayScale: 150 }), ytHarness.context);
+      expect(ytHarness.videoElement.muted).toBe(true);
+      expect(ytHarness.videoElement.volume).toBe(0.1);
+      expect(ytHarness.ytPlayer.unMuteCalls).toBe(1);
 
-      ytHarness.videoElement.muted = true;
-      ytHarness.advanceIntervals(2_000);
-      expect(ytHarness.videoElement.muted).toBe(false);
-      expect(ytHarness.videoElement.volume).toBe(1);
-
-      // イベントストーム回帰: unMute/setVolume が volumechange を再発火するプレイヤーでも
-      // 強制は収束する（再入ガードと条件付き呼び出しにより恒久ループが成立しない）。
+      // イベントストーム回帰: unMute/setVolume が volumechange を再発火しても一切再突入しない。
       const stormHarness = createSyntheticDomHarness({
         hostname: "www.youtube.com",
         includeVideo: true,
         ytSelfRefires: true,
       });
       vm.runInContext(buildCombinedPageInitScript({ displayScale: 100 }), stormHarness.context);
+      stormHarness.videoElement.muted = true;
       stormHarness.triggerDocumentEvent("volumechange");
       expect(stormHarness.ytPlayer.unMuteCalls).toBe(1);
       expect(stormHarness.ytPlayer.lastVolume).toBe(100);
-      expect(stormHarness.videoElement.volume).toBe(1);
-      expect(stormHarness.videoElement.muted).toBe(false);
+      expect(stormHarness.videoElement.muted).toBe(true);
 
       // No-op when page has no video element.
       const emptyHarness = createSyntheticDomHarness({
