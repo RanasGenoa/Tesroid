@@ -377,17 +377,16 @@ export function buildVirtualFullscreenScript(): string {
 }
 
 // Spec: docs/specs/06-browser-input-cdp.md#2.4
-export function buildVolumeLockScript(): string {
+export function buildInitialVolumeScript(): string {
   return `(() => {
   const g = globalThis;
-  if (g.__tesroidVolumeLockInstalled) {
+  if (g.__tesroidInitialVolumeApplied) {
     return;
   }
-  g.__tesroidVolumeLockInstalled = true;
+  g.__tesroidInitialVolumeApplied = true;
 
-  let enforcing = false;
-
-  const enforceVolumeInner = () => {
+  // セッション開始時に 1 回だけ音量を最大化し、以降は監視・再介入しない（YouTube プレビュー等との volumechange 非同期ループを構造的に排除）。
+  const applyMaxVolumeOnce = () => {
     const doc = g.document;
     if (!doc || typeof doc.querySelectorAll !== "function") {
       return;
@@ -407,8 +406,6 @@ export function buildVolumeLockScript(): string {
     if (typeof doc.querySelector === "function") {
       const ytPlayer = doc.querySelector("#movie_player");
       if (ytPlayer) {
-        // 条件付き呼び出し: 音量100%・非ミュート成立中は再呼び出ししない。無条件呼び出しは
-        // プレイヤー側の volumechange 再発火と相互に発火し合い main thread を飽和させる。
         const muted = typeof ytPlayer.isMuted === "function" ? Boolean(ytPlayer.isMuted()) : null;
         if (muted !== false && typeof ytPlayer.unMute === "function") {
           ytPlayer.unMute();
@@ -421,28 +418,14 @@ export function buildVolumeLockScript(): string {
     }
   };
 
-  // 再入ガード: イベント経由の同期再突入を遮断し、収束後の恒久ループを構造的に成立させない。
-  const enforceVolume = () => {
-    if (enforcing) {
-      return;
-    }
-    enforcing = true;
-    try {
-      enforceVolumeInner();
-    } finally {
-      enforcing = false;
-    }
-  };
-
-  g.__tesroidEnforceVolume = enforceVolume;
-  enforceVolume();
-
-  if (g.document && typeof g.document.addEventListener === "function") {
-    g.document.addEventListener("volumechange", enforceVolume, true);
-    g.document.addEventListener("play", enforceVolume, true);
-  }
-  if (typeof g.setInterval === "function") {
-    g.setInterval(enforceVolume, 2000);
+  if (
+    g.document &&
+    g.document.readyState === "loading" &&
+    typeof g.document.addEventListener === "function"
+  ) {
+    g.document.addEventListener("DOMContentLoaded", applyMaxVolumeOnce, { once: true });
+  } else {
+    applyMaxVolumeOnce();
   }
 })();`;
 }
@@ -477,7 +460,7 @@ export function buildCombinedPageInitScript(config: PageScriptConfig): string {
     buildWebAuthnSuppressionScript(),
     buildDisplayScaleScript(config.displayScale),
     buildVirtualFullscreenScript(),
-    buildVolumeLockScript(),
+    buildInitialVolumeScript(),
     buildVp9CodecPolicyScript(),
   ].join("\n");
 }

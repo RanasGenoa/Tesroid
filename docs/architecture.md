@@ -144,7 +144,7 @@ flowchart LR
    - 全設定項目の型・既定値・許容境界・品質 3 択/負荷プロファイル展開ロジックを `shared/settings` へ集約し、永続化はサーバー `settings.json` のみに限定する。
    - クライアントは `localStorage` へ設定を保存せず、接続時および更新時にサーバーから受け取ることで設定不整合を根絶する。
 5. **ブラウザスクリプト単一注入元 (`domains/browser/page-scripts.ts`)**:
-   - WebAuthn 抑止、表示拡大率（`[50, 250]%`, 既定 `100%`）、仮想 Web フルスクリーン、動画サイト音量 `100%` 固定の注入コードおよびパラメータ検証を 1 モジュールへ集約し、二重注入やフォールバック値乖離を防ぐ。
+   - WebAuthn 抑止、表示拡大率（`[50, 250]%`, 既定 `100%`）、仮想 Web フルスクリーン、セッション開始時の動画サイト初期音量 `100%` 適用（常時監視・再介入なし）の注入コードおよびパラメータ検証を 1 モジュールへ集約し、二重注入やフォールバック値乖離を防ぐ。
 6. **三層キュー分離 & 単一マスタークロック同期 (`client/media`)**:
    - 通信断追っかけの圧縮蓄積は pre-decode 圧縮パケット層（`PreDecodePacketQueue`）のみへ持たせ、予算は `ringBufferMaxBytes`（`48 MiB`）と破棄窓 `calculateClientAccumulateMaxDepthMs`（目標バッファ深度 + GOP 2 本分以上の固定ヘッドルーム）でサーバー供給窓（実効ウィンドウ）と厳密に分離する。復号後の `LIVE` / `CATCHUP` キューはフレーム数上限（`renderSlotMaxFrames = 16`）のみの浅い描画スロットとし、通常視聴時に不要な先読み滞留を復号層へ発生させない。
    - 投入方針と音声 backlog 方針はいずれも共有 `StreamingState` からの純粋射影（`selectQueueKind` → `PreDecodePolicy` / `AudioBacklogPolicy`）のみを供給源とし、実行シェル側に視聴状態の条件分岐を作らない。LIVE 系（`LIVE_BOUND`）は underrun 復帰時に過去 backlog を剪定して音声クロックを自己完結で戻し、CATCHUP 系（`ACCUMULATE`）の意図的なタイムシフト蓄積は剪定しない。
