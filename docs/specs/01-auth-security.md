@@ -39,6 +39,8 @@
   - `NORMAL` 状態中に正しい PIN で認証成功した場合、または設定画面から有効な PIN に更新した場合は、連続失敗回数を `0`・`isLocked: false` へリセットする。
 - **起動時ガード**:
   - サーバー起動時に `lockout.json` を検証し、`isLocked === true` または `consecutiveFailures >= 10` の場合は一切のサービスを提供せず即時終了コード `1` で停止する。ロック解除には管理者による **永続ボリューム内の `lockout.json` の削除およびその後のコンテナ再起動が必須** である旨を手順書および画面案内へ明記する。
+  - V0.X 形式の `lockout.json`（`lastFailureAt` が未存在で `lastFailureTimestamp` が有効な Date 範囲内の非負安全整数）は読み込み時に正規化し（`0` は `lastFailureAt: null`、正の整数は ISO-8601 文字列へ変換）、未ロック状態（`isLocked === false` かつ `consecutiveFailures < 10`）であれば失敗回数を引き継いで起動を継続する。ロック済み・JSON 破損・未知/不正スキーマ時は従来どおり fail-closed で即時終了コード `1` とする。
+  - 起動時ガードで終了コード `1` により停止する際は、終了直前に必ず構造化エラーログ（`auth_lockout_startup_blocked`：`level: "error"`、`reason`、`filePath`、解除手順 `recovery`）を出力する。
 - **クライアントのロックアウト検知と接続障害分離**:
   - PIN 入力画面では、残り試行可能回数が **5 回未満（1〜4 回）** になった時点で残回数表示を警告色（赤）へ切り替える。
   - 状態 API が `consecutiveFailures >= 10` を返却した場合、PIN 検証応答または WebSocket 認証失敗応答が `remainingAttempts` を数値で返却しその値が `<= 0` の場合（トークン失効など PIN 試行回数に紐づかない認証失敗は `null` を返し、ロックアウト画面のトリガーにならない——仕様 02 §2.1）、もしくは WebSocket がクローズコード **`1008`** で切断された場合、クライアントは WebSocket を閉じてロックアウト画面へ遷移し、管理者向けの解除手順（`lockout.json` 削除が必須である旨）を表示する。
@@ -76,6 +78,7 @@
   - `GET /api/status` は `legacyDataDetected` および `legacyPinRequired` を返却する。
 - **残留検知時の軽量待機モード**:
   - `legacyDataDetected === true` の場合、起動時に Chrome・エンコーダ・テレメトリを起動せず、最小限の HTTP サーバー（`/api/status`・`/api/health`・`/api/system/reset-legacy`・静的フロントエンド）のみで待機し、プロファイルへのファイルロックを回避する。
+  - V0.X ボリュームに `config.json` / `browser-profile` とともに未ロックの V0.X 形式 `lockout.json` や `telemetry/`、および旧 `docker-compose` 由来の環境変数が残存していても起動クラッシュせず軽量待機モードへ移行し、既存の失敗回数を引き継いだまま `POST /api/system/reset-legacy` でリセットを完了できる。
   - この状態での `POST /api/setup` は **HTTP `409`** で拒否する。
 - **V0.X 残留リセット API（`POST /api/system/reset-legacy`）**:
   - `legacyDataDetected === false` の場合は **HTTP `409`** で拒否する。
@@ -168,6 +171,18 @@
   - **Given** セットアップ完了済みで Bearer 認証済みの稼働中サーバー
   - **When** `POST /api/system/factory-reset` へ誤った PIN を送信し、続いて現在の正しい PIN を送信する
   - **Then** 未認証は `401`、誤 PIN は `401`（失敗回数加算）で拒否され、正 PIN でアクティブセッション切断・エンコーダ/ブラウザ停止・ホワイトリスト項目完全削除が行われ、HTTP `200`（`{ ok: true, restarting: true }`）返却後にプロセス終了がスケジュールされる。
+- **AC-16 (V0.X 形式 lockout.json の未ロック読み込みと失敗回数引き継ぎ)**:
+  - **Given** `lastFailureAt` が未存在で `lastFailureTimestamp`（`0` または正の整数）を持つ未ロックの V0.X 形式 `lockout.json`（`isLocked: false` かつ `consecutiveFailures < 10`）
+  - **When** サーバー起動時に `LockoutManager` で `lockout.json` を読み込み、必要に応じて失敗回数を加算する
+  - **Then** プロセス終了せず `lastFailureAt` を正規化（`0` は `null`、正の整数は ISO-8601）して起動し、既存の `consecutiveFailures` および `remainingAttempts` を引き継ぐ。
+- **AC-17 (起動時ロックアウト・破損による fail-closed 終了時の構造化エラーログ)**:
+  - **Given** ロック済み（`isLocked: true` または `consecutiveFailures >= 10`）・JSON 破損・または不正スキーマの `lockout.json`
+  - **When** サーバー起動時に起動時ガードを実行する
+  - **Then** fail-closed で終了コード `1` により停止する直前に、`reason`・`filePath`・`recovery`（`lockout.json` 削除手順）を含む構造化エラーログ `auth_lockout_startup_blocked` を出力する。
+- **AC-18 (V0.X ボリューム全体と旧 compose 環境変数でのアップグレード起動・初期化完了)**:
+  - **Given** `config.json`・`browser-profile`・未ロックの V0.X 形式 `lockout.json`・`telemetry/` が揃った旧ボリュームと V0.X compose 由来環境変数が与えられたサーバー
+  - **When** サーバーを初期化し、`GET /api/status` と `POST /api/system/reset-legacy` を実行する
+  - **Then** 起動クラッシュやエンコーダプローブを行わず軽量待機モードへ移行し、旧失敗回数を引き継いだ `legacyDataDetected: true` を返し、正しい旧 PIN でのリセット完了後にプロセス終了（終了コード `0`）がスケジュールされる。
 
 ---
 

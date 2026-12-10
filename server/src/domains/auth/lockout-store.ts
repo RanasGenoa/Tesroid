@@ -1,5 +1,11 @@
 import { AUTH_SECURITY_CONSTANTS, type AuthLockoutStatus } from "@tesroid/shared";
-import type { AtomicJsonStore, Clock, ProcessExitPort, TimerHandle } from "../../infra/index.js";
+import type {
+  AtomicJsonStore,
+  Clock,
+  ProcessExitPort,
+  StructuredLogger,
+  TimerHandle,
+} from "../../infra/index.js";
 import type { LockoutRecord } from "./ports.js";
 
 export interface LockoutManagerDeps {
@@ -7,13 +13,43 @@ export interface LockoutManagerDeps {
   readonly store: AtomicJsonStore;
   readonly filePath: string;
   readonly processExit: ProcessExitPort;
+  readonly logger?: StructuredLogger;
 }
+
+const LOCKOUT_RECOVERY_ACTION =
+  "Delete lockout.json from the persistent data volume and restart the container.";
 
 const INITIAL_LOCKOUT_RECORD: LockoutRecord = {
   consecutiveFailures: 0,
   isLocked: false,
   lastFailureAt: null,
 };
+
+type ParsedLastFailureAt =
+  | { readonly ok: true; readonly value: string | null }
+  | { readonly ok: false };
+
+function parseLastFailureAt(obj: Record<string, unknown>): ParsedLastFailureAt {
+  if (obj.lastFailureAt !== undefined) {
+    if (obj.lastFailureAt === null || typeof obj.lastFailureAt === "string") {
+      return { ok: true, value: obj.lastFailureAt };
+    }
+    return { ok: false };
+  }
+
+  const ts = obj.lastFailureTimestamp;
+  if (typeof ts !== "number" || !Number.isSafeInteger(ts) || ts < 0) {
+    return { ok: false };
+  }
+  if (ts === 0) {
+    return { ok: true, value: null };
+  }
+  const parsedDate = new Date(ts);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return { ok: false };
+  }
+  return { ok: true, value: parsedDate.toISOString() };
+}
 
 function parseLockoutRecord(raw: unknown): LockoutRecord | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -28,13 +64,14 @@ function parseLockoutRecord(raw: unknown): LockoutRecord | null {
   ) {
     return null;
   }
-  if (obj.lastFailureAt !== null && typeof obj.lastFailureAt !== "string") {
+  const lastFailureAt = parseLastFailureAt(obj);
+  if (!lastFailureAt.ok) {
     return null;
   }
   return {
     consecutiveFailures: obj.consecutiveFailures,
     isLocked: obj.isLocked,
-    lastFailureAt: obj.lastFailureAt,
+    lastFailureAt: lastFailureAt.value,
   };
 }
 
@@ -46,6 +83,21 @@ export class LockoutManager {
   // Spec: docs/specs/01-auth-security.md#2.2
   constructor(deps: LockoutManagerDeps) {
     this.deps = deps;
+  }
+
+  private exitWithStartupError(
+    reason: "lockout_read_error" | "lockout_invalid_schema" | "lockout_active",
+    details?: { readonly consecutiveFailures?: number; readonly isLocked?: boolean },
+  ): never {
+    this.deps.logger?.info("auth_lockout_startup_blocked", {
+      level: "error",
+      reason,
+      filePath: this.deps.filePath,
+      consecutiveFailures: details?.consecutiveFailures ?? null,
+      isLocked: details?.isLocked ?? null,
+      recovery: LOCKOUT_RECOVERY_ACTION,
+    });
+    this.deps.processExit.exit(1);
   }
 
   // Spec: docs/specs/01-auth-security.md#2.2
@@ -60,7 +112,7 @@ export class LockoutManager {
         isLocked: true,
         lastFailureAt: null,
       };
-      this.deps.processExit.exit(1);
+      this.exitWithStartupError("lockout_read_error");
     }
 
     if (raw === null) {
@@ -75,7 +127,7 @@ export class LockoutManager {
         isLocked: true,
         lastFailureAt: null,
       };
-      this.deps.processExit.exit(1);
+      this.exitWithStartupError("lockout_invalid_schema");
     }
 
     this.record = parsed;
@@ -83,7 +135,10 @@ export class LockoutManager {
       parsed.isLocked ||
       parsed.consecutiveFailures >= AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures
     ) {
-      this.deps.processExit.exit(1);
+      this.exitWithStartupError("lockout_active", {
+        consecutiveFailures: parsed.consecutiveFailures,
+        isLocked: parsed.isLocked,
+      });
     }
 
     return { ...this.record };

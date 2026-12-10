@@ -14,7 +14,7 @@ import { createAppContainer } from "../../src/app/container.js";
 import type { BrowserControlPort } from "../../src/domains/browser/ports.js";
 import type { EncoderControlPort } from "../../src/domains/encoder/ports.js";
 import type { SessionServicePort } from "../../src/domains/session/ports.js";
-import { SERVER_ENV_DEFAULTS, type ServerEnvConfig } from "../../src/infra/env.js";
+import { parseServerEnv, SERVER_ENV_DEFAULTS, type ServerEnvConfig } from "../../src/infra/env.js";
 import { createHttpServer } from "../../src/interfaces/http/server.js";
 import { FakeClock, FakeProcessExit, FakeProcessExitError } from "../helpers/fakes.js";
 
@@ -386,6 +386,114 @@ describe("仕様 01 AC-15 (稼働中の保存データ完全リセット)", () =
       expect(await pathExists(path.join(dataDir, "chrome-profile"))).toBe(false);
       expect(await pathExists(path.join(dataDir, "keep-unrelated.txt"))).toBe(true);
 
+      expect(() => clock.advanceByMs(AUTH_SECURITY_CONSTANTS.lockoutShutdownDelayMs)).toThrow(
+        FakeProcessExitError,
+      );
+      expect(processExit.exitCodes).toEqual([0]);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-18 (V0.X ボリューム全体と旧 compose 環境変数でのアップグレード起動・初期化完了)", () => {
+  it("initializes with full V0.X data volume and V0.X compose env vars, preserves lockout failure count, and completes reset-legacy", async () => {
+    const dataDir = await makeTempDataDir();
+    const legacyHash = await bcrypt.hash("2468", 4);
+    await fs.writeFile(
+      path.join(dataDir, "config.json"),
+      JSON.stringify({
+        isSetupCompleted: true,
+        pinHash: legacyHash,
+        timezone: "Asia/Tokyo",
+        stream: { bitrate: 1_000_000, maxFps: 30, maxSize: 1_280 },
+      }),
+      "utf8",
+    );
+    await fs.mkdir(path.join(dataDir, "browser-profile/Default"), { recursive: true });
+    await fs.writeFile(path.join(dataDir, "browser-profile/Default/Preferences"), "{}", "utf8");
+    await fs.writeFile(
+      path.join(dataDir, "lockout.json"),
+      JSON.stringify({
+        consecutiveFailures: 3,
+        lastFailureTimestamp: 1_700_000_000_000,
+        isLocked: false,
+      }),
+      "utf8",
+    );
+    await fs.mkdir(path.join(dataDir, "telemetry"), { recursive: true });
+    await fs.writeFile(
+      path.join(dataDir, "telemetry/session-20260101-000000-abcd1234.jsonl"),
+      '{"category":"log","event":"old"}\n',
+      "utf8",
+    );
+    await fs.writeFile(path.join(dataDir, "unrelated-user-file.txt"), "keep", "utf8");
+
+    const env = parseServerEnv({
+      PORT: "8080",
+      DATA_DIR: dataDir,
+      NODE_ENV: "production",
+      TUNNEL_TOKEN: "",
+      BROWSER_URL: "https://www.youtube.com",
+      DISPLAY_WIDTH: "1280",
+      DISPLAY_HEIGHT: "720",
+      FPS: "30",
+      VIDEO_BITRATE: "1000k",
+      ENCODER_MODE: "auto",
+      VAAPI_DEVICE: "",
+      LIBVA_DRIVER_NAME: "",
+    });
+
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+    const subsystems = createTrackingSubsystems();
+    const container = createAppContainer(env, {
+      clock,
+      processExit,
+      browser: subsystems.browser,
+      encoder: subsystems.encoder,
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      expect(subsystems.getEncoderProbeCount()).toBe(0);
+
+      const statusRes = await app.inject({ method: "GET", url: "/api/status" });
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.json() as SystemStatusResponse).toMatchObject({
+        legacyDataDetected: true,
+        legacyPinRequired: true,
+        isSetupCompleted: false,
+        consecutiveFailures: 3,
+        remainingAttempts: 7,
+        isLocked: false,
+      });
+
+      const wrongPinRes = await app.inject({
+        method: "POST",
+        url: "/api/system/reset-legacy",
+        payload: { pin: "9999" },
+      });
+      expect(wrongPinRes.statusCode).toBe(401);
+      expect((wrongPinRes.json() as { remainingAttempts: number }).remainingAttempts).toBe(6);
+
+      const okRes = await app.inject({
+        method: "POST",
+        url: "/api/system/reset-legacy",
+        payload: { pin: "2468" },
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(okRes.json() as SystemResetResponse).toEqual({ ok: true, restarting: true });
+
+      expect(await pathExists(path.join(dataDir, "config.json"))).toBe(false);
+      expect(await pathExists(path.join(dataDir, "browser-profile"))).toBe(false);
+      expect(await pathExists(path.join(dataDir, "lockout.json"))).toBe(false);
+      expect(await pathExists(path.join(dataDir, "telemetry"))).toBe(false);
+      expect(await pathExists(path.join(dataDir, "unrelated-user-file.txt"))).toBe(true);
+
+      expect(processExit.exitCodes).toEqual([]);
       expect(() => clock.advanceByMs(AUTH_SECURITY_CONSTANTS.lockoutShutdownDelayMs)).toThrow(
         FakeProcessExitError,
       );
