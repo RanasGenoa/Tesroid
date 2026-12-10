@@ -22,6 +22,7 @@ import {
   terminateAllProcesses,
   terminateProcess,
 } from "./browser-processes.js";
+import { applyUserAgentForUrl, applyUserAgentSettingsLive } from "./browser-user-agent.js";
 import type { BrowserInputRouter, DroppedInputKind } from "./input-router.js";
 import { buildCombinedPageInitScript } from "./page-scripts.js";
 import type {
@@ -58,6 +59,9 @@ export class BrowserService implements BrowserControlPort {
   private viewport: AlignedDimensions;
   private displayScale: number;
   private currentPageInfo: BrowserPageInfo = { url: null, title: null };
+  private appliedUserAgentKey: string | null = null;
+  private lastUaReloadUrl: string | null = null;
+  private uaSyncChain: Promise<void> = Promise.resolve();
   private chromeBinary: string | null = null;
 
   private started = false;
@@ -120,6 +124,22 @@ export class BrowserService implements BrowserControlPort {
       setPageInfo: (info) => {
         this.currentPageInfo = info;
       },
+      appliedUserAgentKey: () => this.appliedUserAgentKey,
+      setAppliedUserAgentKey: (key) => {
+        this.appliedUserAgentKey = key;
+      },
+      lastUaReloadUrl: () => this.lastUaReloadUrl,
+      setLastUaReloadUrl: (url) => {
+        this.lastUaReloadUrl = url;
+      },
+      enqueueUserAgentSync: <T>(task: () => Promise<T>): Promise<T> => {
+        const run = this.uaSyncChain.then(task, task);
+        this.uaSyncChain = run.then(
+          () => undefined,
+          () => undefined,
+        );
+        return run;
+      },
       scheduleCdpReconnect: () => this.scheduleCdpReconnect(),
       clearCdpReconnectTimer: () => this.clearCdpReconnectTimer(),
       scheduleCrashRestart: (lifetimeMs: number) => this.scheduleCrashRestart(lifetimeMs),
@@ -131,7 +151,7 @@ export class BrowserService implements BrowserControlPort {
       stop: () => this.stop(),
       connectCdpAndInitialize: () => connectCdpAndInitialize(this.kernel),
       launchChromeProcess: () => launchChromeProcess(this.kernel),
-      pollPageInfoOnce: () => pollPageInfoOnce(this.kernel),
+      pollPageInfoOnce: (syncUserAgent) => pollPageInfoOnce(this.kernel, syncUserAgent),
       handlePageNavigationEvent: (event) => handlePageNavigationEvent(this.kernel, event),
       terminateProcess: (proc) => terminateProcess(this.kernel, proc),
       waitClockMs: (delayMs) => this.waitClockMs(delayMs),
@@ -201,7 +221,10 @@ export class BrowserService implements BrowserControlPort {
       this.deps.onDroppedInput?.("navigate", "cdp_disconnected");
       return;
     }
+    this.lastUaReloadUrl = null;
     try {
+      // 仕様 06 §2.6: 初回リクエストから対象 UA を適用するため Page.navigate の前に切り替える。
+      await applyUserAgentForUrl(this.kernel, url);
       await this.deps.cdp.navigate(url);
     } catch (error) {
       // 仕様 06 AC-19: プロセス終了を伴わないハングレンダラは再起動予定で自己修復する。
@@ -255,6 +278,11 @@ export class BrowserService implements BrowserControlPort {
       return;
     }
     await this.deps.cdp.setPageInitScript(buildCombinedPageInitScript({ displayScale: clamped }));
+  }
+
+  // Spec: docs/specs/06-browser-input-cdp.md#2.6
+  async applyUserAgentSettings(): Promise<void> {
+    await applyUserAgentSettingsLive(this.kernel);
   }
 
   // Spec: docs/specs/05-encoder-gpu.md#2.3

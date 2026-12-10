@@ -14,6 +14,11 @@ import type {
   StreamSettings,
 } from "./schema.js";
 import {
+  cloneDefaultUserAgentSettings,
+  reconcileUserAgentReferences,
+  sanitizeUserAgentSettings,
+} from "./user-agent.js";
+import {
   ALL_PRESET_SET,
   CLIENT_PROFILE_NAME_SET,
   clamp,
@@ -158,6 +163,7 @@ export function sanitizeStoredSettings(raw: unknown): AppSettings {
       timezone: DEFAULT_APP_SETTINGS.timezone,
       stream: cloneDefaultStreamSettings(),
       favorites: DEFAULT_FAVORITES.map((item) => ({ ...item })),
+      userAgent: cloneDefaultUserAgentSettings(),
     };
   }
 
@@ -169,16 +175,27 @@ export function sanitizeStoredSettings(raw: unknown): AppSettings {
       : DEFAULT_TIMEZONE;
   const stream = sanitizeStreamSettings(raw.stream);
   const favoritesValidation = validateFavorites(raw.favorites);
-  const favorites = favoritesValidation.ok
+  const rawFavorites = favoritesValidation.ok
     ? favoritesValidation.value
     : DEFAULT_FAVORITES.map((item) => ({ ...item }));
+  const isLegacyWithoutUserAgent = raw.userAgent === undefined;
+  const migratedFavorites = isLegacyWithoutUserAgent
+    ? rawFavorites.map((fav) =>
+        fav.id === "tver" && fav.userAgentPresetId === undefined
+          ? { ...fav, userAgentPresetId: "windows" }
+          : fav,
+      )
+    : rawFavorites;
+  const rawUserAgent = sanitizeUserAgentSettings(raw.userAgent);
+  const reconciled = reconcileUserAgentReferences(rawUserAgent, migratedFavorites);
 
   return {
     isSetupCompleted,
     pinHash,
     timezone,
     stream,
-    favorites,
+    favorites: reconciled.favorites,
+    userAgent: reconciled.userAgent,
   };
 }
 

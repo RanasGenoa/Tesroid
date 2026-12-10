@@ -1,5 +1,6 @@
 import { isAllowedHttpUrl } from "@tesroid/shared";
 import type { BrowserRuntimeKernel } from "./browser-kernel.js";
+import { syncUserAgentOnCrossDomainNavigation } from "./browser-user-agent.js";
 import type { BrowserPageInfo, PageNavigationEvent } from "./ports.js";
 
 // SPA（navigatedWithinDocument）ではタイトル後更新が一般的なため、URL 即時同期後に一度だけ遅延再取得する。
@@ -11,13 +12,16 @@ export function handlePageNavigationEvent(
   k: BrowserRuntimeKernel,
   event: PageNavigationEvent,
 ): void {
-  void k.pollPageInfoOnce();
+  void k.pollPageInfoOnce(event === "frameNavigated");
   if (event === "navigatedWithinDocument") {
     k.schedulePageRefetch(PAGE_TITLE_REFETCH_DELAY_MS);
   }
 }
 
-export async function pollPageInfoOnce(k: BrowserRuntimeKernel): Promise<void> {
+export async function pollPageInfoOnce(
+  k: BrowserRuntimeKernel,
+  syncUserAgent = false,
+): Promise<void> {
   if (k.isMonitoringPaused() || k.isStopping() || k.isRestarting()) {
     return;
   }
@@ -37,6 +41,9 @@ export async function pollPageInfoOnce(k: BrowserRuntimeKernel): Promise<void> {
     k.setPageInfo(next);
     if (changed) {
       k.deps.onPageInfoChanged?.(next);
+    }
+    if (syncUserAgent && safeUrl !== null) {
+      await syncUserAgentOnCrossDomainNavigation(k, safeUrl);
     }
   } catch {
     if (!k.deps.cdp.isConnected()) {

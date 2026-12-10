@@ -11,6 +11,7 @@ import {
   type PowerStatusSnapshot,
   type PrimarySyncMetadata,
   type PublicAppSettings,
+  reconcileUserAgentReferences,
   type ServerControlMessage,
   type SessionRole,
   type SettingsUpdateInput,
@@ -491,10 +492,19 @@ export class FakeRestClient implements RestApiClientPort {
       }
       return queued;
     }
+    const nextUserAgent = {
+      globalPresetId: patch.userAgent?.globalPresetId ?? this.settingsData.userAgent.globalPresetId,
+      customPresets: patch.userAgent?.customPresets ?? this.settingsData.userAgent.customPresets,
+    };
+    const reconciled = reconcileUserAgentReferences(
+      nextUserAgent,
+      patch.favorites ?? this.settingsData.favorites,
+    );
     this.settingsData = {
       ...this.settingsData,
       timezone: patch.timezone ?? this.settingsData.timezone,
-      favorites: patch.favorites ?? this.settingsData.favorites,
+      favorites: reconciled.favorites,
+      userAgent: reconciled.userAgent,
       stream: {
         ...this.settingsData.stream,
         ...(patch.stream ?? {}),

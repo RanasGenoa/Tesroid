@@ -1,8 +1,10 @@
 import {
   addFavorite,
+  DEFAULT_USER_AGENT_SETTINGS,
   type FavoriteItem,
   removeFavorite,
   setHomeFavorite,
+  type UserAgentSettings,
   validateFavorites,
 } from "@tesroid/shared";
 import { el, svgIconButton, touchButton } from "../../dom.js";
@@ -10,6 +12,11 @@ import { escapeHtml } from "../../escape.js";
 import { ICONS } from "../../icons.js";
 import type { BrowserTabState } from "./browser-tab.js";
 import type { SettingsTabContext } from "./context.js";
+import {
+  buildUserAgentPickerOptions,
+  GLOBAL_FOLLOW_PICKER_VALUE,
+  getUserAgentPresetLabel,
+} from "./user-agent-section.js";
 
 function favIconButton(
   doc: Document,
@@ -49,9 +56,19 @@ export async function handleAddFavorite(
   favorites: readonly FavoriteItem[],
   title: string,
   url: string,
+  userAgentPresetId?: string | null,
 ): Promise<void> {
   const id = `fav-${ctx.clock.nowMs()}-${Math.random().toString(36).slice(2, 6)}`;
-  const result = addFavorite(favorites, { id, title, url });
+  const normalizedUa =
+    userAgentPresetId !== undefined && userAgentPresetId !== null && userAgentPresetId !== ""
+      ? userAgentPresetId
+      : undefined;
+  const result = addFavorite(favorites, {
+    id,
+    title,
+    url,
+    ...(normalizedUa !== undefined ? { userAgentPresetId: normalizedUa } : {}),
+  });
   if (!result.ok) {
     tab.error = result.message;
     ctx.rerender();
@@ -61,6 +78,7 @@ export async function handleAddFavorite(
   if (ok) {
     tab.newFavTitleDraft = "";
     tab.newFavUrlDraft = "";
+    tab.newFavUaPresetId = null;
   }
 }
 
@@ -70,9 +88,23 @@ export async function handleSaveEditedFavorite(
   favorites: readonly FavoriteItem[],
   targetId: string,
 ): Promise<void> {
-  const updated = favorites.map((item) =>
-    item.id === targetId ? { ...item, title: tab.editingFavTitle, url: tab.editingFavUrl } : item,
-  );
+  const normalizedUa =
+    tab.editingFavUaPresetId !== null && tab.editingFavUaPresetId !== ""
+      ? tab.editingFavUaPresetId
+      : undefined;
+  const updated = favorites.map((item) => {
+    if (item.id !== targetId) {
+      return item;
+    }
+    const nextItem: FavoriteItem = {
+      id: item.id,
+      title: tab.editingFavTitle,
+      url: tab.editingFavUrl,
+      isHome: item.isHome,
+      ...(normalizedUa !== undefined ? { userAgentPresetId: normalizedUa } : {}),
+    };
+    return nextItem;
+  });
   const validation = validateFavorites(updated);
   if (!validation.ok) {
     tab.error = validation.message;
@@ -82,6 +114,8 @@ export async function handleSaveEditedFavorite(
   const ok = await persistFavorites(ctx, tab, validation.value);
   if (ok) {
     tab.editingFavId = null;
+    tab.editingFavUaPresetId = null;
+    ctx.rerender();
   }
 }
 
@@ -115,13 +149,17 @@ export function renderFavoriteRow(
   fav: FavoriteItem,
   index: number,
   isStandby: boolean,
+  uaSettings: UserAgentSettings = DEFAULT_USER_AGENT_SETTINGS,
 ): HTMLElement {
   const meta = el(doc, "div", { className: "favorite-meta" });
   const titleSpan = el(doc, "strong");
   const safeTitle = escapeHtml(fav.title);
-  titleSpan.innerHTML = fav.isHome
-    ? `${safeTitle} <span class="home-badge">ホーム</span>`
-    : safeTitle;
+  const homeBadge = fav.isHome ? ' <span class="home-badge">ホーム</span>' : "";
+  const uaBadge =
+    fav.userAgentPresetId !== undefined && fav.userAgentPresetId !== null
+      ? ` <span class="ua-badge" data-testid="fav-ua-badge-${escapeHtml(fav.id)}">UA: ${escapeHtml(getUserAgentPresetLabel(uaSettings, fav.userAgentPresetId, true))}</span>`
+      : "";
+  titleSpan.innerHTML = `${safeTitle}${homeBadge}${uaBadge}`;
   const urlSpan = el(doc, "span", { className: "favorite-url" });
   urlSpan.innerHTML = escapeHtml(fav.url);
   meta.appendChild(titleSpan);
@@ -185,6 +223,7 @@ export function renderFavoriteRow(
         tab.editingFavId = fav.id;
         tab.editingFavTitle = fav.title;
         tab.editingFavUrl = fav.url;
+        tab.editingFavUaPresetId = fav.userAgentPresetId ?? null;
         tab.error = null;
         ctx.rerender();
       },
@@ -220,9 +259,10 @@ export function renderFavoriteEditRow(
   tab: BrowserTabState,
   favorites: readonly FavoriteItem[],
   fav: FavoriteItem,
+  uaSettings: UserAgentSettings = DEFAULT_USER_AGENT_SETTINGS,
 ): HTMLElement {
   const titleInput = el(doc, "input", {
-    className: "form-input",
+    className: "form-input form-input--compact",
     attrs: { type: "text", "data-testid": "fav-edit-title" },
   });
   titleInput.value = tab.editingFavTitle;
@@ -231,7 +271,7 @@ export function renderFavoriteEditRow(
   });
 
   const urlInput = el(doc, "input", {
-    className: "form-input",
+    className: "form-input form-input--compact",
     attrs: { type: "url", "data-testid": "fav-edit-url" },
   });
   urlInput.value = tab.editingFavUrl;
@@ -239,9 +279,36 @@ export function renderFavoriteEditRow(
     tab.editingFavUrl = urlInput.value;
   });
 
+  const uaPickerBtn = el(doc, "button", {
+    className: "form-picker",
+    text: getUserAgentPresetLabel(uaSettings, tab.editingFavUaPresetId, true),
+    attrs: { type: "button", "data-testid": "fav-edit-ua-picker" },
+  });
+  uaPickerBtn.addEventListener("click", () => {
+    void ctx
+      .openOptionPicker(
+        doc,
+        "fav-edit-ua",
+        "このサイトの User-Agent",
+        buildUserAgentPickerOptions(uaSettings, true),
+        tab.editingFavUaPresetId ?? GLOBAL_FOLLOW_PICKER_VALUE,
+      )
+      .then((selected) => {
+        if (selected === null) {
+          return;
+        }
+        tab.editingFavUaPresetId = selected === GLOBAL_FOLLOW_PICKER_VALUE ? null : selected;
+        ctx.rerender();
+      });
+  });
+
   return el(doc, "div", { className: "fav-form-card" }, [
     titleInput,
     urlInput,
+    el(doc, "div", { className: "form-field form-field--compact" }, [
+      el(doc, "label", { text: "User-Agent" }),
+      uaPickerBtn,
+    ]),
     el(doc, "div", { className: "row-actions" }, [
       touchButton(
         doc,
@@ -256,6 +323,7 @@ export function renderFavoriteEditRow(
         "キャンセル",
         () => {
           tab.editingFavId = null;
+          tab.editingFavUaPresetId = null;
           tab.error = null;
           ctx.rerender();
         },

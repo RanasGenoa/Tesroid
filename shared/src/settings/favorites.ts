@@ -160,6 +160,23 @@ export function validateFavorites(
       };
     }
 
+    let userAgentPresetId: string | null | undefined;
+    if (entry.userAgentPresetId !== undefined) {
+      if (entry.userAgentPresetId === null) {
+        userAgentPresetId = null;
+      } else if (typeof entry.userAgentPresetId === "string") {
+        const trimmedPresetId = entry.userAgentPresetId.trim();
+        userAgentPresetId = trimmedPresetId.length > 0 ? trimmedPresetId : null;
+      } else {
+        return {
+          ok: false,
+          code: "INVALID_FAVORITE",
+          message: `Favorite userAgentPresetId at index ${index} must be a string or null`,
+          field: `favorites[${index}].userAgentPresetId`,
+        };
+      }
+    }
+
     seenIds.add(id);
     seenUrls.add(parsedUrl.href);
 
@@ -168,12 +185,22 @@ export function validateFavorites(
       hasHome = true;
     }
 
-    normalized.push({
-      id,
-      title: entry.title.trim(),
-      url: trimmedUrl,
-      isHome,
-    });
+    normalized.push(
+      userAgentPresetId !== undefined
+        ? {
+            id,
+            title: entry.title.trim(),
+            url: trimmedUrl,
+            isHome,
+            userAgentPresetId,
+          }
+        : {
+            id,
+            title: entry.title.trim(),
+            url: trimmedUrl,
+            isHome,
+          },
+    );
   }
 
   return { ok: true, value: normalized };
@@ -240,12 +267,24 @@ export function addFavorite(
     }
   }
 
-  const newEntry: FavoriteItem = {
-    id,
-    title: item.title.trim(),
-    url: trimmedUrl,
-    isHome: false,
-  };
+  const rawPresetId = item.userAgentPresetId;
+  const normalizedPresetId =
+    typeof rawPresetId === "string" && rawPresetId.trim().length > 0 ? rawPresetId.trim() : null;
+  const newEntry: FavoriteItem =
+    rawPresetId !== undefined
+      ? {
+          id,
+          title: item.title.trim(),
+          url: trimmedUrl,
+          isHome: false,
+          userAgentPresetId: normalizedPresetId,
+        }
+      : {
+          id,
+          title: item.title.trim(),
+          url: trimmedUrl,
+          isHome: false,
+        };
   const insertIndex = favorites[0]?.isHome === true ? 1 : 0;
   const next = [...favorites];
   next.splice(insertIndex, 0, newEntry);

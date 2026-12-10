@@ -5,7 +5,7 @@
 
 ## 1. コンテキスト定義とスコープ
 
-- 責任: Xvfb + Openbox + PulseAudio（仮想シンク `VIRTUAL_SINK_NAME`）+ Google Chrome のプロセス群を起動・監視・停止し、起動引数と環境変数を保護された構成で組み立てる。CDP 接続の確立・再接続・Chrome クラッシュの自動再起動、単一ページスクリプト注入（`buildCombinedPageInitScript`）、タッチ・テキスト・特殊キーの CDP ネイティブ入力注入、ナビゲーションコマンド、URL・タイトル監視（遷移イベント即時同期を主経路、3 秒間隔ポーリングはフォールバック）を担う（[仕様書 06](../specs/06-browser-input-cdp.md)）。
+- 責任: Xvfb + Openbox + PulseAudio（仮想シンク `VIRTUAL_SINK_NAME`）+ Google Chrome のプロセス群を起動・監視・停止し、起動引数と環境変数を保護された構成で組み立てる。CDP 接続の確立・再接続・Chrome クラッシュの自動再起動、単一ページスクリプト注入（`buildCombinedPageInitScript`）、グローバル／サイト別 User-Agent および Client Hints 適用（`browser-user-agent.ts`）、タッチ・テキスト・特殊キーの CDP ネイティブ入力注入、ナビゲーションコマンド、URL・タイトル監視（遷移イベント即時同期を主経路、3 秒間隔ポーリングはフォールバック）を担う（[仕様書 06](../specs/06-browser-input-cdp.md)）。
 - スコープ外（明示的に他コンテキストへ委譲するもの）:
   - 電源状態の権威とスリープ排他タイマー → `domains/power`。本コンテキストは `PowerBrowserPort` コマンド（`freezeTree` / `resumeTree` / `restartBrowser` / `setMonitoringPaused`）を実行するのみで、電源 FSM を持たない。
   - CDP のトランスポート実装と DOM プロトコル詳細 → `server/src/infra/cdp-client.ts`。本コンテキストは `CdpClientPort` を消費するのみ。
@@ -26,6 +26,7 @@
 | ページ情報スナップショット | `BrowserPageInfo { url, title }` | 現ページの観測値。`url` は `isAllowedHttpUrl` を通った値のみ外部へ露出し、不正値には旧値を保持する（仕様 06 §2.4） | pageInfo文字列 |
 | 入力破棄通知 | `DroppedInputKind` / `onDroppedInput(kind, reason)` | CDP 未接続時にタッチ・ナビゲーション等を安全に破棄した事実の種別と理由（AGENTS.md §4-5「CDP 未接続時の入力は安全に破棄」） | inputError |
 | 起動前・起動後自己修復 | `cleanupPulseAudio()` / `waitForPulseAudioReadyWithSelfHeal()` / `ensureVirtualSink()` | stale ソケット除去とデーモン停止でコンテナ再起動残存状態を継承せず、仮想シンク欠落時は同一構成で再ロードし既定・音量・ミュートを強制する（仕様 06 AC-08） | pulseリセット |
+| User-Agent 適用スライス | `browser-user-agent.ts` / `applyUserAgentForUrl()` / `applyUserAgentSettings()` | 現 URL と設定から解決した UA と Client Hints（`userAgentMetadata`）を CDP `Emulation.setUserAgentOverride` で Chrome 再起動なしに適用する（仕様 06 §2.6） | deviceEmulation |
 
 ## 3. ドメインイベントとコマンド
 
@@ -37,9 +38,10 @@
 | `freezeTree()` / `resumeTree()` | command | power saga（`SIGSTOP` 子→親 / `SIGCONT` 親→子） | Chrome PID ツリー | BrowserService | `PowerBrowserPort` 行（architecture §2.3）。監視一時停止の可否判断のみ域内 |
 | `restartBrowser()` | command | power saga / app（GPU 散発クラッシュ復帰手順） | なし | BrowserService | 上記 Port 行。HW 復帰手順の詳細は MEMORY 実機記録参照 |
 | `setMonitoringPaused(paused)` | command | power saga | bool | BrowserService | ページ監視タイマーの開始・停止のみ |
-| `navigate(url)` / `goBack()` / `goForward()` / `reload()` / `toggleFullscreen()` | command | coordinator（HUD 操作） | URL 文字列等 | BrowserService | CDP 未接続時は `onDroppedInput` で安全破棄 |
+| `navigate(url)` / `goBack()` / `goForward()` / `reload()` / `toggleFullscreen()` | command | coordinator（HUD 操作） | URL 文字列等 | BrowserService | CDP 未接続時は `onDroppedInput` で安全破棄。`navigate` 時は遷移前に解決済み UA を適用 |
+| `applyUserAgentSettings()` | command | coordinator（設定更新ハンドラ） | なし（`SettingsRepository` から最新読取） | BrowserService | 現 URL に対する UA 差分がある場合のみ `setUserAgentOverride` と 1 回のリロードを実行 |
 | `injectTouch(frame)` / `injectText(text)` / `injectKey(key)` | command | coordinator（WS 入力チャネル） | `TouchFrame` / テキスト / `SpecialKey` | BrowserInputRouter | CDP 専用（`Input.dispatchTouchEvent` 等）。マウスエミュレーション・X11 へのフォールバック禁止（AGENTS.md §4-5） |
-| `PageNavigationEvent` | event（外部由来） | CdpClientPort（Chrome） | 遷移種別 | BrowserService | 即時同期の主経路。ポーリングはフォールバック（仕様 06 §2.4） |
+| `PageNavigationEvent` | event（外部由来） | CdpClientPort（Chrome） | 遷移種別 | BrowserService | 即時同期の主経路。ドメイン跨ぎ遷移で UA 解決結果が変わった場合は `setUserAgentOverride` 後に 1 回のみリロード（ループ防止、仕様 06 §2.6） |
 
 ## 4. 集約と不変条件
 
@@ -61,6 +63,7 @@
 7. **表示スケール・寸法のクランプ**: `displayScale` は `clampDisplayScale()`（範囲 `[50, 250]`）を通った値のみ保持し、`viewport` は `AlignedDimensions` のみを受け取る（仕様 06 AC-04、仕様 05 §2.3）。
 8. **タイマーの単一所有と固定順序クリア**: 3 タイマーは facade が start/stop し、`Clock` 抽象のみを用いる。`stop()` は `clearAllTimers()`（monitor → cdpReconnect → crashRestart）→ CDP 切断 → プロセス逆順解放の唯一経路を通る。
 9. **PulseAudio 自己修復**: 起動前掃除（stale ソケット除去 + デーモン停止）→ 起動 → 最大 3 秒待機、無応答時は掃除・再生成を 1 度だけ再試行してから失敗とする（fail-fast は自己修復の後。仕様 06 §2.1 / AC-08）。仮想シンクは既定・音量 100%・ミュート解除を強制する。
+10. **UA 上書きと画面寸法の分離**: UA 変更は CDP `Emulation.setUserAgentOverride`（Chromium 系は Client Hints `userAgentMetadata` 含む）のみで行い、起動引数 `--user-agent=`（`default` 復帰不能の要因）および `Emulation.setDeviceMetricsOverride`（物理ウィンドウ境界・Xvfb 配信寸法との不整合要因）は絶対に呼ばない（仕様 06 AC-23・AC-24）。すべての UA 適用とリロード判定は単一直列キュー（`enqueueUserAgentSync`）経由で実行し、同一 UA 適用済み状態での重複リロードを抑止する。
 
 ## 5. 値オブジェクトと公開契約
 
@@ -81,7 +84,7 @@
 | 相手コンテキスト | 方向 | 契約（Port 名 / DTO / イベント） | architecture.md §2.3 対応行 |
 | :--- | :--- | :--- | :--- |
 | power（`domains/power`） | power → browser（提供側として） | `PowerBrowserPort`: `freezeTree()`, `resumeTree()`, `restartBrowser()`, `setMonitoringPaused(bool)` | `PowerBrowserPort` 行 |
-| settings（`domains/settings`） | settings → browser | `SettingsRepository.getCurrent()`（ホーム URL・タイムゾーン・`displayScale` の読み取りのみ。設定保存はしない） | `SettingsRepository` 行 |
+| settings（`domains/settings`） | settings → browser | `SettingsRepository.getCurrent()`（ホーム URL・タイムゾーン・`displayScale`・`userAgent`・`favorites` の読み取りのみ。設定保存はしない） | `SettingsRepository` 行 |
 | app / coordinator | 双方向 | `container.ts` が通知 callback を配線。HUD 操作は coordinator 経由で `BrowserControlPort` コマンドとして届く | §2.1 マトリクス `server/app` 行 |
 | infra（`server/src/infra`） | 消費 | `Clock`（全待機・タイマー）、`ProcessRunner` / `ProcessTreeController`（spawn・`terminateWithEscalation`・`SIGSTOP`/`SIGCONT`）、`CdpClientPort` 実装 | `Clock` 行・`PowerBrowserPort` 行の脚注 |
 

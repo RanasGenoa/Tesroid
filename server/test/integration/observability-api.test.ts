@@ -74,6 +74,7 @@ function createBoundaryBrowserFake(): BrowserControlPort {
     reload: async () => {},
     toggleFullscreen: async () => {},
     setDisplayScale: async () => {},
+    applyUserAgentSettings: async () => {},
     resizeViewport: async () => {},
     getCurrentViewport: () => ({ width: 1_280, height: 720 }),
     injectTouch: async () => {},

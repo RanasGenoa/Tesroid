@@ -114,6 +114,17 @@ export class SettingsHandlers {
       }
     }
 
+    const userAgentOrFavoritesChanged =
+      JSON.stringify(saved.userAgent) !== JSON.stringify(prev.userAgent) ||
+      JSON.stringify(saved.favorites) !== JSON.stringify(prev.favorites);
+    if (userAgentOrFavoritesChanged) {
+      try {
+        await this.deps.browser.applyUserAgentSettings();
+      } catch {
+        // Live User-Agent apply failure must not roll back persisted settings.
+      }
+    }
+
     const maxSizeChanged = saved.stream.maxSize !== prev.stream.maxSize;
     const profileScaleChanged =
       saved.stream.clientProfile.active !== prev.stream.clientProfile.active ||

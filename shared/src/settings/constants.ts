@@ -5,6 +5,7 @@ import type {
   SetupQualityChoice,
   StreamSettings,
 } from "./schema.js";
+import { DEFAULT_USER_AGENT_SETTINGS } from "./user-agent.js";
 
 export const PIN_PATTERN = /^\d{4,8}$/;
 export const PIN_MIN_LENGTH = 4;
@@ -116,7 +117,13 @@ export const MAX_FAVORITES = 100;
 
 export const DEFAULT_FAVORITES: readonly FavoriteItem[] = [
   { id: "youtube", title: "YouTube", url: "https://www.youtube.com", isHome: true },
-  { id: "tver", title: "TVer", url: "https://tver.jp", isHome: false },
+  {
+    id: "tver",
+    title: "TVer",
+    url: "https://tver.jp",
+    isHome: false,
+    userAgentPresetId: "windows",
+  },
   {
     id: "prime-video",
     title: "Prime Video",
@@ -164,4 +171,5 @@ export const DEFAULT_APP_SETTINGS: Readonly<AppSettings> = {
   timezone: DEFAULT_TIMEZONE,
   stream: DEFAULT_STREAM_SETTINGS,
   favorites: DEFAULT_FAVORITES,
+  userAgent: DEFAULT_USER_AGENT_SETTINGS,
 };

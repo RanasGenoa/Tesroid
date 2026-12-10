@@ -28,6 +28,11 @@ export interface BrowserRuntimeKernel {
   setDisplayScaleValue(value: number): void;
   pageInfo(): BrowserPageInfo;
   setPageInfo(info: BrowserPageInfo): void;
+  appliedUserAgentKey(): string | null;
+  setAppliedUserAgentKey(key: string | null): void;
+  lastUaReloadUrl(): string | null;
+  setLastUaReloadUrl(url: string | null): void;
+  enqueueUserAgentSync<T>(task: () => Promise<T>): Promise<T>;
   scheduleCdpReconnect(): void;
   clearCdpReconnectTimer(): void;
   scheduleCrashRestart(lifetimeMs: number): void;
@@ -39,7 +44,7 @@ export interface BrowserRuntimeKernel {
   stop(): Promise<void>;
   connectCdpAndInitialize(): Promise<void>;
   launchChromeProcess(): Promise<void>;
-  pollPageInfoOnce(): Promise<void>;
+  pollPageInfoOnce(syncUserAgent?: boolean): Promise<void>;
   handlePageNavigationEvent(event: PageNavigationEvent): void;
   terminateProcess(proc: ManagedProcess | null): Promise<void>;
   waitClockMs(delayMs: number): Promise<void>;
