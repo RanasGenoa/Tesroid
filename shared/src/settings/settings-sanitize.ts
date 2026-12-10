@@ -178,8 +178,16 @@ export function sanitizeStoredSettings(raw: unknown): AppSettings {
   const rawFavorites = favoritesValidation.ok
     ? favoritesValidation.value
     : DEFAULT_FAVORITES.map((item) => ({ ...item }));
+  const isLegacyWithoutUserAgent = raw.userAgent === undefined;
+  const migratedFavorites = isLegacyWithoutUserAgent
+    ? rawFavorites.map((fav) =>
+        fav.id === "tver" && fav.userAgentPresetId === undefined
+          ? { ...fav, userAgentPresetId: "windows" }
+          : fav,
+      )
+    : rawFavorites;
   const rawUserAgent = sanitizeUserAgentSettings(raw.userAgent);
-  const reconciled = reconcileUserAgentReferences(rawUserAgent, rawFavorites);
+  const reconciled = reconcileUserAgentReferences(rawUserAgent, migratedFavorites);
 
   return {
     isSetupCompleted,

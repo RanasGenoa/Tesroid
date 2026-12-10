@@ -51,7 +51,7 @@
   2. `legacyDataDetected = true` の待機モードでは Chrome・エンコーダ・テレメトリを起動せず、`POST /api/setup` は HTTP `409` で拒否する。
   3. 完全削除の対象は `shared/src/types/session.ts` の `FACTORY_RESET_DATA_ENTRIES`（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）に厳格限定し、`DATA_DIR` マウントポイント自体およびユーザーの任意ファイルは絶対に削除しない。
   4. `NodeDataDirectoryStore` は単一パスセグメント検証および `path.dirname` 照合によりパストラバーサルを構造的に拒否する。
-  5. `userAgent` 設定はビルトイン 3 種（`default` / `windows` / `android`、読取専用）＋カスタム最大 20 件で管理し、カスタムプリセット削除または無効 ID 検出時は `reconcileUserAgentReferences` により `globalPresetId` を `default` へ、該当お気に入りの `userAgentPresetId` を `null`（グローバルに従う）へ自動修復する。旧 `settings.json`（`userAgent` 未定義）読み込み時は既存の `favorites` を上書きせず `userAgent` のみ既定値で補完する。
+  5. `userAgent` 設定はビルトイン 3 種（`default` / `windows` / `android`、読取専用）＋カスタム最大 20 件で管理し、カスタムプリセット削除または無効 ID 検出時は `reconcileUserAgentReferences` により `globalPresetId` を `default` へ、該当お気に入りの `userAgentPresetId` を `null`（グローバルに従う）へ自動修復する。旧 `settings.json`（`userAgent` 未定義）からの初回移行時のみ、既存の他お気に入りを保持したまま `id === "tver"`（UA 未指定）へ `"windows"` を補完し、`userAgent` 定義済みの設定では再付与しない。
 - 状態変更経路: `SettingsService` / `SystemResetHandlers` 経由のみ。
 
 ## 5. 値オブジェクトと公開契約

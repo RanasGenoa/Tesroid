@@ -16,13 +16,29 @@ describe("user-agent presets", () => {
     expect(secondFav?.userAgentPresetId).toBe("windows");
   });
 
-  it("restores missing userAgent in legacy settings", () => {
-    const sanitized = sanitizeStoredSettings({
+  it("restores missing userAgent in legacy settings and sets TVer UA to windows only on first migration", () => {
+    const migrated = sanitizeStoredSettings({
       isSetupCompleted: false,
       timezone: "Asia/Tokyo",
-      favorites: [],
+      favorites: [
+        { id: "youtube", title: "YouTube", url: "https://www.youtube.com", isHome: true },
+        { id: "tver", title: "TVer", url: "https://tver.jp", isHome: false },
+      ],
     });
-    expect(sanitized.userAgent).toEqual(DEFAULT_USER_AGENT_SETTINGS);
+    expect(migrated.userAgent).toEqual(DEFAULT_USER_AGENT_SETTINGS);
+    expect(migrated.favorites[0]?.userAgentPresetId).toBeUndefined();
+    expect(migrated.favorites[1]?.userAgentPresetId).toBe("windows");
+
+    const alreadyMigrated = sanitizeStoredSettings({
+      isSetupCompleted: false,
+      timezone: "Asia/Tokyo",
+      userAgent: DEFAULT_USER_AGENT_SETTINGS,
+      favorites: [
+        { id: "youtube", title: "YouTube", url: "https://www.youtube.com", isHome: true },
+        { id: "tver", title: "TVer", url: "https://tver.jp", isHome: false },
+      ],
+    });
+    expect(alreadyMigrated.favorites[1]?.userAgentPresetId).toBeUndefined();
   });
 
   it("validates custom presets", () => {
