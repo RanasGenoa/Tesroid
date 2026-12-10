@@ -7,7 +7,8 @@ export type ServerLogEvent =
   | "ws_auth_lifecycle"
   | "ws_close"
   | "ws_handler_error"
-  | "system_reset_lifecycle";
+  | "system_reset_lifecycle"
+  | "auth_lockout_startup_blocked";
 
 export type ServerLogFields = Readonly<Record<string, string | number | boolean | null>>;
 

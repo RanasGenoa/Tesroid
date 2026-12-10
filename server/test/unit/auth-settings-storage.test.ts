@@ -3,13 +3,18 @@ import os from "node:os";
 import path from "node:path";
 import { AUTH_SECURITY_CONSTANTS, DEFAULT_TIMEZONE, MAX_FAVORITES } from "@tesroid/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { createAppContainer } from "../../src/app/container.js";
 import {
   CryptoTokenGenerator,
   LockoutManager,
   SessionTokenStore,
 } from "../../src/domains/auth/index.js";
 import { SettingsDomainError, SettingsService } from "../../src/domains/settings/index.js";
-import { NodeAtomicJsonStore } from "../../src/infra/index.js";
+import {
+  NodeAtomicJsonStore,
+  parseServerEnv,
+  type StructuredLogger,
+} from "../../src/infra/index.js";
 import {
   FakeAtomicJsonStore,
   FakeClock,
@@ -174,5 +179,238 @@ describe("Unit: Atomic Storage, Settings, TokenStore & LockoutManager (Spec 01)"
     });
     await expect(corruptManager.loadAndAssertUnlocked()).rejects.toThrow(FakeProcessExitError);
     expect(corruptExit.exitCodes).toEqual([1]);
+  });
+});
+
+function createRecordingLogger(): {
+  readonly logger: StructuredLogger;
+  readonly entries: Array<{ readonly event: string; readonly fields: Record<string, unknown> }>;
+} {
+  const entries: Array<{ readonly event: string; readonly fields: Record<string, unknown> }> = [];
+  return {
+    entries,
+    logger: {
+      info: (event, fields) => {
+        entries.push({ event, fields: { ...fields } });
+      },
+    },
+  };
+}
+
+describe("仕様 01 AC-16 (V0.X 形式 lockout.json の未ロック読み込みと失敗回数引き継ぎ)", () => {
+  it("loads unlocked V0.X lockout.json with lastFailureTimestamp=0 without exiting", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({ consecutiveFailures: 0, lastFailureTimestamp: 0, isLocked: false }),
+      "utf8",
+    );
+
+    const manager = new LockoutManager({ clock, store, filePath, processExit });
+    const record = await manager.loadAndAssertUnlocked();
+
+    expect(processExit.exitCodes).toEqual([]);
+    expect(record).toEqual({
+      consecutiveFailures: 0,
+      isLocked: false,
+      lastFailureAt: null,
+    });
+    expect(manager.getStatus()).toEqual({
+      consecutiveFailures: 0,
+      isLocked: false,
+      remainingAttempts: 10,
+      lastFailureAt: null,
+    });
+  });
+
+  it("loads unlocked V0.X lockout.json with nonzero lastFailureTimestamp and preserves failure count", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_100_000);
+    const processExit = new FakeProcessExit();
+    const lastTs = 1_700_000_000_000;
+
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({ consecutiveFailures: 3, lastFailureTimestamp: lastTs, isLocked: false }),
+      "utf8",
+    );
+
+    const manager = new LockoutManager({ clock, store, filePath, processExit });
+    const record = await manager.loadAndAssertUnlocked();
+
+    expect(processExit.exitCodes).toEqual([]);
+    expect(record).toEqual({
+      consecutiveFailures: 3,
+      isLocked: false,
+      lastFailureAt: new Date(lastTs).toISOString(),
+    });
+    expect(manager.getStatus().remainingAttempts).toBe(7);
+
+    const nextStatus = await manager.recordFailure();
+    expect(nextStatus.consecutiveFailures).toBe(4);
+    expect(nextStatus.remainingAttempts).toBe(6);
+  });
+});
+
+describe("仕様 01 AC-17 (起動時ロックアウト・破損による fail-closed 終了時の構造化エラーログ)", () => {
+  it("exits(1) and logs structured error when V0.X lockout.json has isLocked=true", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+    const { logger, entries } = createRecordingLogger();
+
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        consecutiveFailures: 10,
+        lastFailureTimestamp: 1_700_000_000_000,
+        isLocked: true,
+      }),
+      "utf8",
+    );
+
+    const manager = new LockoutManager({ clock, store, filePath, processExit, logger });
+    await expect(manager.loadAndAssertUnlocked()).rejects.toThrow(FakeProcessExitError);
+    expect(processExit.exitCodes).toEqual([1]);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.event).toBe("auth_lockout_startup_blocked");
+    expect(entries[0]?.fields.level).toBe("error");
+    expect(entries[0]?.fields.reason).toBe("lockout_active");
+    expect(entries[0]?.fields.filePath).toBe(filePath);
+    expect(String(entries[0]?.fields.recovery)).toContain("lockout.json");
+  });
+
+  it("exits(1) and logs structured error when V0.X lockout.json has consecutiveFailures >= 10 even with isLocked=false", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+    const { logger, entries } = createRecordingLogger();
+
+    await fs.writeFile(
+      filePath,
+      JSON.stringify({
+        consecutiveFailures: 10,
+        lastFailureTimestamp: 1_700_000_000_000,
+        isLocked: false,
+      }),
+      "utf8",
+    );
+
+    const manager = new LockoutManager({ clock, store, filePath, processExit, logger });
+    await expect(manager.loadAndAssertUnlocked()).rejects.toThrow(FakeProcessExitError);
+    expect(processExit.exitCodes).toEqual([1]);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.event).toBe("auth_lockout_startup_blocked");
+    expect(entries[0]?.fields.level).toBe("error");
+    expect(entries[0]?.fields.reason).toBe("lockout_active");
+    expect(entries[0]?.fields.filePath).toBe(filePath);
+    expect(String(entries[0]?.fields.recovery)).toContain("lockout.json");
+  });
+
+  it("exits(1) and logs structured error when lockout.json contains corrupted JSON", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+    const { logger, entries } = createRecordingLogger();
+
+    await fs.writeFile(filePath, "{corrupt", "utf8");
+
+    const manager = new LockoutManager({ clock, store, filePath, processExit, logger });
+    await expect(manager.loadAndAssertUnlocked()).rejects.toThrow(FakeProcessExitError);
+    expect(processExit.exitCodes).toEqual([1]);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.event).toBe("auth_lockout_startup_blocked");
+    expect(entries[0]?.fields.level).toBe("error");
+    expect(entries[0]?.fields.reason).toBe("lockout_read_error");
+    expect(entries[0]?.fields.filePath).toBe(filePath);
+    expect(String(entries[0]?.fields.recovery)).toContain("lockout.json");
+  });
+
+  it("exits(1) and logs structured error for invalid lockout.json schemas", async () => {
+    const dir = await makeTempDir();
+    const store = new NodeAtomicJsonStore();
+    const filePath = path.join(dir, "lockout.json");
+    const clock = new FakeClock(1_700_000_000_000);
+
+    const invalidPayloads: readonly unknown[] = [
+      { consecutiveFailures: 0, isLocked: false },
+      { consecutiveFailures: 0, lastFailureTimestamp: -1, isLocked: false },
+      { consecutiveFailures: 0, lastFailureTimestamp: 1.5, isLocked: false },
+      { consecutiveFailures: 0, lastFailureTimestamp: 9_000_000_000_000_000, isLocked: false },
+      { consecutiveFailures: 0, isLocked: false, lastFailureAt: 123, lastFailureTimestamp: 0 },
+    ];
+
+    for (const payload of invalidPayloads) {
+      await fs.writeFile(filePath, JSON.stringify(payload), "utf8");
+      const processExit = new FakeProcessExit();
+      const { logger, entries } = createRecordingLogger();
+      const manager = new LockoutManager({ clock, store, filePath, processExit, logger });
+
+      await expect(manager.loadAndAssertUnlocked()).rejects.toThrow(FakeProcessExitError);
+      expect(processExit.exitCodes).toEqual([1]);
+
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.event).toBe("auth_lockout_startup_blocked");
+      expect(entries[0]?.fields.level).toBe("error");
+      expect(entries[0]?.fields.reason).toBe("lockout_invalid_schema");
+      expect(entries[0]?.fields.filePath).toBe(filePath);
+      expect(String(entries[0]?.fields.recovery)).toContain("lockout.json");
+    }
+  });
+
+  it("wires container logger to LockoutManager on startup lockout exit", async () => {
+    const dataDir = await makeTempDir();
+    const lockoutPath = path.join(dataDir, "lockout.json");
+    await fs.writeFile(
+      lockoutPath,
+      JSON.stringify({
+        consecutiveFailures: 10,
+        lastFailureTimestamp: 1_700_000_000_000,
+        isLocked: true,
+      }),
+      "utf8",
+    );
+
+    const clock = new FakeClock(1_700_000_000_000);
+    const processExit = new FakeProcessExit();
+    const { logger, entries } = createRecordingLogger();
+    const container = createAppContainer(parseServerEnv({ DATA_DIR: dataDir }), {
+      clock,
+      processExit,
+      logger,
+    });
+
+    try {
+      await expect(container.coordinator.initialize()).rejects.toThrow(FakeProcessExitError);
+      expect(processExit.exitCodes).toEqual([1]);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          event: "auth_lockout_startup_blocked",
+          fields: expect.objectContaining({
+            level: "error",
+            reason: "lockout_active",
+            filePath: lockoutPath,
+          }),
+        }),
+      );
+    } finally {
+      await container.dispose();
+    }
   });
 });

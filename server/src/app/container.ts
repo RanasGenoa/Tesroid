@@ -123,6 +123,7 @@ export function createAppContainer(
     store: jsonStore,
     filePath: path.join(env.dataDir, "lockout.json"),
     processExit,
+    logger,
   });
 
   let sessionRef: SessionServicePort | undefined;
