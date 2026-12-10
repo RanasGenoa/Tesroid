@@ -175,9 +175,18 @@ export function buildVirtualFullscreenScript(): string {
 
   injectStyle();
 
-  const dispatchFsEvent = () => {
-    if (doc && typeof g.Event === "function" && typeof doc.dispatchEvent === "function") {
-      doc.dispatchEvent(new g.Event("fullscreenchange"));
+  const dispatchFsEvent = (target) => {
+    if (typeof g.Event !== "function") {
+      return;
+    }
+    // W3C Fullscreen API 準拠: 接続済みターゲット要素から bubbles/composed 付きで発火し、要素→document→window へ伝播させる。
+    const event = new g.Event("fullscreenchange", { bubbles: true, composed: true });
+    if (target && target.isConnected && typeof target.dispatchEvent === "function") {
+      target.dispatchEvent(event);
+      return;
+    }
+    if (doc && typeof doc.dispatchEvent === "function") {
+      doc.dispatchEvent(event);
     }
   };
 
@@ -220,7 +229,7 @@ export function buildVirtualFullscreenScript(): string {
         doc.documentElement.style.zoom = "1";
       }
     }
-    dispatchFsEvent();
+    dispatchFsEvent(target);
     syncReflow(true);
     return Promise.resolve();
   };
@@ -237,7 +246,7 @@ export function buildVirtualFullscreenScript(): string {
     if (typeof g.__tesroidApplyDisplayScale === "function") {
       g.__tesroidApplyDisplayScale();
     }
-    dispatchFsEvent();
+    dispatchFsEvent(current);
     syncReflow(false);
     return Promise.resolve();
   };
@@ -252,34 +261,34 @@ export function buildVirtualFullscreenScript(): string {
   if (docProto) {
     docProto.exitFullscreen = exitVfs;
     docProto.webkitExitFullscreen = exitVfs;
-    try {
-      Object.defineProperty(docProto, "fullscreenElement", {
-        get: () => g.__tesroidVfsElement || null,
-        configurable: true,
-      });
-      Object.defineProperty(docProto, "fullscreenEnabled", {
-        get: () => true,
-        configurable: true,
-      });
-    } catch {
-      // Ignore if Document prototype properties are non-configurable.
+    for (const [prop, getter] of [
+      ["fullscreenElement", () => g.__tesroidVfsElement || null],
+      ["webkitFullscreenElement", () => g.__tesroidVfsElement || null],
+      ["fullscreenEnabled", () => true],
+      ["webkitFullscreenEnabled", () => true],
+    ]) {
+      try {
+        Object.defineProperty(docProto, prop, { get: getter, configurable: true });
+      } catch {
+        // Ignore if Document prototype properties are non-configurable.
+      }
     }
   }
 
   if (doc) {
     doc.exitFullscreen = exitVfs;
     doc.webkitExitFullscreen = exitVfs;
-    try {
-      Object.defineProperty(doc, "fullscreenElement", {
-        get: () => g.__tesroidVfsElement || null,
-        configurable: true,
-      });
-      Object.defineProperty(doc, "fullscreenEnabled", {
-        get: () => true,
-        configurable: true,
-      });
-    } catch {
-      // Ignore if already inherited from Document prototype.
+    for (const [prop, getter] of [
+      ["fullscreenElement", () => g.__tesroidVfsElement || null],
+      ["webkitFullscreenElement", () => g.__tesroidVfsElement || null],
+      ["fullscreenEnabled", () => true],
+      ["webkitFullscreenEnabled", () => true],
+    ]) {
+      try {
+        Object.defineProperty(doc, prop, { get: getter, configurable: true });
+      } catch {
+        // Ignore if already inherited from Document prototype.
+      }
     }
   }
 
