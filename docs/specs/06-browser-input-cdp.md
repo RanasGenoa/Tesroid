@@ -56,7 +56,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 ### 2.4 車載表示拡大・Web フルスクリーン・スクリプト集約 & ページ監視
 - **スクリプト注入元の単一集約**: WebAuthn 抑止・車載表示拡大・Web フルスクリーン・セッション開始時の初期音量設定のスクリプト注入および設定反映は単一の制御箇所へ集約し、多重定義や拡大率フォールバック値の食い違いを防ぐ。
 - **表示拡大ズーム**: 許容範囲 `50%〜250%`・**既定値 `100%`**（範囲外・無効値は `100%` へフォールバック）をページ全体に適用し、Web フルスクリーン再生中も `100%` を維持する。REST API および WebSocket `SET_ZOOM` の双方で `[50, 250]` クランプと有限数値検証を一貫適用する。
-- **仮想 Web フルスクリーン**: DOM Fullscreen API をインターセプトし、OS フルスクリーンへ遷移させずビューポート全面（`100vw × 100vh`・最前面・アスペクト比維持）へ拡大する。YouTube の画面サイズ判定（2 秒後のフルスクリーンボタン無効化）をウィンドウ寸法応答で回避し、ダークテーマ/シアターモード Cookie 付与を行う。YouTube プレイヤーではフルスクリーンボタンの操作維持（`disabled` / `aria-disabled` 除去・`pointer-events` 強制・capture 位相でのボタンタップ遮断）、プレイヤー内部 `toggleFullscreen` の仮想フルスクリーンへの接続、SPA 遷移（`yt-navigate-start`）時の仮想フルスクリーン自動解除を適用し、動画領域以外の装飾（ヘッダー、サイドバー、コメント欄、ガイド、cinematics 効果、プレイヤー背景）を非表示化する。非 YouTube の一般動画要素およびコンテナ要素も同様に全画面化する。
+- **仮想 Web フルスクリーン**: DOM Fullscreen API（`fullscreenElement` / `webkitFullscreenElement` を含む）をインターセプトし、OS フルスクリーンへ遷移させずビューポート全面（`100vw × 100vh`・最前面・アスペクト比維持）へ拡大する。`fullscreenchange` イベントは W3C 仕様準拠の `{ bubbles: true, composed: true }` で接続済みターゲット要素（未接続時は `document`）から発火し、`element`・`document`・`window` のいずれで監視するサイトでもフルスクリーン状態を正しく同期させる。YouTube の画面サイズ判定（2 秒後のフルスクリーンボタン無効化）をウィンドウ寸法応答で回避し、ダークテーマ/シアターモード Cookie 付与を行う。YouTube プレイヤーではフルスクリーンボタンの操作維持（`disabled` / `aria-disabled` 除去・`pointer-events` 強制・capture 位相でのボタンタップ遮断）、プレイヤー内部 `toggleFullscreen` の仮想フルスクリーンへの接続、SPA 遷移（`yt-navigate-start`）時の仮想フルスクリーン自動解除を適用し、動画領域以外の装飾（ヘッダー、サイドバー、コメント欄、ガイド、cinematics 効果、プレイヤー背景）を非表示化する。非 YouTube の一般動画要素およびコンテナ要素も同様に全画面化する。
 - **物理ウィンドウ寸法追従**: リサイズ処理および `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（物理ウィンドウ寸法とキャプチャ矩形を一致させ、レイアウト解像度と配信ピクセルの対応を一意に保つ）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
 - **レイアウト再フロー通知**: 仮想フルスクリーンの進入/解除時および表示拡大ズーム適用後に `window.dispatchEvent(new Event("resize"))` を発行し、プレイヤー側レイアウト再計算を確実に引き起こす。YouTube では併せてプレイヤー内部状態 `setFauxFullscreen(true/false)` を同期する（拡張機能ロードには依存せず CDP 注入スクリプトで再フロー通知を実現する）。
 - **動画サイト側音量のセッション開始時初期化**: セッション開始時（初回ドキュメント適用時）に 1 回だけ動画プレイヤーのミュート解除・音量 100% を適用し、それ以降はイベント監視（`volumechange` / `play`）や定期ポーリングによる再介入を行わない（YouTube インラインプレビュー等のサイト側ミュート制御との非同期 `ScheduleEvent` 無限ループを構造的に排除し、開始後の音量操作はサイト／ユーザー側へ委ねる）。
@@ -180,10 +180,10 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
   - **Given** CDP 接続済みだが `Page.navigate` が失敗するブラウザ状態
   - **When** ナビゲーション要求を実行する
   - **Then** 入力破棄テレメトリが記録され、`2,000 ms` バックオフで Chrome 再起動が予定され、要求自体は失敗として応答される。
-- **AC-20 (仮想フルスクリーンとズーム適用時のレイアウト再フロー通知)**:
+- **AC-20 (仮想フルスクリーンとズーム適用時のレイアウト再フロー通知とイベント伝播)**:
   - **Given** 注入済みの仮想 Web フルスクリーンおよび表示拡大ズームのスクリプト
   - **When** `requestFullscreen` の仮想進入・解除、または表示拡大ズームの再適用を行う
-  - **Then** 各適用後に `window` へ `resize` イベントが発火し、YouTube ホストではプレイヤー要素の `setFauxFullscreen` が進入 `true` / 解除 `false` で同期される。
+  - **Then** 各適用後に `window` へ `resize` イベントが発火し、`fullscreenchange` が `{ bubbles: true, composed: true }` で接続済みターゲット要素から `document`・`window` へ伝播し、`webkitFullscreenElement` も `fullscreenElement` と同期し、YouTube ホストではプレイヤー要素の `setFauxFullscreen` が進入 `true` / 解除 `false` で同期される。
 - **AC-21 (物理ウィンドウ寸法追従によるリサイズ)**:
   - **Given** CDP 接続済みブラウザと、クライアント縦長ビューポート報告から算出したアライメント済み寸法
   - **When** リサイズ処理がビューポートを適用する

@@ -95,7 +95,10 @@ interface SyntheticDomHarness {
     exitFullscreen?: () => Promise<void>;
   };
   readonly playerElement: {
+    isConnected: boolean;
     classList: Set<string>;
+    dispatchedEvents: string[];
+    dispatchEvent(evt: unknown): boolean;
     requestFullscreen?: () => Promise<void>;
   };
   readonly videoElement: {
@@ -149,15 +152,30 @@ function createSyntheticDomHarness(options?: {
   class FakeDocument {}
   class FakeEvent {
     readonly type: string;
-    constructor(type: string) {
+    readonly bubbles: boolean;
+    readonly composed: boolean;
+    constructor(type: string, init?: { bubbles?: boolean; composed?: boolean }) {
       this.type = type;
+      this.bubbles = Boolean(init?.bubbles);
+      this.composed = Boolean(init?.composed);
     }
   }
 
   const headChildren: unknown[] = [];
   const docElementClassList = new FakeClassList();
+  const playerElementEvents: string[] = [];
   const playerElement = Object.assign(new FakeElement(), {
+    isConnected: true,
     classList: new FakeClassList(),
+    dispatchedEvents: playerElementEvents,
+    dispatchEvent(evt: unknown): boolean {
+      const type = (evt as { type?: string }).type ?? "";
+      playerElementEvents.push(type);
+      if ((evt as { bubbles?: boolean }).bubbles) {
+        docObj.dispatchEvent(evt);
+      }
+      return true;
+    },
   });
   const videoElement = Object.assign(new FakeElement(), {
     muted: true,
@@ -296,6 +314,9 @@ function createSyntheticDomHarness(options?: {
     dispatchEvent(evt: unknown): boolean {
       const type = (evt as { type?: string }).type ?? "";
       dispatchedEvents.push(type);
+      if ((evt as { bubbles?: boolean }).bubbles) {
+        windowObj.dispatchEvent(evt);
+      }
       return true;
     },
   });
@@ -1038,24 +1059,50 @@ describe("server/domains/browser (Spec 06)", () => {
     });
   });
   describe("Spec 06 AC-20 レイアウト再フロー通知", () => {
-    it("仮想フルスクリーンの進入/解除とズーム再適用で window resize が発火し YouTube setFauxFullscreen が同期される", () => {
+    it("仮想フルスクリーンの進入/解除とズーム再適用で window resize と W3C 準拠でバブリングする fullscreenchange が発火し webkitFullscreenElement も同期する", () => {
       const harness = createSyntheticDomHarness();
       vm.runInContext(buildVirtualFullscreenScript(), harness.context);
       vm.runInContext(buildDisplayScaleScript(150), harness.context);
 
       const resizeCount = (): number => harness.windowEvents.filter((t) => t === "resize").length;
+      const fsChangeCount = (): number =>
+        harness.windowEvents.filter((t) => t === "fullscreenchange").length;
+      const docWithWebkit = harness.docObj as {
+        exitFullscreen?(): Promise<void>;
+        webkitFullscreenElement?: unknown;
+        webkitFullscreenEnabled?: boolean;
+      };
       // ズームの初期適用でも resize は発火する。
       expect(resizeCount()).toBeGreaterThanOrEqual(1);
+      expect(docWithWebkit.webkitFullscreenEnabled).toBe(true);
 
       const target = harness.playerElement as { requestFullscreen?(): Promise<void> };
       void target.requestFullscreen?.();
       expect(resizeCount()).toBeGreaterThanOrEqual(2);
+      // 接続済みターゲット要素から発火し、element -> document -> window へバブリングすること。
+      expect(harness.playerElement.dispatchedEvents).toEqual(["fullscreenchange"]);
+      expect(harness.dispatchedEvents).toContain("fullscreenchange");
+      expect(fsChangeCount()).toBe(1);
+      expect(docWithWebkit.webkitFullscreenElement).toBe(harness.playerElement);
       expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true]);
 
-      const docObj = harness.docObj as { exitFullscreen?(): Promise<void> };
-      void docObj.exitFullscreen?.();
+      void docWithWebkit.exitFullscreen?.();
       expect(resizeCount()).toBeGreaterThanOrEqual(3);
+      expect(harness.playerElement.dispatchedEvents).toEqual([
+        "fullscreenchange",
+        "fullscreenchange",
+      ]);
+      expect(fsChangeCount()).toBe(2);
+      expect(docWithWebkit.webkitFullscreenElement).toBeNull();
       expect(harness.ytPlayer.fauxFullscreenCalls).toEqual([true, false]);
+
+      // ターゲット要素が DOM から切り離されている場合は document へフォールバック発火し window へバブリングする。
+      harness.playerElement.isConnected = false;
+      void target.requestFullscreen?.();
+      expect(harness.playerElement.dispatchedEvents).toHaveLength(2);
+      expect(fsChangeCount()).toBe(3);
+      void docWithWebkit.exitFullscreen?.();
+      expect(fsChangeCount()).toBe(4);
     });
   });
   describe("Spec 06 AC-02 タッチ注入と切断時安全破棄", () => {
