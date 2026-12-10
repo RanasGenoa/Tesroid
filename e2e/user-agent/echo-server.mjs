@@ -94,6 +94,24 @@ const server = http.createServer(async (req, res) => {
   };
   state.requests.push(record);
 
+  if (host === "site-b.test" && pathname === "/redirect-chain") {
+    res.writeHead(302, {
+      location: "http://site-a.test/hop",
+      "cache-control": "no-store",
+    });
+    res.end();
+    return;
+  }
+
+  if (host === "site-a.test" && pathname === "/hop") {
+    res.writeHead(302, {
+      location: "http://site-a.test/final",
+      "cache-control": "no-store",
+    });
+    res.end();
+    return;
+  }
+
   const crossDomainLinkHtml =
     host === "site-b.test"
       ? `<a id="cross-domain-link" href="http://site-a.test/target" style="position:fixed;inset:80px 40px 40px 40px;display:flex;align-items:center;justify-content:center;background:#1d4ed8;color:#ffffff;font-size:32px;font-weight:700;text-decoration:none;border-radius:12px;">Go to site-a.test/target</a>`

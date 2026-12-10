@@ -29,6 +29,9 @@ const CUSTOM_UA_2_STR =
 const PERSIST_PRESET_NAME = "Persist Preset";
 const PERSIST_PRESET_STR =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 PersistCheck/1.0";
+const IPAD_SAFARI_NAME = "iPad Safari";
+const IPAD_SAFARI_UA =
+  "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
 function resolveHostChromePath() {
   if (process.env.CHROME_EXECUTABLE_PATH) {
@@ -295,6 +298,18 @@ function findCustomPresetRowByName(page, nameText) {
     .locator('[data-testid="ua-preset-list"] .ua-preset-row')
     .filter({ has: page.locator(".ua-preset-meta strong", { hasText: nameText }) })
     .first();
+}
+
+async function getSessionToken(page) {
+  return page.evaluate(() => {
+    const raw = sessionStorage.getItem("tesroid.tabSession.v1");
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw).token ?? null;
+    } catch {
+      return null;
+    }
+  });
 }
 
 async function main() {
@@ -820,15 +835,7 @@ async function main() {
       await tap(page.locator('[data-action="ua-manager-toggle"]'));
       assert.equal(await page.locator('[data-testid="ua-preset-list"] .ua-preset-row').count(), 3);
 
-      const token = await page.evaluate(() => {
-        const raw = sessionStorage.getItem("tesroid.tabSession.v1");
-        if (!raw) return null;
-        try {
-          return JSON.parse(raw).token ?? null;
-        } catch {
-          return null;
-        }
-      });
+      const token = await getSessionToken(page);
       assert.ok(token, "Session token must exist in sessionStorage");
       const apiSettings = await fetchJson(`${TESROID_URL}/api/settings`, {
         headers: { authorization: `Bearer ${token}` },
@@ -997,6 +1004,356 @@ async function main() {
       }
       assert.ok(shrunkBounds.bounds.width < afterBounds.bounds.width);
     })();
+
+    // UC-09
+    await recordResult(
+      "UC-09",
+      "非 default UA 起動状態からの default（Linux 標準 UA）完全復帰（修正 #1 検証）",
+      async () => {
+        await openSettingsTab1(page);
+        const siteARow = findFavoriteRowByTitle(page, "My Custom Site");
+        await tap(siteARow.locator('[data-action="fav-edit"]'));
+        await tap(page.locator('[data-testid="fav-edit-ua-picker"]'));
+        await tap(page.locator('[data-testid="picker-fav-edit-ua"] [data-option-value="windows"]'));
+        await tap(page.locator('[data-action="fav-edit-save"]'));
+        assert.equal(
+          (await findFavoriteRowByTitle(page, "My Custom Site").locator(".ua-badge").textContent())?.trim(),
+          "UA: Windows (Chrome)",
+        );
+
+        await tap(findFavoriteRowByTitle(page, "My Custom Site").locator('[data-action="fav-home"]'));
+        await sleep(500);
+
+        const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"));
+        assert.equal(saved.favorites[0].title, "My Custom Site");
+        assert.equal(saved.favorites[0].isHome, true);
+        assert.equal(saved.favorites[0].userAgentPresetId, "windows");
+
+        await activeContext.close();
+        activeContext = null;
+
+        await resetEcho();
+        dockerCompose(["restart", "tesroid"], dataDir, { stdio: "inherit" });
+        await waitForHttp(
+          `${TESROID_URL}/api/status`,
+          (d) => d && d.isSetupCompleted === true,
+          60_000,
+          "tesroid status after UC-09 restart",
+        );
+
+        const reopened = await openClientPage(browser, dialogs);
+        activeContext = reopened.context;
+        page = reopened.page;
+        await loginWithPin(page, PIN);
+        const mainProc = await waitForChromeAndCdp(dataDir);
+        assert.ok(
+          !mainProc.cmd.includes("--user-agent="),
+          "Chrome main process must not include --user-agent=",
+        );
+
+        const { match: initialWin } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) =>
+              r.host === "site-a.test" &&
+              String(r.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          const beacon = s.beacons.find(
+            (b) =>
+              b.host === "site-a.test" && String(b.userAgent || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-09 initial home URL Windows UA via CDP override");
+        assert.equal(initialWin.req.headers["sec-ch-ua-platform"], '"Windows"');
+        assert.equal(initialWin.beacon.platform, "Win32");
+
+        // Transition to site-b.test (global default Linux UA) without restarting Chrome
+        await resetEcho();
+        await navigateViaSettings(page, "http://site-b.test/");
+        const { match: linuxRecovery } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) =>
+              r.host === "site-b.test" &&
+              String(r.headers["user-agent"] || "").includes("X11; Linux x86_64"),
+          );
+          const beacon = s.beacons.find(
+            (b) =>
+              b.host === "site-b.test" &&
+              String(b.userAgent || "").includes("X11; Linux x86_64"),
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-09 complete Linux UA recovery on site-b.test");
+
+        assert.ok(!String(linuxRecovery.req.headers["user-agent"]).includes("Windows NT"));
+        assert.equal(linuxRecovery.req.headers["sec-ch-ua-platform"], '"Linux"');
+        assert.equal(linuxRecovery.beacon.platform, "Linux x86_64");
+        assert.equal(
+          getChromeMainPid(dataDir)?.pid,
+          mainProc.pid,
+          "Chrome main PID must not change when reverting to default Linux UA",
+        );
+      },
+    )();
+
+    // UC-10
+    await recordResult(
+      "UC-10",
+      "クロスドメイン・リダイレクト連鎖での直列化と二重リロード抑止（修正 #2 検証）",
+      async () => {
+        await resetEcho();
+        await navigateViaSettings(page, "http://site-b.test/redirect-chain");
+
+        const { match: finalMatch } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) =>
+              r.host === "site-a.test" &&
+              r.path === "/final" &&
+              String(r.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          const beacon = s.beacons.find(
+            (b) =>
+              b.host === "site-a.test" &&
+              b.path === "/final" &&
+              String(b.userAgent || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-10 final Windows UA render after cross-domain redirect chain");
+
+        assert.equal(finalMatch.req.headers["sec-ch-ua-platform"], '"Windows"');
+        assert.equal(finalMatch.beacon.platform, "Win32");
+
+        await sleep(5_000);
+        const afterWait = await getEchoState();
+        assert.ok(
+          afterWait.requests.some((r) => r.host === "site-b.test" && r.path === "/redirect-chain"),
+          "Redirect chain entry request must be recorded",
+        );
+        assert.ok(
+          afterWait.requests.some((r) => r.host === "site-a.test" && r.path === "/hop"),
+          "Intermediate redirect hop must be recorded",
+        );
+        const finalReqs = afterWait.requests.filter(
+          (r) => r.host === "site-a.test" && r.path === "/final",
+        );
+        assert.ok(
+          finalReqs.length >= 1 && finalReqs.length <= 2,
+          `Expected 1..2 requests to site-a.test/final (no double reload/loop), got ${finalReqs.length}: ${JSON.stringify(finalReqs)}`,
+        );
+        const lastFinal = finalReqs[finalReqs.length - 1];
+        assert.ok(String(lastFinal.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR));
+        assert.equal(lastFinal.headers["sec-ch-ua-platform"], '"Windows"');
+      },
+    )();
+
+    // UC-11
+    await recordResult(
+      "UC-11",
+      "最長ホスト一致（登録順非依存）＋非 Chromium カスタム UA の Client Hints 検証（修正 #3・#4 検証）",
+      async () => {
+        // Part A: longest host match regardless of registration order
+        await openSettingsTab1(page);
+        await page.locator('[data-testid="settings-fav-add-title"]').fill("Play Site A");
+        await page.locator('[data-testid="settings-fav-add-url"]').fill("http://play.site-a.test/");
+        await tap(page.locator('[data-testid="settings-fav-add-ua-picker"]'));
+        await tap(
+          page.locator('[data-testid="picker-settings-fav-add-ua"] [data-option-value="android"]'),
+        );
+        await tap(page.locator('[data-action="settings-fav-add-manual"]'));
+
+        const playRow = findFavoriteRowByTitle(page, "Play Site A");
+        await playRow.waitFor({ state: "visible", timeout: 10_000 });
+        assert.equal(
+          (await playRow.locator(".ua-badge").textContent())?.trim(),
+          "UA: Android (モバイル Chrome)",
+        );
+
+        await sleep(300);
+        const savedAfterAdd = JSON.parse(
+          fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"),
+        );
+        const parentIdx = savedAfterAdd.favorites.findIndex((f) => f.url === "http://site-a.test/");
+        const subIdx = savedAfterAdd.favorites.findIndex(
+          (f) => f.url === "http://play.site-a.test/",
+        );
+        assert.ok(
+          parentIdx >= 0 && subIdx > parentIdx,
+          `Expected parent site-a.test (${parentIdx}) before subdomain play.site-a.test (${subIdx})`,
+        );
+
+        await resetEcho();
+        await navigateViaSettings(page, "http://play.site-a.test/");
+        const { match: playMatch } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) =>
+              r.host === "play.site-a.test" &&
+              String(r.headers["user-agent"] || "").includes(ANDROID_UA_SUBSTR),
+          );
+          const beacon = s.beacons.find(
+            (b) =>
+              b.host === "play.site-a.test" &&
+              String(b.userAgent || "").includes(ANDROID_UA_SUBSTR),
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-11 Part A Android UA on play.site-a.test");
+        assert.equal(playMatch.req.headers["sec-ch-ua-platform"], '"Android"');
+        assert.equal(playMatch.req.headers["sec-ch-ua-mobile"], "?1");
+        assert.equal(playMatch.beacon.platform, "Linux armv8l");
+        assert.equal(playMatch.beacon.userAgentData?.platform, "Android");
+        assert.equal(playMatch.beacon.userAgentData?.mobile, true);
+
+        await resetEcho();
+        await navigateViaSettings(page, "http://site-a.test/");
+        const { match: parentMatch } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) =>
+              r.host === "site-a.test" &&
+              String(r.headers["user-agent"] || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          const beacon = s.beacons.find(
+            (b) =>
+              b.host === "site-a.test" && String(b.userAgent || "").includes(WINDOWS_UA_SUBSTR),
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-11 Part A Windows UA on parent site-a.test");
+        assert.equal(parentMatch.req.headers["sec-ch-ua-platform"], '"Windows"');
+        assert.equal(parentMatch.beacon.platform, "Win32");
+
+        // Part B: non-Chromium custom UA (iPad Safari) omits fake Google Chrome 131 brands
+        await openSettingsTab1(page);
+        if ((await page.locator('[data-testid="ua-preset-manager"]').count()) === 0) {
+          await tap(page.locator('[data-action="ua-manager-toggle"]'));
+        }
+        await page.locator('[data-testid="ua-preset-add-name"]').fill(IPAD_SAFARI_NAME);
+        await page.locator('[data-testid="ua-preset-add-value"]').fill(IPAD_SAFARI_UA);
+        await tap(page.locator('[data-action="ua-preset-add"]'));
+        await findCustomPresetRowByName(page, IPAD_SAFARI_NAME).waitFor({
+          state: "visible",
+          timeout: 10_000,
+        });
+
+        const legacyHomeRow = findFavoriteRowByTitle(page, "My Legacy Home");
+        await tap(legacyHomeRow.locator('[data-action="fav-edit"]'));
+        await tap(page.locator('[data-testid="fav-edit-ua-picker"]'));
+        await tap(
+          page
+            .locator('[data-testid="picker-fav-edit-ua"] .picker-option')
+            .filter({ hasText: IPAD_SAFARI_NAME }),
+        );
+        await tap(page.locator('[data-action="fav-edit-save"]'));
+        assert.equal(
+          (await findFavoriteRowByTitle(page, "My Legacy Home").locator(".ua-badge").textContent())?.trim(),
+          `UA: ${IPAD_SAFARI_NAME}`,
+        );
+
+        await resetEcho();
+        await navigateViaSettings(page, "http://site-b.test/");
+        const { match: safariMatch } = await waitForEcho((s) => {
+          const req = s.requests.find(
+            (r) => r.host === "site-b.test" && r.headers["user-agent"] === IPAD_SAFARI_UA,
+          );
+          const beacon = s.beacons.find(
+            (b) => b.host === "site-b.test" && b.userAgent === IPAD_SAFARI_UA,
+          );
+          return req && beacon ? { req, beacon } : null;
+        }, "UC-11 Part B iPad Safari custom UA on site-b.test");
+        assert.equal(safariMatch.beacon.platform, "iPad");
+
+        const brands = safariMatch.beacon.userAgentData?.brands ?? [];
+        const hasFakeChrome131Brand = brands.some(
+          (b) => b.brand === "Google Chrome" && b.version === "131",
+        );
+        assert.equal(
+          hasFakeChrome131Brand,
+          false,
+          `Non-Chromium UA must not inject fake Google Chrome 131 brand: ${JSON.stringify(brands)}`,
+        );
+        assert.ok(
+          !String(safariMatch.req.headers["sec-ch-ua"] || "").includes('"Google Chrome";v="131"'),
+          `Non-Chromium UA must not send fake Google Chrome 131 sec-ch-ua: ${safariMatch.req.headers["sec-ch-ua"]}`,
+        );
+      },
+    )();
+
+    // UC-12
+    await recordResult(
+      "UC-12",
+      "PUT /api/settings の不正 favorites[].userAgentPresetId 拒否と削除時整合（修正 #5 検証）",
+      async () => {
+        await openSettingsTab1(page);
+        await tap(page.locator('[data-testid="settings-global-ua"]'));
+        await tap(
+          page
+            .locator('[data-testid="picker-settings-global-ua"] .picker-option')
+            .filter({ hasText: IPAD_SAFARI_NAME }),
+        );
+        await page
+          .locator('[data-testid="app-toast"]')
+          .filter({ hasText: "User-Agent を変更しました" })
+          .waitFor({ state: "visible", timeout: 10_000 });
+
+        const token = await getSessionToken(page);
+        assert.ok(token, "Session token must exist for UC-12 API checks");
+
+        const before = await fetchJson(`${TESROID_URL}/api/settings`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        assert.equal(before.userAgent.customPresets.length, 1);
+        assert.equal(before.userAgent.globalPresetId, before.userAgent.customPresets[0].id);
+
+        const invalidFavorites = before.favorites.map((fav, idx) =>
+          idx === 0 ? { ...fav, userAgentPresetId: "nonexistent-ua-id" } : fav,
+        );
+        const badRes = await fetch(`${TESROID_URL}/api/settings`, {
+          method: "PUT",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ favorites: invalidFavorites }),
+        });
+        assert.equal(
+          badRes.status,
+          400,
+          "PUT /api/settings must reject nonexistent favorites[].userAgentPresetId with HTTP 400",
+        );
+
+        const afterBad = await fetchJson(`${TESROID_URL}/api/settings`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        assert.deepEqual(
+          afterBad.favorites,
+          before.favorites,
+          "Existing favorites must remain intact after HTTP 400 rejection",
+        );
+
+        const delRes = await fetch(`${TESROID_URL}/api/settings`, {
+          method: "PUT",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ userAgent: { customPresets: [] } }),
+        });
+        assert.equal(
+          delRes.status,
+          200,
+          "Deleting referenced custom preset via PUT /api/settings must succeed with HTTP 200",
+        );
+        const delBody = await delRes.json();
+        assert.equal(delBody.userAgent.globalPresetId, "default");
+        assert.equal(delBody.userAgent.customPresets.length, 0);
+        const repairedFav = delBody.favorites.find((f) => f.url === "http://site-b.test/");
+        assert.ok(repairedFav, "site-b.test favorite must still exist");
+        assert.equal(repairedFav.userAgentPresetId ?? null, null);
+
+        const afterDelete = await fetchJson(`${TESROID_URL}/api/settings`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        assert.equal(afterDelete.userAgent.globalPresetId, "default");
+        assert.equal(afterDelete.userAgent.customPresets.length, 0);
+        const persistedFav = afterDelete.favorites.find((f) => f.url === "http://site-b.test/");
+        assert.equal(persistedFav?.userAgentPresetId ?? null, null);
+      },
+    )();
 
     console.log("\n=== E2E Summary ===");
     for (const r of results) {
