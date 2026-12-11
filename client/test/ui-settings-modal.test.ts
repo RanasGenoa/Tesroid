@@ -654,11 +654,14 @@ describe("仕様 07 AC-21 セカンダリ端末での設定モーダル閲覧専
       h.settingsModalRoot.querySelector('[data-action="settings-navigate-url"]')?.disabled,
     ).toBe(false);
 
-    // メトリクスタブ: 詳細収集トグルは PUT /api/settings 依存のため無効
+    // メトリクスタブ: 詳細収集トグルおよびサーバーログ全消去は閲覧専用のため無効
     h.store.openModal({ kind: "settings", activeTab: "metrics" });
     await Promise.resolve();
     expect(
       h.settingsModalRoot.querySelector('[data-action="settings-toggle-telemetry"]')?.disabled,
+    ).toBe(true);
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-clear-telemetry"]')?.disabled,
     ).toBe(true);
     h.settingsModalRoot.querySelector('[data-action="settings-toggle-telemetry"]')?.click();
     expect(h.rest.updatePatches).toEqual([]);

@@ -103,6 +103,7 @@ export function renderMetricsTab(
       }),
     ],
   );
+  clearBtn.disabled = ctx.isReadOnly;
   clearBtn.addEventListener("click", () => {
     void handleClearTelemetryTap(ctx, tab);
   });
