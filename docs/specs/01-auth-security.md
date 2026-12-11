@@ -21,7 +21,8 @@
   - クライアントは取得したトークンおよびセッションロールをブラウザのタブ単位セッションストレージに保持し、WebSocket 再接続時の自動再認証（`TOKEN:<token>`）および REST API の `Authorization: Bearer <token>` 認証に使用する。
 - **エンドポイント認証境界**:
   - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、ブラウザ状態取得（`GET /api/browser/status`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
-  - **Bearer トークン必須**: 設定取得・更新（`GET` / `PUT /api/settings`）、システム電源・ライフサイクル制御、保存データ完全リセット（`POST /api/system/factory-reset`）、ブラウザナビゲーション、配信リセット（`POST /api/stream/reset`）。
+  - **Bearer トークン必須**: 設定取得（`GET /api/settings`）、ブラウザナビゲーション。
+  - **プライマリ権威必須（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）**: 設定更新（`PUT /api/settings`、PIN 変更含む）、システム電源・ライフサイクル制御（`POST /api/power/*`）、配信リセット（`POST /api/stream/reset`）、保存データ完全リセット（`POST /api/system/factory-reset`）。
   - **ループバック免除（リモートは Bearer 必須）**: 品質メトリクス取得 API（`/api/metrics/*`）および詳細テレメトリ API（`/api/telemetry/*`）はループバック接続を免除し、外部接続には Bearer トークンを要求する。
   - **WebSocket（`/ws`）**: 未認証状態で認証チャンネル以外のメッセージを受信した場合は認証要求（`AUTH_REQUIRED`）を返す。セットアップ未完了状態で接続された場合でも、有効な 4〜8 桁 PIN が送信された場合は初回 PIN 登録・セットアップ完了としてそのままプライマリセッションを確立することを許容する。
   - **認証チャンネル（`0x12`）の冪等性**: クライアントは 1 つの接続試行に対して認証フレームを最大 1 回のみ送信する（接続確立時の即時送信と `AUTH_REQUIRED` への応答送信のいずれか一方のみとし、二重送信しない）。サーバーはセッションが既に確立済みの接続で受信した 2 枚目以降の認証フレームを無視し、再認証・セッション置換（`SESSION_CONFLICT` / クローズ `4009`）・PIN 連続失敗カウンタの減少をいずれも起こさない。ただし `AUTH_FAILED` 後の明示的な PIN 再入力など、ユーザー操作による新たな認証試行は新しい接続試行として扱い、この単一送信ガードに阻害されない（同一ソケットを再利用する実装へ変更する場合も、認証試行の開始ごとにガードは再設定される）。

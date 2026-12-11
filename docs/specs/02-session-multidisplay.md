@@ -133,6 +133,10 @@
   - **Given** PIN ロックアウトに達していないサーバーと、発行済み TOKEN をタブストレージに保持するクライアント
   - **When** 無効または期限切れのトークンで `TOKEN` 認証フレームを送信する
   - **Then** サーバーは `AUTH_FAILED { reason: "INVALID_TOKEN", remainingAttempts: null }` を返し PIN ロックアウト残回数を減らさず、クライアントはタブストレージとセッション情報を消去してロックアウト画面へ遷移せずに PIN 入力画面へ戻り、`remainingPinAttempts` は保持される。
+- **AC-13 (セカンダリ端末による設定更新・完全リセットの 403 拒否と代理プライマリ昇格後の許可)**:
+  - **Given** セットアップ完了済みサーバーに対し、`PRIMARY` トークンと `SECONDARY_STREAMING` トークンが発行されている状態
+  - **When** セカンダリトークンで `GET /api/settings`・`PUT /api/settings`（配信設定・お気に入り・PIN 変更）・`POST /api/system/factory-reset` を呼び出し、その後プライマリ離脱により当該セカンダリが `ACTING_PRIMARY` へ昇格した状態で `PUT /api/settings` を呼び出す
+  - **Then** 昇格前のセカンダリは `GET /api/settings` のみ HTTP `200` で参照でき、`PUT /api/settings` および `POST /api/system/factory-reset` は HTTP `403`（`FORBIDDEN_SECONDARY`）で拒否され設定・PIN は変更されない。`ACTING_PRIMARY` 昇格後は `PUT /api/settings` が HTTP `200` で受理される。未認証・無効トークンは HTTP `401` で拒否される。
 
 ---
 

@@ -1,5 +1,6 @@
 import type { preHandlerHookHandler } from "fastify";
 import type { AuthServicePort } from "../../domains/auth/ports.js";
+import type { SessionServicePort } from "../../domains/session/ports.js";
 
 const BEARER_HEADER_PATTERN = /^Bearer\s+(\S+)$/i;
 const IPV4_LOOPBACK_OCTETS = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -69,6 +70,34 @@ export function createRequireBearerHook(auth: AuthServicePort): preHandlerHookHa
       return reply.code(401).send({
         error: "Unauthorized",
         code: "UNAUTHORIZED",
+      });
+    }
+  };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.1 / docs/specs/02-session-multidisplay.md#2.1 (AC-13)
+export function createRequirePrimaryAuthorityHook(
+  auth: AuthServicePort,
+  session: SessionServicePort,
+): preHandlerHookHandler {
+  return async (request, reply) => {
+    const token = extractBearerToken(request.headers.authorization);
+    const tokenRecord = token === null ? null : auth.verifyToken(token);
+    if (token === null || tokenRecord === null) {
+      return reply.code(401).send({
+        error: "Unauthorized",
+        code: "UNAUTHORIZED",
+      });
+    }
+
+    const authority = session.getPrimaryAuthority();
+    const isPrimaryOrActing =
+      tokenRecord.role === "PRIMARY" || (authority !== null && authority.token === token);
+    if (!isPrimaryOrActing) {
+      return reply.code(403).send({
+        ok: false,
+        error: "Primary or acting primary role required",
+        code: "FORBIDDEN_SECONDARY",
       });
     }
   };
