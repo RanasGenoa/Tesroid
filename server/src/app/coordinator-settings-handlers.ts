@@ -26,8 +26,8 @@ export interface SettingsHandlersDeps {
   readonly power: PowerControllerPort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
-  /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。 */
-  realignToMaxSize(maxSize: number): Promise<void>;
+  /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。寸法再構成を実行した場合 true。 */
+  realignToMaxSize(maxSize: number): Promise<boolean>;
 }
 
 export class SettingsHandlers {
@@ -141,9 +141,7 @@ export class SettingsHandlers {
     const profileScaleChanged =
       saved.stream.clientProfile.active !== prev.stream.clientProfile.active ||
       saved.stream.clientProfile.custom.scale !== prev.stream.clientProfile.custom.scale;
-    const dimensionsChanged = maxSizeChanged || profileScaleChanged;
-    const videoChanged =
-      dimensionsChanged ||
+    const videoParamsChanged =
       saved.stream.fps !== prev.stream.fps ||
       saved.stream.videoBitrate !== prev.stream.videoBitrate ||
       saved.stream.preset !== prev.stream.preset ||
@@ -153,29 +151,23 @@ export class SettingsHandlers {
       saved.stream.vaapi.gpuColorConvert !== prev.stream.vaapi.gpuColorConvert;
     const audioChanged = saved.stream.audioBitrate !== prev.stream.audioBitrate;
 
+    let realignNoop = false;
     if (maxSizeChanged) {
       try {
-        await this.deps.realignToMaxSize(saved.stream.maxSize);
+        realignNoop = !(await this.deps.realignToMaxSize(saved.stream.maxSize));
       } catch {
         // Live browser/encoder reconfiguration failure must not roll back persisted settings.
       }
-      if (audioChanged) {
-        try {
-          await this.deps.encoder.applySettingsUpdate({
-            videoChanged: false,
-            audioChanged: true,
-            dimensionsChanged: false,
-          });
-        } catch {
-          // Live encoder reconfiguration failure must not roll back persisted settings.
-        }
-      }
-    } else if (videoChanged || audioChanged || dimensionsChanged) {
+    }
+
+    const needVideoApply =
+      (!maxSizeChanged || realignNoop) && (videoParamsChanged || profileScaleChanged);
+    if (needVideoApply || audioChanged) {
       try {
         await this.deps.encoder.applySettingsUpdate({
-          videoChanged,
+          videoChanged: needVideoApply,
           audioChanged,
-          dimensionsChanged,
+          dimensionsChanged: (!maxSizeChanged || realignNoop) && profileScaleChanged,
         });
       } catch {
         // Live encoder reconfiguration failure must not roll back persisted settings.
