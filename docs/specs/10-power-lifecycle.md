@@ -64,6 +64,7 @@
 2. **Buffer-Hold 中に追っかけ不能（`LIVE` 転落）となった再接続**: Hold 状態を維持したまま `LIVE` になると画面が凍結したままとなるため、即座に Hold を解除して `ACTIVE` へ復帰する。
 3. **Hold 中の電源停止（スリープ）要求と非同期再起動の競合**: Hold 解除処理とスリープ停止が競合して停止直後にエンコーダが再起動する事故を防ぐため、Hold 中の停止要求は Hold 再開処理を行わず直接 `SLEEP_PAUSED` へ変換する。
 4. **スリープ状態での状態取得・再起動後の復旧**: スリープ中に明示的なブラウザ再起動が指示された場合は、凍結解除・再起動後にエンコーダ双方を起動して `ACTIVE` へ復帰する。
+5. **`BUFFER_HOLD` / `SLEEP_PAUSED` 中のリサイズ・`maxSize` 変更**: プロセスツリーが `SIGSTOP` 凍結中のため、凍結中は Chrome への CDP `setWindowBounds` 呼び出しを行わず目標寸法のみを保持し、`resumeTree()`（`SIGCONT` 復帰）時に遅延適用する。また非 `ACTIVE` 状態では `streamEpoch` 進行や `STREAM_RESET` によるストリーミング状態機械の強制遷移を行わず、エンコーダの保持寸法のみを更新して電源状態とストリーミング状態の乖離を防ぐ。`maxSize` 変更時は保留中のリサイズデバウンスをキャンセルし、旧 `maxSize` 計算結果による後追い上書きを防ぐ。
 
 ---
 
@@ -98,6 +99,10 @@
   - **Given** 同一プライマリが `BUFFER_HOLD` の `CATCHUP` 排水を行う
   - **When** 生成が停止している
   - **Then** 送出キュー完了かつローカル保持を含む全体残量が `<= 250 ms` に達するまで生成停止を維持したまま送出を継続する。
+- **AC-08 (`BUFFER_HOLD` / `SLEEP_PAUSED` 中のリサイズ・`maxSize` 変更の保留適用と状態整合)**:
+  - **Given** Chrome プロセスツリーが凍結された `BUFFER_HOLD` または `SLEEP_PAUSED` 状態のサーバー
+  - **When** プライマリからの `RESIZE` または設定変更による `maxSize` 再アラインが到着する（保留中デバウンスを含む）
+  - **Then** 凍結中 Chrome への CDP `setWindowBounds` は呼ばれず、電源状態・ストリーミング状態（`BUFFER_HOLD` / `STANDBY`）および `streamEpoch` の乖離は発生せず、`maxSize` 再アライン時は旧デバウンスがキャンセルされ、`resumeTree()` 時に最新の目標寸法が Chrome ウィンドウへ遅延適用される。
 ---
 
 ## 6. 要確認事項
