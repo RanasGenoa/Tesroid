@@ -6,7 +6,7 @@ import {
 } from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
-import { createRequireBearerHook } from "./auth-middleware.js";
+import { createRequireBearerHook, createRequirePrimaryAuthorityHook } from "./auth-middleware.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22,6 +22,10 @@ const PIN_VERIFY_FAILURE_MESSAGES = {
 // Spec: docs/specs/01-auth-security.md#2.1
 export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: AppContainer): void {
   const requireBearer = createRequireBearerHook(container.auth);
+  const requirePrimaryAuthority = createRequirePrimaryAuthorityHook(
+    container.auth,
+    container.session,
+  );
 
   app.get("/api/status", () => {
     return container.coordinator.getSystemStatus();
@@ -69,7 +73,7 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     return toPublicSettings(container.settings.getCurrent());
   });
 
-  app.put("/api/settings", { preHandler: requireBearer }, async (request) => {
+  app.put("/api/settings", { preHandler: requirePrimaryAuthority }, async (request) => {
     return container.coordinator.updateSettings(request.body as SettingsUpdateInput);
   });
 
@@ -90,20 +94,24 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     });
   });
 
-  app.post("/api/system/factory-reset", { preHandler: requireBearer }, async (request, reply) => {
-    const body = isRecord(request.body) ? request.body : {};
-    const pin = typeof body.pin === "string" ? body.pin : undefined;
-    const result = await container.coordinator.factoryReset(pin);
-    if (result.ok) {
-      return result.response;
-    }
-    return reply.code(result.statusCode).send({
-      ok: false,
-      code: result.code,
-      error: result.error,
-      ...(result.remainingAttempts !== undefined
-        ? { remainingAttempts: result.remainingAttempts }
-        : {}),
-    });
-  });
+  app.post(
+    "/api/system/factory-reset",
+    { preHandler: requirePrimaryAuthority },
+    async (request, reply) => {
+      const body = isRecord(request.body) ? request.body : {};
+      const pin = typeof body.pin === "string" ? body.pin : undefined;
+      const result = await container.coordinator.factoryReset(pin);
+      if (result.ok) {
+        return result.response;
+      }
+      return reply.code(result.statusCode).send({
+        ok: false,
+        code: result.code,
+        error: result.error,
+        ...(result.remainingAttempts !== undefined
+          ? { remainingAttempts: result.remainingAttempts }
+          : {}),
+      });
+    },
+  );
 }
