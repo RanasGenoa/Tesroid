@@ -276,6 +276,23 @@ export class SessionService implements SessionServicePort {
     }
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.1 (AC-19)
+  revokeAllSessionsForReauth(reason: string): readonly SessionConnectionId[] {
+    this.deps.registry.cancelReloadGrace();
+    this.activePrimaryToken = null;
+    this.pendingGracePrimaryToken = null;
+    this.tokenLastRole.clear();
+    this.deps.registry.clearPrimaryFeedback();
+    const sessions = this.deps.registry.getAll();
+    const revokedIds: SessionConnectionId[] = [];
+    for (const session of sessions) {
+      this.deps.registry.remove(session.id);
+      revokedIds.push(session.id);
+      session.transport.close(WS_CLOSE_CODE.NORMAL, reason);
+    }
+    return revokedIds;
+  }
+
   // Spec: docs/specs/10-power-lifecycle.md#2.3
   hasActivePrimaryOrActing(): boolean {
     return this.deps.registry.getPrimaryAuthority() !== null;

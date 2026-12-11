@@ -316,7 +316,10 @@ export class SettingsModalView {
       this.render(this.store.getState());
       return;
     }
-    const ok = await this.handleSaveGeneralPatch({ pin: draft.pin }, "PIN を変更しました");
+    const ok = await this.handleSaveGeneralPatch(
+      { pin: draft.pin },
+      "PIN を変更しました。新しい PIN で再ログインしてください",
+    );
     if (ok) {
       draft.pin = "";
       this.forceRerender = true;

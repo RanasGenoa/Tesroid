@@ -32,6 +32,12 @@ export class SettingsSyncSlice {
       return false;
     }
     this.applyAuthoritativeSettings(result.data);
+    // Spec 01 §2.1 / AC-19: PIN 変更時はサーバー側で全トークンが即時失効するため、
+    // 変更元クライアント自身も即座にモーダルを閉じて再認証状態（PIN 画面）へ戻る。
+    if (typeof patch.pin === "string" && patch.pin.trim().length > 0) {
+      this.ctx.closeModal();
+      this.ctx.returnToPin();
+    }
     return true;
   }
   // Spec: docs/specs/07-ui-hud-settings.md#2.1

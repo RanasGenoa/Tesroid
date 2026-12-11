@@ -73,6 +73,8 @@ export interface WsFramesContext extends StoreKernelCore, HudApi, SettingsApi, A
 
 export interface SettingsSyncContext extends StoreKernelCore {
   recordHudActivity(): void;
+  closeModal(): void;
+  returnToPin(): void;
 }
 
 export interface PowerCommandsContext extends StoreKernelCore, HudApi {}
