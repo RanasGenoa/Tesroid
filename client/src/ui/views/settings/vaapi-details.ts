@@ -38,6 +38,7 @@ export function renderVaapiDetails(
           void ctx.savePatch({ stream: { vaapi: { compressionLevel: value } } });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   const colorToggle = touchButton(
@@ -50,6 +51,7 @@ export function renderVaapiDetails(
     },
     {
       className: draft.vaapiGpuColorConvert ? "btn btn--primary btn--sm" : "btn btn--sm",
+      disabled: ctx.isReadOnly,
       attrs: { "data-action": "settings-toggle-vaapi-color" },
     },
   );
@@ -64,6 +66,7 @@ export function renderVaapiDetails(
     },
     {
       className: draft.vaapiLowPower ? "btn btn--primary btn--sm" : "btn btn--sm",
+      disabled: ctx.isReadOnly,
       attrs: { "data-action": "settings-toggle-vaapi-lowpower" },
     },
   );

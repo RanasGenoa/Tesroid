@@ -155,6 +155,11 @@ export class PowerService implements PowerControllerPort {
   }
 
   // Spec: docs/specs/10-power-lifecycle.md#2.4
+  runSerialized<T>(task: () => Promise<T>): Promise<T> {
+    return this.enqueue(task);
+  }
+
+  // Spec: docs/specs/10-power-lifecycle.md#2.4
   dispose(): void {
     this.deps.timers.cancelAll();
   }
@@ -357,7 +362,7 @@ export class PowerService implements PowerControllerPort {
       this.deps.streaming.clearBufferAndQueues();
 
       if (prevState === "SLEEP_PAUSED" || prevState === "BUFFER_HOLD") {
-        await this.deps.browser.resumeTree();
+        await this.deps.browser.resumeTree({ skipDeferredCdpSync: true });
       }
       await this.deps.browser.restartBrowser();
       this.deps.browser.setMonitoringPaused(false);

@@ -26,6 +26,7 @@
 - **リサイズ通知（`0x11`、7 バイト）**:
   - `[0x11][幅: UInt16BE][高さ: UInt16BE][DPR×100: UInt16BE]`
   - クライアント側デバウンス `350 ms`、サーバー側デバウンス `400 ms`（プライマリのみ有効）。
+  - 認証完了（`AUTH_OK`）またはロール変更（`SESSION_ROLE_CHANGED`）によりプライマリ権限（`PRIMARY` / `ACTING_PRIMARY`）が確立した際、クライアントはデバウンスや前回通知値との重複スキップを介さず現在ビューポート寸法の `RESIZE` フレームを即時送信する（未認証時に発火した初回 `ResizeObserver` 通知が破棄されていてもサーバー寸法を実ビューポートへ確実に同期する）。
   - 幅 `1000 px` 未満時は DPR（未指定・`<= 1` 時は `1.35`）を `[1.25, 1.5]` へクランプしてスケーリングし、設定最大辺（`640〜1920`、既定 `1280`）以下に収めた上で、幅を 8 ピクセル境界（`& ~7`、下限 `640`）・高さを 2 ピクセル境界（`& ~1`、下限 `360`、上限 `min(1080, maxSize)`）へアライメントする。実車利用ではナビ等と並べた小窓表示（代表基準 `773×553 CSS / DPR 1.53`）を主対象とし、将来のファームウェア更新に伴う DPR 変化は `1.53` 等の固定値直書きを行わずクライアント物理ピクセルと本リサイズ計算で吸収する。
 - **タッチ入力パケット（`0x10`、33 バイト固定）**:
   - `[0x10][type=2: 1B][action: 1B][pointerId: 8B Int64BE][x: 4B Int32BE][y: 4B Int32BE][screenW: 2B][screenH: 2B][pressure: 2B][actionButton: 4B][buttons: 4B]`
@@ -261,6 +262,10 @@
   - **Given** WS メディアフレーム（`decodeMediaFrame`）、`MediaRingBuffer`、および `CatchupPacer`
   - **When** メディアフレームをデコードする／大量フレーム投入・GOP 単位退避・未消費バイト集計・追っかけ送出デキューを連続実行する
   - **Then** `decodeMediaFrame` の `payload` は入力バッファと同一の `ArrayBuffer` を共有するゼロコピービュー（`subarray`）であり、`MediaRingBuffer` の `getStats()`・`getUnconsumedBytesAfter()`・`sliceFromKeyframe()` および `CatchupPacer` の送出順序・間引き挙動が既存仕様（AC-16〜AC-29）と完全に一致する。
+- **AC-31 (プライマリ権限確立・昇格・再接続時の初期 `RESIZE` 即時送信)**:
+  - **Given** 起動時にビューポートへ `ViewportResizeReporter` が接続済みで、未認証中の初回 `ResizeObserver` 発火が権限不在により破棄された状態のクライアント
+  - **When** （a）`AUTH_OK` で `PRIMARY` として初回ログインまたは再接続する、（b）`SESSION_ROLE_CHANGED` で `SECONDARY_STREAMING` から `ACTING_PRIMARY` へ昇格する、（c）`SECONDARY_STREAMING` / `SECONDARY_STANDBY` として認証・状態更新される
+  - **Then** （a）（b）では後続のウィンドウリサイズを待たずデバウンスなしで現在ビューポート寸法の `RESIZE` フレーム（`0x11`）が即時送信され、（c）では `RESIZE` フレームは一切送信されない。
 
 ---
 

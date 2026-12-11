@@ -4,7 +4,7 @@ export interface PowerBrowserPort {
   start(): Promise<void>;
   stop(): Promise<void>;
   freezeTree(): Promise<void>;
-  resumeTree(): Promise<void>;
+  resumeTree(options?: { readonly skipDeferredCdpSync?: boolean }): Promise<void>;
   restartBrowser(): Promise<void>;
   setMonitoringPaused(paused: boolean): void;
   getCurrentPageInfo(): { readonly url: string | null; readonly title: string | null };
@@ -51,5 +51,6 @@ export interface PowerControllerPort {
   exitBufferHold(reason: HoldExitReason, atMs?: number): Promise<PowerActionResult>;
   onPrimaryConnected(mode: PrimaryConnectMode): Promise<void>;
   onPrimaryDisconnected(): void;
+  runSerialized<T>(task: () => Promise<T>): Promise<T>;
   dispose(): void;
 }

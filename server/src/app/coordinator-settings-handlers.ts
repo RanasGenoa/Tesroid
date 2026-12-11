@@ -1,6 +1,7 @@
 // setup / settings の REST API ハンドラ（app 配線層）。docs/domain/streaming.md §1 の境界に従い
 // ドメイン状態判断は持たない。live-apply 失敗の永続化rollback分離は仕様 01 §2.3 の契約どおり本ハンドラが維持する。
 import {
+  encodeServerControlFrame,
   expandSetupStreamSettings,
   type PublicAppSettings,
   type SettingsUpdateInput,
@@ -12,17 +13,22 @@ import {
 import type { AuthServicePort } from "../domains/auth/ports.js";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncoderControlPort } from "../domains/encoder/ports.js";
-
+import type { PowerControllerPort } from "../domains/power/ports.js";
+import type { SessionServicePort } from "../domains/session/ports.js";
 import { SettingsDomainError } from "../domains/settings/errors.js";
 import type { SettingsRepository } from "../domains/settings/ports.js";
+import type { StreamingControlPort } from "../domains/streaming/ports.js";
 
 export interface SettingsHandlersDeps {
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly session: SessionServicePort;
+  readonly streaming: StreamingControlPort;
+  readonly power: PowerControllerPort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
-  /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。 */
-  realignToMaxSize(maxSize: number): Promise<void>;
+  /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。寸法再構成を実行した場合 true。 */
+  realignToMaxSize(maxSize: number): Promise<boolean>;
 }
 
 export class SettingsHandlers {
@@ -104,6 +110,13 @@ export class SettingsHandlers {
     if (pinHash !== undefined) {
       await this.deps.auth.resetLockout();
       this.deps.auth.revokeAllTokens();
+      const revokedIds = this.deps.session.revokeAllSessionsForReauth(
+        "PIN changed; re-authentication required",
+      );
+      for (const id of revokedIds) {
+        this.deps.streaming.handleSocketRemoved(id);
+      }
+      this.deps.power.onPrimaryDisconnected();
     }
 
     if (saved.stream.displayScale !== prev.stream.displayScale) {
@@ -129,9 +142,7 @@ export class SettingsHandlers {
     const profileScaleChanged =
       saved.stream.clientProfile.active !== prev.stream.clientProfile.active ||
       saved.stream.clientProfile.custom.scale !== prev.stream.clientProfile.custom.scale;
-    const dimensionsChanged = maxSizeChanged || profileScaleChanged;
-    const videoChanged =
-      dimensionsChanged ||
+    const videoParamsChanged =
       saved.stream.fps !== prev.stream.fps ||
       saved.stream.videoBitrate !== prev.stream.videoBitrate ||
       saved.stream.preset !== prev.stream.preset ||
@@ -141,35 +152,44 @@ export class SettingsHandlers {
       saved.stream.vaapi.gpuColorConvert !== prev.stream.vaapi.gpuColorConvert;
     const audioChanged = saved.stream.audioBitrate !== prev.stream.audioBitrate;
 
+    let realignApplied = false;
     if (maxSizeChanged) {
       try {
-        await this.deps.realignToMaxSize(saved.stream.maxSize);
+        realignApplied = await this.deps.realignToMaxSize(saved.stream.maxSize);
       } catch {
         // Live browser/encoder reconfiguration failure must not roll back persisted settings.
       }
-      if (audioChanged) {
-        try {
-          await this.deps.encoder.applySettingsUpdate({
-            videoChanged: false,
-            audioChanged: true,
-            dimensionsChanged: false,
-          });
-        } catch {
-          // Live encoder reconfiguration failure must not roll back persisted settings.
-        }
-      }
-    } else if (videoChanged || audioChanged || dimensionsChanged) {
+    }
+
+    const needVideoApply = !realignApplied && (videoParamsChanged || profileScaleChanged);
+    if (needVideoApply || audioChanged) {
       try {
         await this.deps.encoder.applySettingsUpdate({
-          videoChanged,
+          videoChanged: needVideoApply,
           audioChanged,
-          dimensionsChanged,
+          dimensionsChanged: !realignApplied && profileScaleChanged,
         });
       } catch {
         // Live encoder reconfiguration failure must not roll back persisted settings.
       }
     }
 
-    return toPublicSettings(saved);
+    const publicSettings = toPublicSettings(saved);
+    const sessions = this.deps.session.getAllSessions();
+    if (sessions.length > 0) {
+      const frame = encodeServerControlFrame({
+        type: "SETTINGS_UPDATED",
+        settings: publicSettings,
+      });
+      for (const client of sessions) {
+        try {
+          client.transport.sendBinary(frame);
+        } catch {
+          // Live broadcast failure on a single socket must not roll back persisted settings.
+        }
+      }
+    }
+
+    return publicSettings;
   }
 }

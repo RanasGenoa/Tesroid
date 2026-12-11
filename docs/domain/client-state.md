@@ -37,7 +37,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `bootstrap` | command | `client/src/main.ts` 起動 | — | セッション認証 | 不可（`AppRoute` は shared streaming-fsm の対象外。ルート遷移表の要不要は §7） |
 | `submitSetup` | command | SETUP 画面 | `SetupRequestInput` | セッション認証 | 不可 |
-| `loginPrimaryPin` / `loginSecondaryPin` | command | PIN 画面（タッチテンキー） | `pin`, `preferStandby` | セッション認証 | 不可（ロール権威はサーバー `SessionRegistry`、仕様 02） |
+| `loginPrimaryPin` / `loginSecondaryPin` | command | PIN 画面（タッチテンキー） | `pin` | セッション認証 | 不可（ロール権威はサーバー `SessionRegistry`、仕様 02） |
 | `submitPinReauth` | command | `pin_reauth` モーダル | `pin` → サーバー再検証トークン | セッション認証 | 不可（仕様 01 AC-04 設定前の再認証） |
 | `connectWithAuthPayload`（AUTH フレーム送出） | command | ログイン / `reconnectFromSuperseded` / transport `onOpen` | `AuthPayload`（`kind: TOKEN / PRIMARY_PIN / SECONDARY_PIN`） | セッション認証 | 不可。`authFrameSentOnCurrentConnection` が同一接続試行での単一送信を保証（仕様 01 AC-08、`client/test/auth-frame-single-send.test.ts`） |
 | WS `AUTH_REQUIRED` / `AUTH_OK` / `AUTH_FAILED` | event | サーバー制御フレーム | `token`, `role`, `powerState`, `settings`, `streamEpoch` / `remainingAttempts`, `reason` | セッション認証 | 部分的に可: `AUTH_OK` 後は `SESSION_ACTIVATED` / `ENTER_STANDBY(REAR_STANDBY)` / `POWER_SLEEP` を `PlaybackControllerPort.dispatchStreamingEvent` 経由で shared `transitionStreamingState` へ集約済み |
@@ -59,7 +59,7 @@
 
 ## 4. 集約と不変条件
 
-Phase 4 スライス分割案。`AppStore` は公開 API（§5 のメソッド一式）と全テスト（`ui-hud` / `ui-pin-auth` / `ui-settings-modal` / `ws-url-derivation` / `auth-frame-single-send`）を不変のファサードとして残し、内部を下記 5 集約（1 ファイル 400 行以下）へ分割する。bool 表示フラグ（`audioUnlockNeeded`、`localBufferSurvivalActive`、`preferSecondaryStandby`）は状態機械ではない UI 表示フラグに限定し、新規 bool 状態の追加は禁止（AGENTS.md §3.1）。
+Phase 4 スライス分割案。`AppStore` は公開 API（§5 のメソッド一式）と全テスト（`ui-hud` / `ui-pin-auth` / `ui-settings-modal` / `ws-url-derivation` / `auth-frame-single-send`）を不変のファサードとして残し、内部を下記 5 集約（1 ファイル 400 行以下）へ分割する。bool 表示フラグ（`audioUnlockNeeded`、`localBufferSurvivalActive`）は状態機械ではない UI 表示フラグに限定し、新規 bool 状態の追加は禁止（AGENTS.md §3.1）。
 
 ### 集約: セッション認証（auth-session）
 
@@ -133,12 +133,12 @@ Phase 4 スライス分割案。`AppStore` は公開 API（§5 のメソッド�
 
 | VO 名 | 属性 | 不変性・等値性の根拠 |
 | :--- | :--- | :--- |
-| `AppState` | `route`, `wsStatus`, `powerState`, `streamingState`, `role`, `isAuthenticated`, `systemStatus`, `settings`, `health`, `metricsSummary`, `activeModal`, `hud`, `remainingPinAttempts`, `errorBanner`, `lastCloseReason`, `audioUnlockNeeded`, `localBufferSurvivalActive`, `preferSecondaryStandby` | 全 readonly。reducer は同一値時に同一参照を返す（参照等値で通知抑制） |
+| `AppState` | `route`, `wsStatus`, `powerState`, `streamingState`, `role`, `isAuthenticated`, `systemStatus`, `settings`, `health`, `metricsSummary`, `activeModal`, `hud`, `remainingPinAttempts`, `errorBanner`, `lastCloseReason`, `audioUnlockNeeded`, `localBufferSurvivalActive` | 全 readonly。reducer は同一値時に同一参照を返す（参照等値で通知抑制） |
 | `HudUiState` | `drawer`, `dimmed`, `modeBadge`, `localBufferedMs`, `serverBufferedMs`, `rttMs`, `signalLevel`, `renderedFps`, `isStaticScreen`, `waitingForKeyframe`, `liveLatencyOffsetMs`, `currentUrl`, `currentTitle`, `isYouTubePage`, `lastResetClickedAtMs` | 不変置換 + 構造的共有 |
-| `AppAction` | 22 種の `SET_*` / `UPDATE_*` / `OPEN_MODAL` / `CLOSE_MODAL` 判別ユニオン | 閉じた和。reducer の switch が網羅（default なし） |
+| `AppAction` | 21 種の `SET_*` / `UPDATE_*` / `OPEN_MODAL` / `CLOSE_MODAL` 判別ユニオン | 閉じた和。reducer の switch が網羅（default なし） |
 | `ActiveModalState` / `HudDrawerState` / `AppRoute` / `SignalQualityLevel` | 判別ユニオン・文字列和 | 不正組合せを型で表現不能にする |
 | `StoredTabSession` | `token`, `role` | `load()` 時に `SESSION_ROLE_SET` と文字列検証。不正時は null |
-| `AppStoreDeps` | `rest`, `transport`, `playback`, `sessionStorage`, `clock?`, `wsUrl?`, `telemetry?`, `metrics?`, `onReload?`, `onSettingsUpdated?` | 外部境界 Port の注入点（`ClientClock` により決定論テスト可能） |
+| `AppStoreDeps` | `rest`, `transport`, `playback`, `sessionStorage`, `clock?`, `wsUrl?`, `telemetry?`, `metrics?`, `onReload?`, `onSettingsUpdated?`, `onPrimaryAuthorityActivated?` | 外部境界 Port の注入点（`ClientClock` により決定論テスト可能） |
 
 - 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
   - `client/ui` へ: `getState(): AppState`、`subscribe(listener): () => void`、`dispatch(action: AppAction)`、および §3 に列挙したコマンドメソッドのみ。UI は transport 生ソケット・media 内部へ直接触れない（architecture.md §2.1 `client/ui` 行）。

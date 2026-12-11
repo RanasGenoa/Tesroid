@@ -90,6 +90,9 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.settingsHandlers = new SettingsHandlers({
       settings: deps.settings,
       auth: deps.auth,
+      session: deps.session,
+      streaming: deps.streaming,
+      power: deps.power,
       browser: deps.browser,
       encoder: deps.encoder,
       realignToMaxSize: (maxSize) => this.resize.realignToMaxSize(maxSize),

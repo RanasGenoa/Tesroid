@@ -36,6 +36,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const telemetry = new ClientTelemetryReporter({ transport });
 
   let storeRef: AppStore | null = null;
+  let resizeReporter: ViewportResizeReporter | null = null;
   // Spec 06 §2.2: タッチ正規化空間は有効レイアウト寸法（共有 alignLayoutDimensions の結果）。設定変更でも再適用する。
   let lastRawViewport: {
     readonly width: number;
@@ -66,6 +67,9 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     metrics,
     onSettingsUpdated: () => {
       applyEffectiveTouchSpace();
+    },
+    onPrimaryAuthorityActivated: () => {
+      resizeReporter?.triggerImmediate();
     },
   });
   storeRef = store;
@@ -102,7 +106,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     });
   };
 
-  const resizeReporter = new ViewportResizeReporter({
+  resizeReporter = new ViewportResizeReporter({
     onResizeFrame: (frame) => {
       store.sendResizeFrame(frame);
       lastRawViewport = {
@@ -213,8 +217,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.systemStatus !== nextState.systemStatus ||
       prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
       prev.errorBanner !== nextState.errorBanner ||
-      prev.lastCloseReason !== nextState.lastCloseReason ||
-      prev.preferSecondaryStandby !== nextState.preferSecondaryStandby
+      prev.lastCloseReason !== nextState.lastCloseReason
     ) {
       pinStatusView.render(nextState);
     }
@@ -233,6 +236,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     if (
       prev.route !== nextState.route ||
       prev.activeModal !== nextState.activeModal ||
+      prev.role !== nextState.role ||
       prev.settings !== nextState.settings ||
       prev.health !== nextState.health ||
       prev.metricsSummary !== nextState.metricsSummary ||

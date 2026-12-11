@@ -104,12 +104,16 @@ export function pickerControl(
   testid: string,
   currentLabel: string,
   onTap: () => void,
+  options?: { readonly disabled?: boolean },
 ): HTMLElement {
   const button = el(doc, "button", {
     className: "form-picker",
     text: currentLabel,
     attrs: { type: "button", "data-testid": testid },
   });
+  if (options?.disabled) {
+    button.disabled = true;
+  }
   button.addEventListener("click", onTap);
   return button;
 }

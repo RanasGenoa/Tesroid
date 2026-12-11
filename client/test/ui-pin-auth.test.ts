@@ -93,7 +93,7 @@ describe("client/ui & client/state (Spec 01, 02, 07)", () => {
     // SECONDARY_STANDBY overlay must NOT be overwritten by BROWSER_STATUS
     const rear = createHarness();
     await rear.store.bootstrap();
-    await rear.store.loginSecondaryPin("1234", true);
+    await rear.store.loginSecondaryPin("1234");
     rear.authenticateWs("SECONDARY_STANDBY");
 
     expect(rear.overlayRoot.querySelector('[data-testid="overlay-rear-standby"]')).not.toBeNull();

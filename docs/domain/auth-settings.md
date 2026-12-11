@@ -27,7 +27,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 起動時レガシー検知 | command | `ServerCoordinator.initialize()` | `DataDirectoryPort` | `settings`（`detectLegacyData`） | 不可（起動前ブートストラップ判定であり配信・電源 FSM 開始前に完結） |
 | V0.X 残留データリセット | command | `POST /api/system/reset-legacy` | `pin?: string` | `auth` + `settings`（`SystemResetHandlers`） | 不可（軽量待機モードで完結しプロセス終了） |
-| 稼働中完全リセット | command | `POST /api/system/factory-reset` | `pin: string`（Bearer 必須） | `auth` + `settings`（`SystemResetHandlers`） | 不可（全サブシステム停止後にデータ削除しプロセス終了） |
+| 稼働中完全リセット | command | `POST /api/system/factory-reset` | `pin: string`（プライマリ権威必須・セカンダリ 403） | `auth` + `settings`（`SystemResetHandlers`） | 不可（全サブシステム停止後にデータ削除しプロセス終了） |
 | PIN 照合（汎用） | command | `verifyPin` / `resetLegacyData` / `factoryReset` | `pin`, `expectedHash` | `AuthService` / `LockoutManager` | 不可（認証ドメイン固有のステートレス照合＋ロックアウト永続化） |
 
 ## 4. 集約と不変条件
@@ -39,7 +39,7 @@
 - 不変条件（常に真でなければならない制約）:
   1. 平文 PIN およびトークンをログ・エラー応答・ステータス API へ露出しない。
   2. 現行 PIN 認証・V0.X 旧 PIN 照合・稼働中完全リセットの再検証はすべて単一の `verifyPinAgainstHash` を経由し、連続失敗カウンタと 10 回ロックアウト保護を一貫適用する。
-  3. 有効な PIN 変更および完全リセット実行時は、発行済みの全セッショントークンを即時失効させる。
+  3. 有効な PIN 変更および完全リセット実行時は、発行済みの全セッショントークンを即時失効させる。PIN 変更時は `app` 層（`SettingsHandlers`）経由で `SessionServicePort.revokeAllSessionsForReauth()` と `PowerControllerPort.onPrimaryDisconnected()` を協調させ、接続中の全 WebSocket セッションを通常クローズ（`1000`）で切断する。
 - 状態変更経路: `AuthService` の公開メソッド経由のみ。
 
 ### 集約: 設定・永続データリセット（`SettingsService` / `factory-reset`）

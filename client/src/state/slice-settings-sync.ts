@@ -31,6 +31,14 @@ export class SettingsSyncSlice {
       this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: result.error });
       return false;
     }
+    // Spec 01 §2.1 / AC-20: PIN 変更時はサーバー側で全トークンが即時失効するため、
+    // 不要な再有効化・DOM 通知を行わずにモーダルを閉じて再認証状態（PIN 画面）へ戻る。
+    if (typeof patch.pin === "string" && patch.pin.trim().length > 0) {
+      this.ctx.dispatch({ type: "SET_SETTINGS", settings: result.data });
+      this.ctx.closeModal();
+      this.ctx.returnToPin();
+      return true;
+    }
     this.applyAuthoritativeSettings(result.data);
     return true;
   }

@@ -178,7 +178,11 @@ function renderCustomPresetEditCard(
         () => {
           void handleSaveEditedPreset(ctx, tab, uaSettings, preset.id);
         },
-        { className: "btn btn--primary btn--sm", attrs: { "data-action": "ua-preset-edit-save" } },
+        {
+          className: "btn btn--primary btn--sm",
+          disabled: ctx.isReadOnly,
+          attrs: { "data-action": "ua-preset-edit-save" },
+        },
       ),
       touchButton(
         doc,
@@ -215,7 +219,7 @@ export function renderUserAgentSection(
       "data-testid": "settings-global-ua",
     },
   });
-  globalPickerBtn.disabled = state.settings === null;
+  globalPickerBtn.disabled = state.settings === null || ctx.isReadOnly;
   globalPickerBtn.addEventListener("click", () => {
     void ctx
       .openOptionPicker(
@@ -324,6 +328,7 @@ export function renderUserAgentSection(
                 },
                 {
                   className: "btn fav-icon-btn",
+                  disabled: ctx.isReadOnly,
                   attrs: { "data-action": "ua-preset-edit", "data-preset-id": custom.id },
                 },
               ),
@@ -336,6 +341,7 @@ export function renderUserAgentSection(
                 },
                 {
                   className: "btn fav-icon-btn fav-icon-btn--danger",
+                  disabled: ctx.isReadOnly,
                   attrs: { "data-action": "ua-preset-delete", "data-preset-id": custom.id },
                 },
               ),
@@ -354,6 +360,7 @@ export function renderUserAgentSection(
       },
     });
     addNameInput.value = tab.newPresetNameDraft;
+    addNameInput.disabled = ctx.isReadOnly;
     addNameInput.addEventListener("input", () => {
       tab.newPresetNameDraft = addNameInput.value;
     });
@@ -367,6 +374,7 @@ export function renderUserAgentSection(
       },
     });
     addUaInput.value = tab.newPresetUaDraft;
+    addUaInput.disabled = ctx.isReadOnly;
     addUaInput.addEventListener("input", () => {
       tab.newPresetUaDraft = addUaInput.value;
     });
@@ -389,7 +397,7 @@ export function renderUserAgentSection(
               },
               {
                 className: "btn btn--primary btn--sm",
-                disabled: state.settings === null,
+                disabled: state.settings === null || ctx.isReadOnly,
                 attrs: { "data-action": "ua-preset-add" },
               },
             ),

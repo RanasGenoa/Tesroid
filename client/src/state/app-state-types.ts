@@ -84,7 +84,6 @@ export interface AppState {
   readonly lastCloseReason: string | null;
   readonly audioUnlockNeeded: boolean;
   readonly localBufferSurvivalActive: boolean;
-  readonly preferSecondaryStandby: boolean;
 }
 
 export type AppAction =
@@ -107,7 +106,6 @@ export type AppAction =
   | { readonly type: "SET_LAST_CLOSE_REASON"; readonly reason: string | null }
   | { readonly type: "SET_AUDIO_UNLOCK_NEEDED"; readonly needed: boolean }
   | { readonly type: "SET_LOCAL_BUFFER_SURVIVAL"; readonly active: boolean }
-  | { readonly type: "SET_PREFER_SECONDARY_STANDBY"; readonly prefer: boolean }
   | { readonly type: "SET_LAST_RESET_CLICKED_AT"; readonly atMs: number }
   | {
       readonly type: "UPDATE_HUD_TELEMETRY";
@@ -159,6 +157,7 @@ export interface AppStoreDeps {
   readonly metrics?: AppMetricsPort;
   readonly onReload?: () => void;
   readonly onSettingsUpdated?: (settings: PublicAppSettings) => void;
+  readonly onPrimaryAuthorityActivated?: () => void;
 }
 
 export const HUD_AUTO_DIM_MS = 4_000;
@@ -176,6 +175,11 @@ export const SETTINGS_UPDATED_EVENT_NAME = "tesroid:settings-updated";
 // Spec: docs/specs/02-session-multidisplay.md#2.1
 export function isPrimaryAuthorityRole(role: SessionRole | null): boolean {
   return role === "PRIMARY" || role === "ACTING_PRIMARY";
+}
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-21)
+export function isSecondaryReadOnlyRole(role: SessionRole | null): boolean {
+  return role === "SECONDARY_STREAMING" || role === "SECONDARY_STANDBY";
 }
 
 export function defaultWsUrl(): string {
@@ -229,7 +233,6 @@ export function createInitialAppState(): AppState {
     lastCloseReason: null,
     audioUnlockNeeded: false,
     localBufferSurvivalActive: false,
-    preferSecondaryStandby: false,
   };
 }
 

@@ -263,10 +263,11 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
   const launchedAtMs = k.deps.clock.nowMs();
 
   proc.onExit(() => {
-    if (k.chromeProc() === proc) {
+    const isCurrent = k.chromeProc() === proc;
+    if (isCurrent) {
       k.setChromeProc(null);
     }
-    if (!k.isStopping() && !k.isRestarting()) {
+    if (isCurrent && k.isStarted() && !k.isStopping() && !k.isRestarting()) {
       k.scheduleCrashRestart(k.deps.clock.nowMs() - launchedAtMs);
     }
   });
@@ -304,8 +305,7 @@ export async function startBrowser(k: BrowserRuntimeKernel): Promise<void> {
     return;
   }
 
-  k.setStopping(false);
-  k.setRestarting(false);
+  k.markStarting();
 
   try {
     await cleanupPulseAudio(k);
@@ -338,7 +338,7 @@ export async function startBrowser(k: BrowserRuntimeKernel): Promise<void> {
     k.setOpenboxProc(openboxProc);
 
     await launchChromeProcess(k);
-    k.setStarted(true);
+    k.markRunning();
     await k.connectCdpAndInitialize();
   } catch (error) {
     await k.stop();

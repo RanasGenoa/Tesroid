@@ -3,16 +3,20 @@ import type { ManagedProcess } from "../../infra/index.js";
 import type { BrowserServiceDeps } from "./browser-service.js";
 import type { BrowserPageInfo, PageNavigationEvent } from "./ports.js";
 
+export type { BrowserLifecycleState } from "./browser-lifecycle-fsm.js";
+
 // 各スライスへ渡す狭い中介契約。全可変状態とタイマーハンドルの単一所有は BrowserService facade（docs/domain/browser.md §7 裁定 2）。
 export interface BrowserRuntimeKernel {
   readonly deps: BrowserServiceDeps;
   isStarted(): boolean;
   isStopping(): boolean;
   isRestarting(): boolean;
+  isCdpOperationBlocked(): boolean;
   isMonitoringPaused(): boolean;
-  setStarted(value: boolean): void;
-  setStopping(value: boolean): void;
-  setRestarting(value: boolean): void;
+  markStarting(): void;
+  markRunning(): void;
+  beginRestart(): void;
+  endRestart(): void;
   pulseProc(): ManagedProcess | null;
   setPulseProc(proc: ManagedProcess | null): void;
   xvfbProc(): ManagedProcess | null;

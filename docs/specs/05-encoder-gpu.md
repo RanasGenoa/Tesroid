@@ -134,6 +134,10 @@
   - **Given** 未セットアップ状態（`STOPPED`）のサーバーとハードウェアエンコーダ利用可能環境（別ケース: 起動時プローブが失敗する環境）
   - **When** サーバー初期化を実行した直後に `GET /api/health` と `POST /api/setup` を呼び出す
   - **Then** 初回エンコーダ起動前であっても検出済みバックエンドが `GET /api/health` の `encoder.backend` と `POST /api/setup` のサーバー負荷プリセット適合検証へ反映され、起動時プローブが失敗してもサーバー初期化自体は中断せず完了する。
+- **AC-13 (`maxSize` と他映像設定の同時更新における確実な反映と VAAPI フラグ同期)**:
+  - **Given** 稼働中のエンコーダ（例: ビューポート `1280×720`）
+  - **When** `PUT /api/settings` で `stream.maxSize` と他の映像設定（`fps`・`videoBitrate`・`vaapi.lowPower`・`vaapi.gpuColorConvert` 等）を同時に更新する（実効寸法が変わらないケースと変わるケースの双方）
+  - **Then** 実効寸法が変わらない場合でも映像設定変更が `applySettingsUpdate` により映像エンコーダへ反映され、実効寸法が変わる場合も `reconfigureDimensions` 内で VAAPI フラグ同期済みの最新プランで 1 回のみ再起動される（二重再起動は起こさない）。
 ---
 
 ## 6. 要確認事項

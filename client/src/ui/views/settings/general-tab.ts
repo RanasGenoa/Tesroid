@@ -112,6 +112,7 @@ export function renderGeneralTab(
           void ctx.savePatch({ stream: { displayScale: value } });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   const audioControl = pickerControl(
@@ -138,6 +139,7 @@ export function renderGeneralTab(
           void ctx.savePatch({ stream: { audioBitrate: value } });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   const bufferControl = pickerControl(
@@ -164,6 +166,7 @@ export function renderGeneralTab(
           void ctx.savePatch({ stream: { targetBufferMs: value } });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   root.appendChild(
@@ -206,6 +209,7 @@ export function renderGeneralTab(
     },
   });
   pinInput.value = draft.pin;
+  pinInput.disabled = ctx.isReadOnly;
   pinInput.addEventListener("input", () => {
     draft.pin = pinInput.value;
   });
@@ -226,6 +230,7 @@ export function renderGeneralTab(
           },
           {
             className: "btn btn--secondary btn--sm",
+            disabled: ctx.isReadOnly,
             attrs: { "data-action": "settings-pin-save" },
           },
         ),
@@ -247,6 +252,7 @@ export function renderGeneralTab(
       el(doc, "div", { className: "row-actions" }, [
         touchButton(doc, "保存データを完全リセット", onOpenFactoryReset, {
           className: "btn btn--danger btn--sm",
+          disabled: ctx.isReadOnly,
           attrs: { "data-action": "settings-factory-reset" },
         }),
       ]),
