@@ -64,6 +64,7 @@
 - **再生タイミング同期**: サーバーは `PONG` 応答にプライマリ基準情報（`primaryRenderedPts`・報告経過時間 `primaryFeedbackAgeMs`・`primaryTargetBufferMs`・`primaryMode`）を付与する。セカンダリはこの情報のうちプライマリ報告からの経過が **5 秒未満**（かつローカル経過補正が `-1,000〜5,000 ms` の範囲内）のものだけを外部マスタークロックとして参照し、前席のスピーカーと映像のズレを抑える。
 - **ライブジャンプ連動**: プライマリが配信リセットを実行した際、新しい `streamEpoch` のもとでセカンダリへも同期通知を配信し追従させる。
 - **バックプレッシャーおよび判定の完全分離**: プライマリのソケット滞留・ACK 進捗・Buffer-Hold 発動/解除判定はプライマリ（または代理プライマリ）の数値のみを参照して決定する。セカンダリ回線の輻輳や切断・遅延は、プライマリおよびエンコーダ稼働状態にいっさい影響を与えない（セカンダリ側ソケットが詰まった場合はセカンダリ宛ての送出のみを独立してスキップする）。
+- **設定更新の即時同期 (`SETTINGS_UPDATED`)**: `PUT /api/settings` で設定が保存された後（PIN 変更で全セッションを切断した場合を除く）、サーバーは認証済みの全接続中セッション（`PRIMARY` / `ACTING_PRIMARY` / `SECONDARY_STREAMING` / `SECONDARY_STANDBY`）へ `SETTINGS_UPDATED`（`PublicAppSettings`）制御フレームをブロードキャストし、他端末の HUD・お気に入り・バッファ深度・タッチ座標空間を即時同期する。
 
 ---
 
@@ -137,6 +138,10 @@
   - **Given** セットアップ完了済みサーバーに対し、`PRIMARY` トークンと `SECONDARY_STREAMING` トークンが発行されている状態
   - **When** セカンダリトークンで `GET /api/settings`・`PUT /api/settings`（配信設定・お気に入り・PIN 変更）・`POST /api/system/factory-reset` を呼び出し、その後プライマリ離脱により当該セカンダリが `ACTING_PRIMARY` へ昇格した状態で `PUT /api/settings` を呼び出す
   - **Then** 昇格前のセカンダリは `GET /api/settings` のみ HTTP `200` で参照でき、`PUT /api/settings` および `POST /api/system/factory-reset` は HTTP `403`（`FORBIDDEN_SECONDARY`）で拒否され設定・PIN は変更されない。`ACTING_PRIMARY` 昇格後は `PUT /api/settings` が HTTP `200` で受理される。未認証・無効トークンは HTTP `401` で拒否される。
+- **AC-14 (設定更新時の全接続セッションへの `SETTINGS_UPDATED` ブロードキャスト)**:
+  - **Given** プライマリ端末および複数セカンダリ端末（視聴中または待機中）が WebSocket 接続している状態
+  - **When** プライマリ権限トークンで `PUT /api/settings` によりお気に入り・FPS・バッファ深度・`maxSize` などの設定を更新する（PIN 変更を含まない場合、および PIN 変更を含む場合）
+  - **Then** PIN 変更を含まない更新では認証済みの全接続中セッションへ最新の `PublicAppSettings` を含む `SETTINGS_UPDATED` 制御フレームが即座に配信され（いずれかのソケット送信失敗が他セッションや設定保存に影響しない）、PIN 変更を含む更新では全セッションが切断されるため `SETTINGS_UPDATED` は送信されない。
 
 ---
 
