@@ -238,6 +238,7 @@ export class AuthSessionSlice {
           authPayload !== null &&
           this.ctx.deps.transport.sendBinary(encodeAuthFrame(authPayload))
         ) {
+          this.pendingAuth = authPayload;
           this.authFrameSentOnCurrentConnection = true;
         }
       },
@@ -319,6 +320,7 @@ export class AuthSessionSlice {
     const authPayload = this.resolveReconnectAuthPayload();
     if (authPayload !== null) {
       if (this.ctx.deps.transport.sendBinary(encodeAuthFrame(authPayload))) {
+        this.pendingAuth = authPayload;
         this.authFrameSentOnCurrentConnection = true;
       }
       return;
@@ -385,8 +387,13 @@ export class AuthSessionSlice {
     }
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: message.reason });
     if (failedKind === "TOKEN") {
+      this.ctx.clearOperationalTimers();
+      this.ctx.deps.metrics?.stop();
+      this.ctx.deps.telemetry?.setEnabled(false);
       this.ctx.deps.sessionStorage.clear();
       this.ctx.deps.rest.setToken(null);
+      this.ctx.deps.transport.disconnect();
+      this.ctx.closeModal();
       this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: false });
       this.ctx.dispatch({ type: "SET_ROLE", role: null });
     }

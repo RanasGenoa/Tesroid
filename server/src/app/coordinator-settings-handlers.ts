@@ -12,13 +12,18 @@ import {
 import type { AuthServicePort } from "../domains/auth/ports.js";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncoderControlPort } from "../domains/encoder/ports.js";
-
+import type { PowerControllerPort } from "../domains/power/ports.js";
+import type { SessionServicePort } from "../domains/session/ports.js";
 import { SettingsDomainError } from "../domains/settings/errors.js";
 import type { SettingsRepository } from "../domains/settings/ports.js";
+import type { StreamingControlPort } from "../domains/streaming/ports.js";
 
 export interface SettingsHandlersDeps {
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly session: SessionServicePort;
+  readonly streaming: StreamingControlPort;
+  readonly power: PowerControllerPort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
   /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。 */
@@ -104,6 +109,13 @@ export class SettingsHandlers {
     if (pinHash !== undefined) {
       await this.deps.auth.resetLockout();
       this.deps.auth.revokeAllTokens();
+      const revokedIds = this.deps.session.revokeAllSessionsForReauth(
+        "PIN changed; re-authentication required",
+      );
+      for (const id of revokedIds) {
+        this.deps.streaming.handleSocketRemoved(id);
+      }
+      this.deps.power.onPrimaryDisconnected();
     }
 
     if (saved.stream.displayScale !== prev.stream.displayScale) {

@@ -74,5 +74,6 @@ export interface SessionServicePort extends PowerSessionPort {
   getPrimaryConfirmedPtsUs(activeStreamEpoch: number): bigint | null;
   getPrimarySyncMetadata(): PrimarySyncMetadata;
   closeAllWithPolicyViolation(reason: string): void;
+  revokeAllSessionsForReauth(reason: string): readonly SessionConnectionId[];
   dispose(): void;
 }
