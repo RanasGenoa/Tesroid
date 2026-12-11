@@ -77,6 +77,7 @@ export function renderPerformanceSection(
           void ctx.savePatch({ stream: { preset: value } });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   const profileControl = pickerControl(
@@ -102,6 +103,7 @@ export function renderPerformanceSection(
           });
         });
     },
+    { disabled: ctx.isReadOnly },
   );
 
   const children: HTMLElement[] = [
@@ -152,6 +154,7 @@ export function renderPerformanceSection(
       attrs: { type: "number", min: "640", max: "1920", "data-testid": "settings-max-size" },
     });
     maxSizeInput.value = String(draft.maxSize);
+    maxSizeInput.disabled = ctx.isReadOnly;
     maxSizeInput.addEventListener("input", () => {
       const parsed = Number(maxSizeInput.value);
       if (Number.isFinite(parsed)) {
@@ -231,6 +234,7 @@ export function renderPerformanceSection(
       attrs: { type: "number", step: "0.05", "data-testid": "settings-custom-scale" },
     });
     customScaleInput.value = String(draft.customScale);
+    customScaleInput.disabled = ctx.isReadOnly;
     customScaleInput.addEventListener("input", () => {
       const val = Number(customScaleInput.value);
       if (Number.isFinite(val)) {
@@ -251,6 +255,7 @@ export function renderPerformanceSection(
       attrs: { type: "text", placeholder: "24,30,60", "data-testid": "settings-custom-fps" },
     });
     customFpsInput.value = draft.customAllowedFpsText;
+    customFpsInput.disabled = ctx.isReadOnly;
     customFpsInput.addEventListener("input", () => {
       draft.customAllowedFpsText = customFpsInput.value;
     });

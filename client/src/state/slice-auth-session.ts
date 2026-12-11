@@ -203,17 +203,27 @@ export class AuthSessionSlice {
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   returnToPin(): void {
     this.pendingAuth = null;
+    this.clearAuthenticatedSessionState();
+    this.ctx.dispatch({ type: "SET_LAST_CLOSE_REASON", reason: null });
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    this.ctx.dispatch({ type: "SET_ROUTE", route: "PIN" });
+  }
+  private clearAuthenticatedSessionState(): void {
     this.ctx.clearOperationalTimers();
     this.ctx.deps.metrics?.stop();
     this.ctx.deps.telemetry?.setEnabled(false);
     this.ctx.deps.sessionStorage.clear();
     this.ctx.deps.rest.setToken(null);
     this.ctx.deps.transport.disconnect();
+    this.ctx.deps.playback.dispatchStreamingEvent({
+      type: "ENTER_STANDBY",
+      reason: "UNAUTHENTICATED",
+    });
+    this.ctx.syncPlaybackStateFromController();
+    this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "DISCONNECTED" });
+    this.ctx.dispatch({ type: "SET_LOCAL_BUFFER_SURVIVAL", active: false });
     this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: false });
     this.ctx.dispatch({ type: "SET_ROLE", role: null });
-    this.ctx.dispatch({ type: "SET_LAST_CLOSE_REASON", reason: null });
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    this.ctx.dispatch({ type: "SET_ROUTE", route: "PIN" });
   }
   private connectWithAuthPayload(payload: AuthPayload): void {
     this.pendingAuth = payload;
@@ -385,15 +395,8 @@ export class AuthSessionSlice {
     }
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: message.reason });
     if (failedKind === "TOKEN") {
-      this.ctx.clearOperationalTimers();
-      this.ctx.deps.metrics?.stop();
-      this.ctx.deps.telemetry?.setEnabled(false);
-      this.ctx.deps.sessionStorage.clear();
-      this.ctx.deps.rest.setToken(null);
-      this.ctx.deps.transport.disconnect();
+      this.clearAuthenticatedSessionState();
       this.ctx.closeModal();
-      this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: false });
-      this.ctx.dispatch({ type: "SET_ROLE", role: null });
     }
     // LOCKED 遷移は PIN 試行回数に紐づく失敗（数値で 0 以下）のみ。null は残回数を保持したまま PIN 画面へ復帰する（仕様 02 AC-12）。
     if (message.remainingAttempts !== null && message.remainingAttempts <= 0) {

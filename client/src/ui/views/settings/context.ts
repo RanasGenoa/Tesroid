@@ -8,6 +8,7 @@ export const TWO_TAP_WINDOW_MS = 5_000;
 export interface SettingsTabContext {
   readonly store: AppStore;
   readonly clock: SettingsPollingClock;
+  readonly isReadOnly: boolean;
   rerender(): void;
   openOptionPicker<T extends PickerValue>(
     doc: Document,

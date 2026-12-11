@@ -614,3 +614,104 @@ describe("仕様 07 AC-20 お気に入り別 User-Agent 選択とバッジ表示
     h.dispose();
   });
 });
+
+describe("仕様 07 AC-21 セカンダリ端末での設定モーダル閲覧専用表示と昇格後解除", () => {
+  it("SECONDARY_STREAMING / SECONDARY_STANDBY では閲覧専用バナーを表示して編集・リセット操作を無効化し、ACTING_PRIMARY 昇格後と PIN 再認証経由では編集を有効化する", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginSecondaryPin("1234");
+    h.authenticateWs("SECONDARY_STREAMING");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-secondary-readonly-notice"]'),
+    ).not.toBeNull();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-display-scale"]')?.disabled,
+    ).toBe(true);
+    expect(h.settingsModalRoot.querySelector('[data-testid="settings-pin-input"]')?.disabled).toBe(
+      true,
+    );
+    expect(h.settingsModalRoot.querySelector('[data-action="settings-pin-save"]')?.disabled).toBe(
+      true,
+    );
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-factory-reset"]')?.disabled,
+    ).toBe(true);
+
+    // ブラウザタブ: 編集系は無効、SECONDARY_STREAMING での URL 移動は許可、STANDBY で無効
+    h.store.openModal({ kind: "settings", activeTab: "browser" });
+    await Promise.resolve();
+    expect(h.settingsModalRoot.querySelector('[data-testid="settings-global-ua"]')?.disabled).toBe(
+      true,
+    );
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-fav-add-manual"]')?.disabled,
+    ).toBe(true);
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-navigate-url"]')?.disabled,
+    ).toBe(false);
+
+    // メトリクスタブ: 詳細収集トグルは PUT /api/settings 依存のため無効
+    h.store.openModal({ kind: "settings", activeTab: "metrics" });
+    await Promise.resolve();
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-toggle-telemetry"]')?.disabled,
+    ).toBe(true);
+    h.settingsModalRoot.querySelector('[data-action="settings-toggle-telemetry"]')?.click();
+    expect(h.rest.updatePatches).toEqual([]);
+
+    // SECONDARY_STANDBY へ降格すると URL 移動も無効化される
+    h.transport.triggerControl({
+      type: "PRIMARY_SESSION_STATUS",
+      active: false,
+      streamEpoch: 2,
+    });
+    h.store.openModal({ kind: "settings", activeTab: "browser" });
+    await Promise.resolve();
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-navigate-url"]')?.disabled,
+    ).toBe(true);
+
+    // ACTING_PRIMARY へ昇格すると閲覧専用が解除され、編集コントロールが有効化される
+    h.transport.triggerControl({
+      type: "SESSION_ROLE_CHANGED",
+      role: "ACTING_PRIMARY",
+      streamEpoch: 3,
+    });
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-secondary-readonly-notice"]'),
+    ).toBeNull();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-display-scale"]')?.disabled,
+    ).toBe(false);
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="settings-factory-reset"]')?.disabled,
+    ).toBe(false);
+
+    h.dispose();
+
+    // PIN 画面からの再認証経由（role: null, isAuthenticated: true）は編集可能
+    const reauthHarness = createHarness();
+    await reauthHarness.store.bootstrap();
+    reauthHarness.store.openSettingsWithAuthCheck("1234");
+    expect(await reauthHarness.store.submitPinReauth("1234")).toBe(true);
+    await Promise.resolve();
+    reauthHarness.store.openModal({ kind: "settings", activeTab: "general" });
+    await Promise.resolve();
+    expect(
+      reauthHarness.settingsModalRoot.querySelector(
+        '[data-testid="settings-secondary-readonly-notice"]',
+      ),
+    ).toBeNull();
+    expect(
+      reauthHarness.settingsModalRoot.querySelector('[data-testid="settings-display-scale"]')
+        ?.disabled,
+    ).toBe(false);
+    reauthHarness.dispose();
+  });
+});

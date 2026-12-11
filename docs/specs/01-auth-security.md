@@ -86,7 +86,7 @@
   - `legacyPinRequired === true` の場合はリクエスト本文の `pin` を旧 `config.json` の bcrypt `pinHash` と照合する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き、10 回到達でロックアウト停止）。
   - 承認後、ホワイトリスト（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）のみを `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）を返却した **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）してコンテナ再起動を促す。
 - **稼働中の保存データ完全リセット API（`POST /api/system/factory-reset`）**:
-  - Bearer トークン認証を必須とし、リクエスト本文の `pin` による現在の PIN 再検証を要求する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き）。
+  - プライマリ権威（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）を必須とし、リクエスト本文の `pin` による現在の PIN 再検証を要求する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き）。
   - 検証成功後、アクティブな全 WebSocket セッションを切断し、エンコーダおよびブラウザを停止した上で上記ホワイトリスト項目を `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）返却の **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）する。
 
 ---
@@ -184,10 +184,14 @@
   - **Given** `config.json`・`browser-profile`・未ロックの V0.X 形式 `lockout.json`・`telemetry/` が揃った旧ボリュームと V0.X compose 由来環境変数が与えられたサーバー
   - **When** サーバーを初期化し、`GET /api/status` と `POST /api/system/reset-legacy` を実行する
   - **Then** 起動クラッシュやエンコーダプローブを行わず軽量待機モードへ移行し、旧失敗回数を引き継いだ `legacyDataDetected: true` を返し、正しい旧 PIN でのリセット完了後にプロセス終了（終了コード `0`）がスケジュールされる。
-- **AC-19 (PIN 変更時の全 WS 切断・クライアント PIN 画面自動復帰と 401 抑止)**:
-  - **Given** プライマリおよびセカンダリの WebSocket セッションが接続中であり、プライマリ側が設定モーダルを開いて有効な新 PIN を保存する状態
-  - **When** `PUT /api/settings { pin: "5678" }` が成功する
-  - **Then** サーバーは全トークンを失効させるとともに全アクティブ WS セッションを通常クローズ（`1000`）で切断し（`ACTING_PRIMARY` 昇格や `1008` ロックアウトは起こさず、セッション継続トークンも破棄して電源管理へプライマリ不在を通知する）、変更を実行したクライアントは即座に設定モーダルを閉じてトークン・セッションストレージを破棄・WS 切断・PIN 入力画面へ遷移し、他クライアントも再接続時の旧トークン失効応答（`AUTH_FAILED`・`remainingAttempts: null`）でセッション情報を破棄して PIN 入力画面へ復帰する。`pin: ""` の空送信では切断・再認証遷移を行わない。
+- **AC-19 (PIN 変更時のサーバー側全 WS 切断・トークン失効と非昇格)**:
+  - **Given** プライマリおよびセカンダリの WebSocket セッションが接続中のサーバー
+  - **When** 有効な新 PIN で `PUT /api/settings { pin: "5678" }` を実行する／空文字 `pin: ""` で実行する
+  - **Then** 有効な更新時は全トークンを失効させるとともに全アクティブ WS セッションを通常クローズ（`1000`）で切断し（`ACTING_PRIMARY` 昇格や `1008` ロックアウトは起こさず、セッション継続トークンも破棄して電源管理へプライマリ不在を通知する）、`pin: ""` の空送信ではセッションもトークンも維持する。
+- **AC-20 (PIN 変更時のクライアント自動 PIN 画面復帰・再生停止と残回数保持)**:
+  - **Given** 設定モーダルを開いた変更元クライアントおよび他接続中クライアント（自動再接続で旧トークンが `AUTH_FAILED { reason: "INVALID_TOKEN", remainingAttempts: null }` となる端末）
+  - **When** 変更元で `PUT /api/settings { pin: "5678" }` が成功する／他端末が再接続で旧トークン失効を受ける
+  - **Then** 双方ともモーダルを閉じ、トークン・セッションストレージを破棄・WS 切断（`wsStatus: "DISCONNECTED"`）・再生を `STANDBY` 化した上でロックアウト画面へ誤遷移せず残回数を保持して PIN 入力画面へ復帰する。
 
 ---
 

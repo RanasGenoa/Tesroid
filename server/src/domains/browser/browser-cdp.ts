@@ -23,7 +23,7 @@ export async function handleCrashRestart(k: BrowserRuntimeKernel): Promise<void>
 }
 
 export async function connectCdpAndInitialize(k: BrowserRuntimeKernel): Promise<void> {
-  if (k.isStopping()) {
+  if (k.isCdpOperationBlocked()) {
     return;
   }
   try {

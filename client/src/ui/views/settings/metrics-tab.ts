@@ -127,7 +127,7 @@ export function renderMetricsTab(
               className: telemetryEnabled
                 ? "btn btn--primary btn--sm"
                 : "btn btn--secondary btn--sm",
-              disabled: state.settings === null,
+              disabled: state.settings === null || ctx.isReadOnly,
               attrs: { "data-action": "settings-toggle-telemetry" },
             },
           ),

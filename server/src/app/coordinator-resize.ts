@@ -26,7 +26,6 @@ export interface ResizeControllerDeps {
 export class ResizeController {
   private timer: TimerHandle | null = null;
   private pendingResize: AlignedDimensions | null = null;
-  private resizeQueue: Promise<void> = Promise.resolve();
   // 直近適用済み寸法（仕様 03 §2.4・エッジケース 6: 同寸法 RESIZE 再送の no-op 判定の基準点）。
   private lastAppliedDimensions: AlignedDimensions | null = null;
   // Spec: docs/specs/05-encoder-gpu.md#2.3 — maxSize 変更時に同一の共有関数で再アラインするため生の報告値を保持する。
@@ -94,7 +93,8 @@ export class ResizeController {
   }
 
   private enqueue(aligned: AlignedDimensions): Promise<boolean> {
-    const run = this.resizeQueue.then(async (): Promise<boolean> => {
+    // PowerService 操作キューと直列化し、sleep / enterBufferHold 遷移中の ACTIVE 誤判定による STREAM_RESET を防ぐ（仕様 10 AC-10）。
+    return this.deps.power.runSerialized(async (): Promise<boolean> => {
       // ページリロード・再認証後の初期化で同一寸法の RESIZE が再送されても世代進行・リング消去を行わない（仕様 03 §2.4）。
       // 判定は直列キュー内で確定値に対して行う（進行中のリサイズとの競合で最新寸法を取りこぼさない）。
       if (
@@ -106,7 +106,7 @@ export class ResizeController {
       }
       await this.deps.browser.resizeViewport(aligned);
       // 非 ACTIVE（BUFFER_HOLD / SLEEP_PAUSED 等）中は epoch 進行や STREAM_RESET を行わず、
-      // ブラウザ・エンコーダの保持寸法のみ更新して電源／ストリーミング状態の乖離を防ぐ（仕様 10 AC-08）。
+      // ブラウザ・エンコーダの保持寸法のみ更新して電源／ストリーミング状態の乖離を防ぐ（仕様 10 AC-10）。
       if (this.deps.power.getStatus().state === "ACTIVE") {
         const newEpoch = this.deps.encoder.advanceEpochAndResetClock();
         this.deps.session.clearPrimaryFeedback();
@@ -116,11 +116,6 @@ export class ResizeController {
       this.lastAppliedDimensions = aligned;
       return true;
     });
-    this.resizeQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 
   cancel(): void {

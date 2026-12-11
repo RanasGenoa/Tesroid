@@ -161,6 +161,7 @@ export function renderBrowserTab(
     },
   });
   addTitleInput.value = tab.newFavTitleDraft;
+  addTitleInput.disabled = ctx.isReadOnly;
   addTitleInput.addEventListener("input", () => {
     tab.newFavTitleDraft = addTitleInput.value;
   });
@@ -174,6 +175,7 @@ export function renderBrowserTab(
     },
   });
   addUrlInput.value = tab.newFavUrlDraft;
+  addUrlInput.disabled = ctx.isReadOnly;
   addUrlInput.addEventListener("input", () => {
     tab.newFavUrlDraft = addUrlInput.value;
   });
@@ -186,7 +188,7 @@ export function renderBrowserTab(
       "data-testid": "settings-fav-add-ua-picker",
     },
   });
-  addUaPickerBtn.disabled = state.settings === null;
+  addUaPickerBtn.disabled = state.settings === null || ctx.isReadOnly;
   addUaPickerBtn.addEventListener("click", () => {
     void ctx
       .openOptionPicker(
@@ -252,7 +254,7 @@ export function renderBrowserTab(
             },
             {
               className: "btn btn--secondary btn--sm",
-              disabled: state.settings === null,
+              disabled: state.settings === null || ctx.isReadOnly,
               attrs: { "data-action": "settings-fav-add-current" },
             },
           ),
@@ -264,6 +266,7 @@ export function renderBrowserTab(
             },
             {
               className: isResetArmed ? "btn btn--danger btn--sm" : "btn btn--warn btn--sm",
+              disabled: ctx.isReadOnly,
               attrs: { "data-action": "settings-reset-presets" },
             },
           ),
@@ -287,7 +290,7 @@ export function renderBrowserTab(
           },
           {
             className: "btn btn--primary btn--sm",
-            disabled: state.settings === null,
+            disabled: state.settings === null || ctx.isReadOnly,
             attrs: { "data-action": "settings-fav-add-manual" },
           },
         ),

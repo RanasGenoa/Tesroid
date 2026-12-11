@@ -187,7 +187,7 @@ export function renderFavoriteRow(
       },
       {
         className: fav.isHome ? "btn fav-icon-btn fav-icon-btn--home-active" : "btn fav-icon-btn",
-        disabled: fav.isHome,
+        disabled: ctx.isReadOnly || fav.isHome,
         attrs: { "data-action": "fav-home", "data-fav-id": fav.id },
       },
     ),
@@ -199,7 +199,7 @@ export function renderFavoriteRow(
         void moveFavorite(ctx, tab, favorites, index, -1);
       },
       {
-        disabled: index === 0,
+        disabled: ctx.isReadOnly || index === 0,
         attrs: { "data-action": "fav-up", "data-fav-id": fav.id },
       },
     ),
@@ -211,7 +211,7 @@ export function renderFavoriteRow(
         void moveFavorite(ctx, tab, favorites, index, 1);
       },
       {
-        disabled: index === favorites.length - 1,
+        disabled: ctx.isReadOnly || index === favorites.length - 1,
         attrs: { "data-action": "fav-down", "data-fav-id": fav.id },
       },
     ),
@@ -228,6 +228,7 @@ export function renderFavoriteRow(
         ctx.rerender();
       },
       {
+        disabled: ctx.isReadOnly,
         attrs: { "data-action": "fav-edit", "data-fav-id": fav.id },
       },
     ),
@@ -240,6 +241,7 @@ export function renderFavoriteRow(
       },
       {
         className: "btn fav-icon-btn fav-icon-btn--danger",
+        disabled: ctx.isReadOnly,
         attrs: { "data-action": "fav-delete", "data-fav-id": fav.id },
       },
     ),
@@ -316,7 +318,11 @@ export function renderFavoriteEditRow(
         () => {
           void handleSaveEditedFavorite(ctx, tab, favorites, fav.id);
         },
-        { className: "btn btn--primary btn--sm", attrs: { "data-action": "fav-edit-save" } },
+        {
+          className: "btn btn--primary btn--sm",
+          disabled: ctx.isReadOnly,
+          attrs: { "data-action": "fav-edit-save" },
+        },
       ),
       touchButton(
         doc,
