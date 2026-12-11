@@ -217,8 +217,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.systemStatus !== nextState.systemStatus ||
       prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
       prev.errorBanner !== nextState.errorBanner ||
-      prev.lastCloseReason !== nextState.lastCloseReason ||
-      prev.preferSecondaryStandby !== nextState.preferSecondaryStandby
+      prev.lastCloseReason !== nextState.lastCloseReason
     ) {
       pinStatusView.render(nextState);
     }

@@ -139,7 +139,6 @@ export async function authenticateSecondaryPin(
   k: SessionAuthKernel,
   transport: SessionTransportPort,
   pin: string,
-  _preferStandby?: boolean,
 ): Promise<SessionAuthOutcome> {
   const result = await k.deps.auth.verifyPin(pin, "SECONDARY_STREAMING");
   if (!result.ok) {

@@ -78,9 +78,8 @@ export class SessionService implements SessionServicePort {
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,
-    _preferStandby?: boolean,
   ): Promise<SessionAuthOutcome> {
-    return authenticateSecondaryPin(this.kernel, transport, pin, _preferStandby);
+    return authenticateSecondaryPin(this.kernel, transport, pin);
   }
 
   authenticateToken(

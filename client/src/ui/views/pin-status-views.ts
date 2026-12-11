@@ -286,7 +286,7 @@ export class PinAndStatusViews {
             "connect-rear-standby",
             () => {
               this.menuOpen = false;
-              this.submitPin("SECONDARY", true);
+              this.submitPin("SECONDARY");
             },
           ),
           // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) — 規定桁数未満の入口は視覚的に無効化しトーストで理由を表示する。
@@ -406,7 +406,7 @@ export class PinAndStatusViews {
           doc,
           "メインとして接続",
           () => {
-            this.submitPin("PRIMARY", false);
+            this.submitPin("PRIMARY");
           },
           { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
         ),
@@ -416,7 +416,7 @@ export class PinAndStatusViews {
           doc,
           "セカンドディスプレイとして接続",
           () => {
-            this.submitPin("SECONDARY", false);
+            this.submitPin("SECONDARY");
           },
           { className: "pin-submit-secondary", attrs: { "data-action": "login-secondary" } },
         ),
@@ -427,7 +427,7 @@ export class PinAndStatusViews {
           doc,
           "ストリーミング接続開始 ➔",
           () => {
-            this.submitPin("PRIMARY", false);
+            this.submitPin("PRIMARY");
           },
           { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
         ),
@@ -478,7 +478,7 @@ export class PinAndStatusViews {
     this.render(this.store.getState());
   }
 
-  private submitPin(mode: "PRIMARY" | "SECONDARY", preferStandby: boolean): void {
+  private submitPin(mode: "PRIMARY" | "SECONDARY"): void {
     if (!isValidPin(this.pinBuffer)) {
       this.localError = "PIN は 4〜8 桁の半角数字で入力してください";
       this.render(this.store.getState());
@@ -489,7 +489,7 @@ export class PinAndStatusViews {
     if (mode === "PRIMARY") {
       void this.store.loginPrimaryPin(pin);
     } else {
-      void this.store.loginSecondaryPin(pin, preferStandby);
+      void this.store.loginSecondaryPin(pin);
     }
   }
 }

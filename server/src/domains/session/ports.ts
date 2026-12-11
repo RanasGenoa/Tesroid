@@ -52,7 +52,6 @@ export interface SessionServicePort extends PowerSessionPort {
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,
-    preferStandby?: boolean,
   ): Promise<SessionAuthOutcome>;
   authenticateToken(
     transport: SessionTransportPort,
