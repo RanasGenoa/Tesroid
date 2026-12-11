@@ -243,10 +243,11 @@ export class EncoderService implements EncoderControlPort {
     return this.timeline.currentEpoch();
   }
 
-  // Spec: docs/specs/05-encoder-gpu.md#2.4
+  // Spec: docs/specs/05-encoder-gpu.md#2.4 / AC-13
   async reconfigureDimensions(layoutDimensions: AlignedDimensions): Promise<void> {
     this.baseLayoutDimensions = { ...layoutDimensions };
     const stream = this.deps.settings.getCurrent().stream;
+    this.backend.syncVaapiFlagsFromStream(stream);
     const plan = this.computePlan(stream);
 
     if (!this.video.isRunning() || this.intentionallyStopped || this.pausedForHold) {
@@ -260,17 +261,17 @@ export class EncoderService implements EncoderControlPort {
     }
   }
 
-  // Spec: docs/specs/05-encoder-gpu.md#2.1
+  // Spec: docs/specs/05-encoder-gpu.md#2.1 / AC-13
   async applySettingsUpdate(options: {
     readonly videoChanged: boolean;
     readonly audioChanged: boolean;
     readonly dimensionsChanged: boolean;
   }): Promise<void> {
     const stream = this.deps.settings.getCurrent().stream;
-    const plan = this.computePlan(stream);
 
     if (options.videoChanged || options.dimensionsChanged) {
       this.backend.syncVaapiFlagsFromStream(stream);
+      const plan = this.computePlan(stream);
       if (this.video.isRunning() && !this.intentionallyStopped && !this.pausedForHold) {
         await this.video.restartWithPlan(plan);
       } else {

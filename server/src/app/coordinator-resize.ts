@@ -77,7 +77,8 @@ export class ResizeController {
   }
 
   // Spec 05 §2.3: maxSize 更新は次のクライアントリサイズを待たず、仮想ブラウザとエンコーダの両寸法へ即反映する。
-  async realignToMaxSize(maxSize: number): Promise<void> {
+  // 実際に寸法再構成を実行した場合 true、同寸法 no-op だった場合 false を返す（Spec 05 AC-13）。
+  async realignToMaxSize(maxSize: number): Promise<boolean> {
     // 旧 maxSize で計算済みの保留デバウンスによる後追い上書きを防ぐ（仕様 10 AC-08）。
     this.cancel();
     const aligned =
@@ -89,11 +90,11 @@ export class ResizeController {
             maxSize,
           })
         : clampAlignedDimensions(this.deps.browser.getCurrentViewport(), maxSize);
-    await this.enqueue(aligned);
+    return this.enqueue(aligned);
   }
 
-  private enqueue(aligned: AlignedDimensions): Promise<void> {
-    const run = this.resizeQueue.then(async () => {
+  private enqueue(aligned: AlignedDimensions): Promise<boolean> {
+    const run = this.resizeQueue.then(async (): Promise<boolean> => {
       // ページリロード・再認証後の初期化で同一寸法の RESIZE が再送されても世代進行・リング消去を行わない（仕様 03 §2.4）。
       // 判定は直列キュー内で確定値に対して行う（進行中のリサイズとの競合で最新寸法を取りこぼさない）。
       if (
@@ -101,7 +102,7 @@ export class ResizeController {
         this.lastAppliedDimensions.width === aligned.width &&
         this.lastAppliedDimensions.height === aligned.height
       ) {
-        return;
+        return false;
       }
       await this.deps.browser.resizeViewport(aligned);
       // 非 ACTIVE（BUFFER_HOLD / SLEEP_PAUSED 等）中は epoch 進行や STREAM_RESET を行わず、
@@ -113,8 +114,12 @@ export class ResizeController {
       }
       await this.deps.encoder.reconfigureDimensions(aligned);
       this.lastAppliedDimensions = aligned;
+      return true;
     });
-    this.resizeQueue = run.catch(() => undefined);
+    this.resizeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 
