@@ -263,10 +263,11 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
   const launchedAtMs = k.deps.clock.nowMs();
 
   proc.onExit(() => {
-    if (k.chromeProc() === proc) {
+    const isCurrent = k.chromeProc() === proc;
+    if (isCurrent) {
       k.setChromeProc(null);
     }
-    if (!k.isStopping() && !k.isRestarting()) {
+    if (isCurrent && k.isStarted() && !k.isStopping() && !k.isRestarting()) {
       k.scheduleCrashRestart(k.deps.clock.nowMs() - launchedAtMs);
     }
   });

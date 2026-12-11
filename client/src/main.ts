@@ -236,6 +236,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     if (
       prev.route !== nextState.route ||
       prev.activeModal !== nextState.activeModal ||
+      prev.role !== nextState.role ||
       prev.settings !== nextState.settings ||
       prev.health !== nextState.health ||
       prev.metricsSummary !== nextState.metricsSummary ||

@@ -177,6 +177,11 @@ export function isPrimaryAuthorityRole(role: SessionRole | null): boolean {
   return role === "PRIMARY" || role === "ACTING_PRIMARY";
 }
 
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-21)
+export function isSecondaryReadOnlyRole(role: SessionRole | null): boolean {
+  return role === "SECONDARY_STREAMING" || role === "SECONDARY_STANDBY";
+}
+
 export function defaultWsUrl(): string {
   // 実ブラウザの location はアクセッサプロパティであり、値ディスクリプタ経由の読み出しでは必ず undefined になる（仕様 03 AC-15）
   const loc = (

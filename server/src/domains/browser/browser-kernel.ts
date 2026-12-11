@@ -3,17 +3,7 @@ import type { ManagedProcess } from "../../infra/index.js";
 import type { BrowserServiceDeps } from "./browser-service.js";
 import type { BrowserPageInfo, PageNavigationEvent } from "./ports.js";
 
-export type BrowserLifecycleState =
-  | { readonly kind: "IDLE" }
-  | { readonly kind: "STARTING" }
-  | { readonly kind: "RUNNING" }
-  | {
-      readonly kind: "FROZEN";
-      readonly previousKind: "IDLE" | "RUNNING";
-      readonly pendingViewportSync: boolean;
-    }
-  | { readonly kind: "RESTARTING"; readonly previousKind: "IDLE" | "RUNNING" }
-  | { readonly kind: "STOPPING" };
+export type { BrowserLifecycleState } from "./browser-lifecycle-fsm.js";
 
 // 各スライスへ渡す狭い中介契約。全可変状態とタイマーハンドルの単一所有は BrowserService facade（docs/domain/browser.md §7 裁定 2）。
 export interface BrowserRuntimeKernel {
@@ -21,6 +11,7 @@ export interface BrowserRuntimeKernel {
   isStarted(): boolean;
   isStopping(): boolean;
   isRestarting(): boolean;
+  isCdpOperationBlocked(): boolean;
   isMonitoringPaused(): boolean;
   markStarting(): void;
   markRunning(): void;

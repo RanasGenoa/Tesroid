@@ -8,7 +8,7 @@
   - ソケット単位の LIVE バックプレッシャー（`SocketLiveHysteresis`、ビットレート連動水位）と GOP ドロップ。
   - 追っかけ排水のリンク認識フロー制御（`CatchupPacer`、EWMA 排水レート・ソケットガード・バースト間隔）。
   - リングバッファ未消費占有率の評価（`calculateBufferHoldOccupancy`、唯一基準点 = セッションのプライマリ/`ACTING_PRIMARY` 確認済み PTS）と `BUFFER_HOLD` 発動・解除の要求発行。
-  - クライアント向け制御フレーム生成: `STREAM_STATE` / `BUFFER_HOLD` / `PONG` / `SERVER_STATS` / `BROWSER_STATUS`（`encodeServerControlFrame`）とメディアフレーム（`encodeMediaFrame`）。
+  - クライアント向け制御フレーム生成: `STREAM_STATE` / `BUFFER_HOLD` / `PONG` / `SERVER_STATS` / `BROWSER_STATUS`（`encodeServerControlFrame`）とメディアフレーム（`encodeMediaFrame`）。（なお `PAGE_INFO` / `SETTINGS_UPDATED` の各認証済みセッションへの直接ブロードキャストは `app` 層が担う）。
 - スコープ外（明示的に他コンテキストへ委譲するもの）:
   - WS トランスポート lifecycle・認証ルーティング・制御フレームのデコードとロール gating（`app/coordinator.ts` + `server/interfaces`）。
   - 電源 FSM、`autoSleepTimer` / `holdExpireTimer` の稼働と排他（`domains/power` が唯一所有。本コンテキストは宣言的 `REQUEST_POWER_HOLD` / `REQUEST_POWER_RESUME` を発行するのみ）。
@@ -56,7 +56,7 @@
 | `HOLD_THRESHOLD_REACHED` | event | `power.onPowerHoldEntered`（`requestBufferHold` 要求後の電源側コミット） | `atMs` | `StreamingController` | 済み |
 | `HOLD_DRAINED` | event | `power.onPowerHoldExited`（`reason === "DRAINED"`） | `newStreamEpoch` | `StreamingController` | 済み |
 | `POWER_SLEEP` | event | `power.onPowerSleep` | なし | `StreamingController` | 済み |
-| `STREAM_RESET` | event | `coordinator.resetStream` / `enqueueResize` / 認証時 `requiresDualEncoderReset` → `handleStreamReset` | `newStreamEpoch` | `StreamingController` | 済み |
+| `STREAM_RESET` | event | `coordinator.resetStream` / `ResizeController.enqueue`（`PowerService.runSerialized` と直列化・`ACTIVE` 時のみ） / 認証時 `requiresDualEncoderReset` → `handleStreamReset` | `newStreamEpoch` | `StreamingController` | 済み |
 | `ENTER_STANDBY` | event | サーバー側投入箇所なし（shared 定義。`reason`: `UNAUTHENTICATED` / `REAR_STANDBY` / `SLEEP_PAUSED`） | `reason` | `StreamingController` | 済み（サーバー側では `POWER_SLEEP` が `SLEEP_PAUSED` 相当を兼ねる） |
 | `ingestEncodedPacket(packet)` | command | `container.ts` の `encoder.subscribePackets` fan-out | `EncodedMediaPacket` | `StreamingController` | 不要（FSM 非遷移のデータ経路。生成停止・世代・セレクタ判定のみ） |
 | `handlePrimaryFeedback(...)` | command | `coordinator`（WS `PLAYBACK_FEEDBACK`、プライマリ限定） | `streamEpoch`, `renderedPtsUs`, `videoBufferedMs`, `audioBufferedMs` | `StreamingController` | 不要（pacer 進捗記録と占有率再評価） |

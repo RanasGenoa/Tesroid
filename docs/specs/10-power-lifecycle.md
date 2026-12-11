@@ -64,7 +64,7 @@
 2. **Buffer-Hold 中に追っかけ不能（`LIVE` 転落）となった再接続**: Hold 状態を維持したまま `LIVE` になると画面が凍結したままとなるため、即座に Hold を解除して `ACTIVE` へ復帰する。
 3. **Hold 中の電源停止（スリープ）要求と非同期再起動の競合**: Hold 解除処理とスリープ停止が競合して停止直後にエンコーダが再起動する事故を防ぐため、Hold 中の停止要求は Hold 再開処理を行わず直接 `SLEEP_PAUSED` へ変換する。
 4. **スリープ状態での状態取得・再起動後の復旧**: スリープ中に明示的なブラウザ再起動が指示された場合は、凍結解除・再起動後にエンコーダ双方を起動して `ACTIVE` へ復帰する。
-5. **`BUFFER_HOLD` / `SLEEP_PAUSED` 中のリサイズ・`maxSize` 変更**: プロセスツリーが `SIGSTOP` 凍結中のため、凍結中は Chrome への CDP `setWindowBounds` 呼び出しを行わず目標寸法のみを保持し、`resumeTree()`（`SIGCONT` 復帰）時に遅延適用する。また非 `ACTIVE` 状態では `streamEpoch` 進行や `STREAM_RESET` によるストリーミング状態機械の強制遷移を行わず、エンコーダの保持寸法のみを更新して電源状態とストリーミング状態の乖離を防ぐ。`maxSize` 変更時は保留中のリサイズデバウンスをキャンセルし、旧 `maxSize` 計算結果による後追い上書きを防ぐ。
+5. **`BUFFER_HOLD` / `SLEEP_PAUSED` 中のリサイズ・設定反映と遷移競合の防止**: プロセスツリーが `SIGSTOP` 凍結中（`FROZEN`）は、Chrome への CDP 呼び出し（`resizeViewport` / `setDisplayScale` / `applyUserAgentSettings`）および CDP 再接続タイマー発火を抑止して目標値・保留フラグのみを保持し、`resumeTree()`（`SIGCONT` 復帰）時に遅延適用する。`resumeTree()` 時の遅延 CDP 適用失敗は `SIGCONT` 解凍済みの電源遷移を破綻させず CDP 切断＋再接続自己修復へ委ね、`restartBrowser` 時は直後に再起動される凍結プロセスへの不要な遅延 CDP 適用をスキップする。また `ResizeController` は `PowerService` の操作キューと直列化し、非 `ACTIVE`（遷移中含む）では `streamEpoch` 進行や `STREAM_RESET` を行わずエンコーダの保持寸法のみを更新する。`maxSize` 変更時は保留中のリサイズデバウンスをキャンセルし、旧 `maxSize` 計算結果による後追い上書きを防ぐ。
 
 ---
 
@@ -99,14 +99,18 @@
   - **Given** 同一プライマリが `BUFFER_HOLD` の `CATCHUP` 排水を行う
   - **When** 生成が停止している
   - **Then** 送出キュー完了かつローカル保持を含む全体残量が `<= 250 ms` に達するまで生成停止を維持したまま送出を継続する。
-- **AC-08 (`BUFFER_HOLD` / `SLEEP_PAUSED` 中のリサイズ・`maxSize` 変更の保留適用と状態整合)**:
-  - **Given** Chrome プロセスツリーが凍結された `BUFFER_HOLD` または `SLEEP_PAUSED` 状態のサーバー
-  - **When** プライマリからの `RESIZE` または設定変更による `maxSize` 再アラインが到着する（保留中デバウンスを含む）
-  - **Then** 凍結中 Chrome への CDP `setWindowBounds` は呼ばれず、電源状態・ストリーミング状態（`BUFFER_HOLD` / `STANDBY`）および `streamEpoch` の乖離は発生せず、`maxSize` 再アライン時は旧デバウンスがキャンセルされ、`resumeTree()` 時に最新の目標寸法が Chrome ウィンドウへ遅延適用される。
+- **AC-08 (凍結中 Chrome への CDP 抑止と `resumeTree` / `restartBrowser` 時の安全復帰)**:
+  - **Given** Chrome プロセスツリーが凍結（`FROZEN`）された `BrowserService` / `PowerService`
+  - **When** 凍結中にリサイズ・表示拡大率・UA 設定変更または CDP 再接続タイマーが発火し、その後 `resumeTree()`（CDP 失敗を含む）または `restartBrowser()` を実行する
+  - **Then** 凍結中の CDP 呼び出し・再接続は抑止され、`resumeTree()` では目標設定が遅延適用され（CDP 失敗時は電源遷移を破綻させず再接続自己修復へ委譲）、`restartBrowser()` は凍結中 Chrome への遅延 CDP 適用をスキップして `ACTIVE` へ復旧できる。
 - **AC-09 (未認証 `GET /api/power/status` の遮断による閲覧中 URL/タイトル保護)**:
   - **Given** ブラウザが任意の URL・ページタイトルを表示して稼働中のサーバーと、プライマリおよびセカンダリの有効トークン
   - **When** 未認証・無効トークン・セカンダリトークン・プライマリトークンで `GET /api/power/status` を呼び出す
   - **Then** 未認証および無効トークンは HTTP `401` で拒否され `currentUrl` / `currentTitle` は露出せず、有効な Bearer トークン（プライマリ・セカンダリいずれも）では HTTP `200` で電源状態とページ情報を取得できる。
+- **AC-10 (非 `ACTIVE` 時のリサイズ・`maxSize` 変更における電源／ストリーミング状態整合と直列化)**:
+  - **Given** `BUFFER_HOLD` / `SLEEP_PAUSED`（およびそれらへの遷移途中）にあるサーバー
+  - **When** `RESIZE` または `realignToMaxSize`（保留中デバウンス含む）が実行される
+  - **Then** `PowerService` の操作キューと直列化されて遷移中ウィンドウの誤判定を防ぎ、非 `ACTIVE` 中は `streamEpoch` 進行・`STREAM_RESET` を起こさず、かつ `realignToMaxSize` 時は保留中デバウンスがキャンセルされる。
 ---
 
 ## 6. 要確認事項

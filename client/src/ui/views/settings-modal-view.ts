@@ -1,5 +1,10 @@
 import { type EncoderBackend, isValidPin, type SettingsUpdateInput } from "@tesroid/shared";
-import type { AppState, AppStore, SettingsTabId } from "../../state/index.js";
+import {
+  type AppState,
+  type AppStore,
+  isSecondaryReadOnlyRole,
+  type SettingsTabId,
+} from "../../state/index.js";
 import { el, getDoc } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
@@ -220,9 +225,11 @@ export class SettingsModalView {
       ]),
     );
 
+    const isReadOnly = isSecondaryReadOnlyRole(state.role);
     const tabContext: SettingsTabContext = {
       store: this.store,
       clock: this.clock,
+      isReadOnly,
       rerender: () => {
         this.forceRerender = true;
         this.render(this.store.getState());
@@ -241,6 +248,16 @@ export class SettingsModalView {
       className: "settings-body",
       attrs: { "data-testid": "settings-body" },
     });
+
+    if (isReadOnly) {
+      body.appendChild(
+        el(doc, "div", {
+          className: "warn-banner",
+          text: "セカンダリ表示中は閲覧のみ可能です（設定変更・リセットはメイン端末のみ）",
+          attrs: { "data-testid": "settings-secondary-readonly-notice" },
+        }),
+      );
+    }
 
     switch (activeTab) {
       case "browser":
