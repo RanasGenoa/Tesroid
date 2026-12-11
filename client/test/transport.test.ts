@@ -250,12 +250,12 @@ describe("client/transport (Spec 01, 02, 03)", () => {
     // Public endpoints omit Bearer header even if token is set later.
     await rest.getStatus();
     await rest.getHealth();
-    await rest.getPowerStatus();
     await rest.completeSetup({ pin: "1234", timezone: "Asia/Tokyo", qualityPreset: "standard" });
 
     rest.setToken("abc123token");
     await rest.getSettings();
     await rest.updateSettings({ stream: { fps: 60 } });
+    await rest.getPowerStatus();
     await rest.sleepPower();
     await rest.resumePower();
     await rest.restartBrowser();
@@ -268,10 +268,10 @@ describe("client/transport (Spec 01, 02, 03)", () => {
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "GET https://tesroid.local/api/status",
       "GET https://tesroid.local/api/health",
-      "GET https://tesroid.local/api/power/status",
       "POST https://tesroid.local/api/setup",
       "GET https://tesroid.local/api/settings",
       "PUT https://tesroid.local/api/settings",
+      "GET https://tesroid.local/api/power/status",
       "POST https://tesroid.local/api/power/sleep",
       "POST https://tesroid.local/api/power/resume",
       "POST https://tesroid.local/api/power/restart-browser",
@@ -283,7 +283,8 @@ describe("client/transport (Spec 01, 02, 03)", () => {
     ]);
 
     expect(calls[0]?.headers.Authorization).toBeUndefined();
-    expect(calls[4]?.headers.Authorization).toBe("Bearer abc123token");
+    expect(calls[3]?.headers.Authorization).toBe("Bearer abc123token");
+    expect(calls[5]?.headers.Authorization).toBe("Bearer abc123token");
     expect(calls[9]?.headers.Authorization).toBe("Bearer abc123token");
     expect(calls[11]?.headers.Authorization).toBe("Bearer abc123token");
 

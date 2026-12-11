@@ -933,7 +933,12 @@ describe("Spec 01・02・03・10 統合テスト (Session, Power & Stream Reset)
         expect(harness.encoderFake.isDualRunning()).toBe(true);
 
         await harness.container.power.enterBufferHold();
-        const statusHold = await harness.app.inject({ method: "GET", url: "/api/power/status" });
+        const statusHold = await harness.app.inject({
+          method: "GET",
+          url: "/api/power/status",
+          headers: { authorization: `Bearer ${authP.token}` },
+        });
+        expect(statusHold.statusCode).toBe(200);
         expect((statusHold.json() as { state: string }).state).toBe("BUFFER_HOLD");
 
         const resetFromHold = await harness.app.inject({
@@ -948,6 +953,54 @@ describe("Spec 01・02・03・10 統合テスト (Session, Power & Stream Reset)
         expect((resetFromHold.json() as { streamEpoch: number }).streamEpoch).toBe(
           resetBody.streamEpoch + 1,
         );
+      } finally {
+        await harness.cleanup();
+      }
+    });
+  });
+  describe("Spec 10 AC-09 未認証 GET /api/power/status の遮断による閲覧中 URL/タイトル保護", () => {
+    it("Spec 10 AC-09: rejects unauthenticated or invalid-token GET /api/power/status with 401 without exposing currentUrl/currentTitle and allows valid PRIMARY/SECONDARY Bearer tokens", async () => {
+      const harness = await startHarness();
+      try {
+        const unauthRes = await harness.app.inject({
+          method: "GET",
+          url: "/api/power/status",
+        });
+        expect(unauthRes.statusCode).toBe(401);
+        expect(unauthRes.body).not.toContain("https://www.youtube.com");
+        expect(unauthRes.body).not.toContain("YouTube");
+
+        const invalidRes = await harness.app.inject({
+          method: "GET",
+          url: "/api/power/status",
+          headers: { authorization: `Bearer ${"f".repeat(64)}` },
+        });
+        expect(invalidRes.statusCode).toBe(401);
+        expect(invalidRes.body).not.toContain("https://www.youtube.com");
+
+        const primary = await harness.connectClient();
+        await primary.nextControl("AUTH_REQUIRED");
+        primary.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }));
+        const authP = await primary.nextControl("AUTH_OK");
+
+        const secondary = await harness.connectClient();
+        await secondary.nextControl("AUTH_REQUIRED");
+        secondary.sendBinary(encodeAuthFrame({ kind: "SECONDARY_PIN", pin: "1234" }));
+        const authS = await secondary.nextControl("AUTH_OK");
+
+        for (const token of [authP.token, authS.token]) {
+          const res = await harness.app.inject({
+            method: "GET",
+            url: "/api/power/status",
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(res.statusCode).toBe(200);
+          expect(res.json()).toMatchObject({
+            state: "ACTIVE",
+            currentUrl: "https://www.youtube.com",
+            currentTitle: "YouTube",
+          });
+        }
       } finally {
         await harness.cleanup();
       }

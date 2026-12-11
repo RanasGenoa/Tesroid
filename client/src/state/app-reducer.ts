@@ -61,10 +61,6 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
       return state.localBufferSurvivalActive === action.active
         ? state
         : { ...state, localBufferSurvivalActive: action.active };
-    case "SET_PREFER_SECONDARY_STANDBY":
-      return state.preferSecondaryStandby === action.prefer
-        ? state
-        : { ...state, preferSecondaryStandby: action.prefer };
     case "SET_LAST_RESET_CLICKED_AT":
       return state.hud.lastResetClickedAtMs === action.atMs
         ? state

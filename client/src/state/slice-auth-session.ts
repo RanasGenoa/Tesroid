@@ -103,14 +103,12 @@ export class AuthSessionSlice {
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   async loginPrimaryPin(pin: string): Promise<void> {
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    this.ctx.dispatch({ type: "SET_PREFER_SECONDARY_STANDBY", prefer: false });
     this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
     this.connectWithAuthPayload({ kind: "PRIMARY_PIN", pin });
   }
   // Spec: docs/specs/02-session-multidisplay.md#2.2
-  async loginSecondaryPin(pin: string, preferStandby = false): Promise<void> {
+  async loginSecondaryPin(pin: string): Promise<void> {
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    this.ctx.dispatch({ type: "SET_PREFER_SECONDARY_STANDBY", prefer: preferStandby });
     this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
     this.connectWithAuthPayload({ kind: "SECONDARY_PIN", pin });
   }

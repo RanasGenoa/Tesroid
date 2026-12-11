@@ -202,7 +202,7 @@ describe("仕様 03 AC-31 プライマリ権限確立・昇格・再接続時の
   it("SECONDARY_STREAMING / SECONDARY_STANDBY 認証および待機からの視聴開始では RESIZE を送信しない", () => {
     const harness = createResizeWiredHarness({ width: 773, height: 553, dpr: 1.53 });
     try {
-      void harness.store.loginSecondaryPin("1234", true);
+      void harness.store.loginSecondaryPin("1234");
       harness.transport.triggerOpen();
       harness.sendServerControl({
         type: "AUTH_OK",

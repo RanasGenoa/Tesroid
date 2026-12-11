@@ -132,8 +132,8 @@ export class AppStore {
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.2
-  loginSecondaryPin(pin: string, preferStandby = false): Promise<void> {
-    return this.auth.loginSecondaryPin(pin, preferStandby);
+  loginSecondaryPin(pin: string): Promise<void> {
+    return this.auth.loginSecondaryPin(pin);
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.3

@@ -24,7 +24,7 @@
 ### 2.2 統一された外部インターフェース（REST / WebSocket）
 従来の重複していたブラウザ制御・システム電源制御の複数 API を廃止し、以下の単一インターフェースへ統一する（すべて Bearer トークン認証またはプライマリ相当 WS 権限を必須とし、後席スタンバイ中および非代理セカンダリからの電源停止・再起動要求は拒否する）。
 
-- **`GET /api/power/status`**（公開状態取得に統合可）: 現在の統一ライフサイクル状態（`ACTIVE`, `BUFFER_HOLD`, `SLEEP_PAUSED` 等）およびブラウザ現在ページ情報を返却する。
+- **`GET /api/power/status`**（Bearer 認証必須）: 現在の統一ライフサイクル状態（`ACTIVE`, `BUFFER_HOLD`, `SLEEP_PAUSED` 等）およびブラウザ現在ページ情報（`currentUrl` / `currentTitle`）を返却する。未認証からの閲覧中 URL・タイトル露出を防ぐため有効な Bearer トークン認証を必須とする（セカンダリトークンを含む認証済みセッションから参照可能）。
 - **`POST /api/power/sleep`**（および対応 WS コマンド `PAUSE_BROWSER`）: 状態に関わらず共通のスリープ遷移を実行する。`BUFFER_HOLD` 中に呼ばれた場合も再開チャーンを経由せず直接 `SLEEP_PAUSED` へ変換する。
 - **`POST /api/power/resume`**（および対応 WS コマンド `RESUME_BROWSER`）: `SLEEP_PAUSED` からブラウザを復帰（`SIGCONT`）させ、**映像・音声双方のエンコーダが確実に稼働した状態** で `ACTIVE` へ戻し、新 `streamEpoch` を発行して全接続クライアントへ状態通知する。
 - **`POST /api/power/restart-browser`**（および対応 WS コマンド `RESTART_BROWSER`）: 進行中の追っかけキューや Hold 状態をすべて解除し、リングバッファをクリアしてブラウザを再起動した上で、映像・音声双方のエンコーダ稼働を保証して `ACTIVE` へ戻す。
@@ -103,6 +103,10 @@
   - **Given** Chrome プロセスツリーが凍結された `BUFFER_HOLD` または `SLEEP_PAUSED` 状態のサーバー
   - **When** プライマリからの `RESIZE` または設定変更による `maxSize` 再アラインが到着する（保留中デバウンスを含む）
   - **Then** 凍結中 Chrome への CDP `setWindowBounds` は呼ばれず、電源状態・ストリーミング状態（`BUFFER_HOLD` / `STANDBY`）および `streamEpoch` の乖離は発生せず、`maxSize` 再アライン時は旧デバウンスがキャンセルされ、`resumeTree()` 時に最新の目標寸法が Chrome ウィンドウへ遅延適用される。
+- **AC-09 (未認証 `GET /api/power/status` の遮断による閲覧中 URL/タイトル保護)**:
+  - **Given** ブラウザが任意の URL・ページタイトルを表示して稼働中のサーバーと、プライマリおよびセカンダリの有効トークン
+  - **When** 未認証・無効トークン・セカンダリトークン・プライマリトークンで `GET /api/power/status` を呼び出す
+  - **Then** 未認証および無効トークンは HTTP `401` で拒否され `currentUrl` / `currentTitle` は露出せず、有効な Bearer トークン（プライマリ・セカンダリいずれも）では HTTP `200` で電源状態とページ情報を取得できる。
 ---
 
 ## 6. 要確認事項

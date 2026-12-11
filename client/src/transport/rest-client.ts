@@ -79,7 +79,7 @@ export class FetchRestApiClient implements RestApiClientPort {
 
   // Spec: docs/specs/10-power-lifecycle.md#2.2
   getPowerStatus(): Promise<RestApiResult<PowerStatusSnapshot>> {
-    return this.request<PowerStatusSnapshot>("GET", "/api/power/status");
+    return this.request<PowerStatusSnapshot>("GET", "/api/power/status", { includeAuth: true });
   }
 
   // Spec: docs/specs/10-power-lifecycle.md#2.2
