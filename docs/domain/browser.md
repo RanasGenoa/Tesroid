@@ -20,7 +20,7 @@
 | 業務用語 | コード上の英語名（正典） | 定義 | 禁止別名 |
 | :--- | :--- | :--- | :--- |
 | 仮想ブラウザプロセス群 | `pulseProc` / `xvfbProc` / `openboxProc` / `chromeProc`（`ManagedProcess`） | PulseAudio・Xvfb・Openbox・Chrome の 4 プロセスハンドル。起動順 pulse→Xvfb→openbox→Chrome、停止順は厳密な逆順（仕様 06 AC-05） | browserプロセス, WMプロセス |
-| ライフサイクルゲート | `started` / `stopping` / `restarting` / `monitoringPaused` | 起動済み・停止中・Chrome 再起動中・監視一時停止の動作ゲート。クラッシュ再起動・CDP 再接続・ページ監視の発火を止める | isRunning（電源状態との混同） |
+| ライフサイクルゲート | `BrowserLifecycleState`（`IDLE` / `STARTING` / `RUNNING` / `FROZEN` / `RESTARTING` / `STOPPING`）+ `monitoringPaused` | プロセス群の排他的ライフサイクル状態（凍結中の保留ビューポート同期を含む）および監視一時停止フラグ。クラッシュ再起動・CDP 再接続・ページ監視の発火を制御する | isRunning（電源状態との混同） |
 | クラッシュ自動再起動 | `scheduleCrashRestart()` / `handleCrashRestart()` | Chrome の意図しない終了検知から 2,000 ms 遅延で Chrome プロセスのみを再起動する自己修復。`stopping` / `restarting` ゲート中は発火しない | auto restart（電源復帰との混同） |
 | 単一停止経路 | `terminateAllProcesses()`（7F で `browser-processes.ts` に新設） | chrome→openbox→xvfb→pulse の固定順序で `terminateWithEscalation`（猶予 1,500 ms）を直列実行する唯一の解放経路 | kill-all, cleanup |
 | ページ情報スナップショット | `BrowserPageInfo { url, title }` | 現ページの観測値。`url` は `isAllowedHttpUrl` を通った値のみ外部へ露出し、不正値には旧値を保持する（仕様 06 §2.4） | pageInfo文字列 |
@@ -51,7 +51,7 @@
 - 内部メンバー（Phase 7F 分割後の所有帰属は §7 裁定に従う）:
   - プロセスハンドル群: `pulseProc`, `xvfbProc`, `openboxProc`, `chromeProc`, バイナリ解決キャッシュ `chromeBinary`
   - 表示状態: `viewport: AlignedDimensions`, `displayScale`, ページ情報 `currentPageInfo`
-  - ライフサイクルゲート: `started`, `stopping`, `restarting`, `monitoringPaused`
+  - ライフサイクルゲート: `lifecycle: BrowserLifecycleState`（`IDLE` / `STARTING` / `RUNNING` / `FROZEN` / `RESTARTING` / `STOPPING`）, `monitoringPaused`
   - タイマー: `monitorTimer`, `cdpReconnectTimer`, `crashRestartTimer`（すべて `Clock` 由来の `TimerHandle`）
 - 不変条件（常に真でなければならない制約）:
 1. **コンポジタ・GPU 環境変数保護**: Chrome の起動引数は `buildChromeLaunchArgs()`、環境は `buildChromeProcessEnv()` 経由でのみ構成する。Xvfb 上の Chrome は `--disable-gpu` を常に付与しソフトウェア描画固定とする（GPU プロセス連続クラッシュ cascade の構造的排除。仕様 06 §2.1）。その上で `--enable-gpu-rasterization`・`--enable-zero-copy`・`--disable-gpu-vsync` を絶対に付与しない（AGENTS.md §4-4、仕様 06 §3）。`GALLIUM_DRIVER=d3d12` は FFmpeg / `vainfo` サブプロセスのみで Chrome へ絶対付与しない（AGENTS.md §4-6）。

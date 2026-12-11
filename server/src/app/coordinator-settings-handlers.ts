@@ -152,23 +152,22 @@ export class SettingsHandlers {
       saved.stream.vaapi.gpuColorConvert !== prev.stream.vaapi.gpuColorConvert;
     const audioChanged = saved.stream.audioBitrate !== prev.stream.audioBitrate;
 
-    let realignNoop = false;
+    let realignApplied = false;
     if (maxSizeChanged) {
       try {
-        realignNoop = !(await this.deps.realignToMaxSize(saved.stream.maxSize));
+        realignApplied = await this.deps.realignToMaxSize(saved.stream.maxSize);
       } catch {
         // Live browser/encoder reconfiguration failure must not roll back persisted settings.
       }
     }
 
-    const needVideoApply =
-      (!maxSizeChanged || realignNoop) && (videoParamsChanged || profileScaleChanged);
+    const needVideoApply = !realignApplied && (videoParamsChanged || profileScaleChanged);
     if (needVideoApply || audioChanged) {
       try {
         await this.deps.encoder.applySettingsUpdate({
           videoChanged: needVideoApply,
           audioChanged,
-          dimensionsChanged: (!maxSizeChanged || realignNoop) && profileScaleChanged,
+          dimensionsChanged: !realignApplied && profileScaleChanged,
         });
       } catch {
         // Live encoder reconfiguration failure must not roll back persisted settings.

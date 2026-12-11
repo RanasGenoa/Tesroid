@@ -304,8 +304,7 @@ export async function startBrowser(k: BrowserRuntimeKernel): Promise<void> {
     return;
   }
 
-  k.setStopping(false);
-  k.setRestarting(false);
+  k.markStarting();
 
   try {
     await cleanupPulseAudio(k);
@@ -338,7 +337,7 @@ export async function startBrowser(k: BrowserRuntimeKernel): Promise<void> {
     k.setOpenboxProc(openboxProc);
 
     await launchChromeProcess(k);
-    k.setStarted(true);
+    k.markRunning();
     await k.connectCdpAndInitialize();
   } catch (error) {
     await k.stop();

@@ -102,8 +102,10 @@ function createBoundaryEncoderFake(
   options?: { failApply?: boolean },
 ): {
   port: EncoderControlPort;
+  reconfigureCalls: AlignedDimensions[];
   applyCalls: Array<{ videoChanged: boolean; audioChanged: boolean; dimensionsChanged: boolean }>;
 } {
+  const reconfigureCalls: AlignedDimensions[] = [];
   const applyCalls: Array<{
     videoChanged: boolean;
     audioChanged: boolean;
@@ -113,6 +115,7 @@ function createBoundaryEncoderFake(
     throw new Error("UNEXPECTED_CALL");
   };
   return {
+    reconfigureCalls,
     applyCalls,
     port: {
       ensureDualRunning: notUsed,
@@ -131,7 +134,9 @@ function createBoundaryEncoderFake(
       getRenderNode: () => null,
       getVaapiDriver: () => null,
       getHealthStatus: notUsed,
-      reconfigureDimensions: notUsed,
+      reconfigureDimensions: async (dims) => {
+        reconfigureCalls.push(dims);
+      },
       applySettingsUpdate: async (update) => {
         applyCalls.push(update);
         if (options?.failApply) {
@@ -648,8 +653,9 @@ describe("Integration: Auth, Setup & Settings (Spec 01, 05, 07)", () => {
       const updated = updateRes.json() as PublicAppSettings;
       expect(updated.stream.videoBitrate).toBe(2_000_000);
       expect(updated.stream.maxSize).toBe(960);
-      // Spec 05 §2.3: maxSize 更新はクライアントリサイズを待たず仮想ブラウザ寸法へ即反映される。
+      // Spec 05 §2.3: maxSize 更新はクライアントリサイズを待たず仮想ブラウザ・エンコーダ寸法へ即反映される。
       expect(browserFake.viewportCalls).toEqual([{ width: 960, height: 540 }]);
+      expect(encoderFake.reconfigureCalls).toEqual([{ width: 960, height: 540 }]);
       expect(encoderFake.applyCalls).toEqual([]);
     } finally {
       await app.close();

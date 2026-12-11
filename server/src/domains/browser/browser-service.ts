@@ -14,7 +14,7 @@ import type {
 } from "../../infra/index.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import { connectCdpAndInitialize, handleCrashRestart, restartChromeOnly } from "./browser-cdp.js";
-import type { BrowserRuntimeKernel } from "./browser-kernel.js";
+import type { BrowserLifecycleState, BrowserRuntimeKernel } from "./browser-kernel.js";
 import { handlePageNavigationEvent, pollPageInfoOnce } from "./browser-page-monitor.js";
 import {
   launchChromeProcess,
@@ -64,12 +64,8 @@ export class BrowserService implements BrowserControlPort {
   private uaSyncChain: Promise<void> = Promise.resolve();
   private chromeBinary: string | null = null;
 
-  private started = false;
-  private stopping = false;
-  private restarting = false;
+  private lifecycle: BrowserLifecycleState = { kind: "IDLE" };
   private monitoringPaused = false;
-  private treeFrozen = false;
-  private pendingViewportSync = false;
 
   private monitorTimer: TimerHandle | null = null;
   private pageRefetchTimer: TimerHandle | null = null;
@@ -84,18 +80,32 @@ export class BrowserService implements BrowserControlPort {
     this.displayScale = clampDisplayScale(deps.settings.getCurrent().stream.displayScale);
     this.kernel = {
       deps,
-      isStarted: () => this.started,
-      isStopping: () => this.stopping,
-      isRestarting: () => this.restarting,
+      isStarted: () => this.isStarted(),
+      isStopping: () => this.isStopping(),
+      isRestarting: () => this.isRestarting(),
       isMonitoringPaused: () => this.monitoringPaused,
-      setStarted: (value) => {
-        this.started = value;
+      markStarting: () => {
+        this.lifecycle = { kind: "STARTING" };
       },
-      setStopping: (value) => {
-        this.stopping = value;
+      markRunning: () => {
+        if (this.lifecycle.kind !== "STOPPING") {
+          this.lifecycle = { kind: "RUNNING" };
+        }
       },
-      setRestarting: (value) => {
-        this.restarting = value;
+      beginRestart: () => {
+        if (this.lifecycle.kind !== "STOPPING") {
+          const previousKind =
+            this.lifecycle.kind === "RUNNING" ||
+            (this.lifecycle.kind === "FROZEN" && this.lifecycle.previousKind === "RUNNING")
+              ? "RUNNING"
+              : "IDLE";
+          this.lifecycle = { kind: "RESTARTING", previousKind };
+        }
+      },
+      endRestart: () => {
+        if (this.lifecycle.kind === "RESTARTING") {
+          this.lifecycle = { kind: this.lifecycle.previousKind };
+        }
       },
       pulseProc: () => this.pulseProc,
       setPulseProc: (proc) => {
@@ -161,17 +171,12 @@ export class BrowserService implements BrowserControlPort {
   }
 
   start(): Promise<void> {
-    this.treeFrozen = false;
-    this.pendingViewportSync = false;
     return startBrowser(this.kernel);
   }
 
   // Spec: docs/specs/06-browser-input-cdp.md#2.5
   async stop(): Promise<void> {
-    this.stopping = true;
-    this.started = false;
-    this.treeFrozen = false;
-    this.pendingViewportSync = false;
+    this.lifecycle = { kind: "STOPPING" };
     this.clearAllTimers();
     this.deps.inputRouter.dispose();
 
@@ -193,7 +198,18 @@ export class BrowserService implements BrowserControlPort {
     if (pid !== null) {
       await this.deps.processTree.freezeTree(pid);
     }
-    this.treeFrozen = true;
+    if (this.lifecycle.kind === "STOPPING") {
+      return;
+    }
+    const previousKind =
+      this.lifecycle.kind === "FROZEN"
+        ? this.lifecycle.previousKind
+        : this.lifecycle.kind === "RUNNING"
+          ? "RUNNING"
+          : "IDLE";
+    const pendingViewportSync =
+      this.lifecycle.kind === "FROZEN" ? this.lifecycle.pendingViewportSync : false;
+    this.lifecycle = { kind: "FROZEN", previousKind, pendingViewportSync };
   }
 
   // Spec: docs/specs/06-browser-input-cdp.md#2.5
@@ -202,12 +218,12 @@ export class BrowserService implements BrowserControlPort {
     if (pid !== null) {
       await this.deps.processTree.resumeTree(pid);
     }
-    this.treeFrozen = false;
-    if (this.pendingViewportSync) {
-      this.pendingViewportSync = false;
-      if (this.deps.cdp.isConnected()) {
-        await this.deps.cdp.setWindowBounds(this.viewport);
-      }
+    const frozen = this.lifecycle.kind === "FROZEN" ? this.lifecycle : null;
+    if (frozen !== null) {
+      this.lifecycle = { kind: frozen.previousKind };
+    }
+    if (frozen?.pendingViewportSync && this.deps.cdp.isConnected()) {
+      await this.deps.cdp.setWindowBounds(this.viewport);
     }
   }
 
@@ -216,7 +232,7 @@ export class BrowserService implements BrowserControlPort {
     this.monitoringPaused = paused;
     if (paused) {
       this.stopMonitorTimer();
-    } else if (this.started && !this.stopping) {
+    } else if (this.isStarted() && !this.isStopping()) {
       this.startMonitorTimer();
     }
   }
@@ -302,9 +318,9 @@ export class BrowserService implements BrowserControlPort {
   // Spec: docs/specs/05-encoder-gpu.md#2.3
   async resizeViewport(dimensions: AlignedDimensions): Promise<void> {
     this.viewport = dimensions;
-    if (this.treeFrozen) {
+    if (this.lifecycle.kind === "FROZEN") {
       // SIGSTOP 凍結中の Chrome は CDP に応答できないため、resumeTree() まで適用を保留する（仕様 10 AC-08）。
-      this.pendingViewportSync = true;
+      this.lifecycle = { ...this.lifecycle, pendingViewportSync: true };
       return;
     }
     if (!this.deps.cdp.isConnected()) {
@@ -333,6 +349,18 @@ export class BrowserService implements BrowserControlPort {
     await this.deps.inputRouter.dispatchKey(key);
   }
 
+  private isStarted(): boolean {
+    return this.lifecycle.kind === "RUNNING" || this.lifecycle.kind === "FROZEN";
+  }
+
+  private isStopping(): boolean {
+    return this.lifecycle.kind === "STOPPING";
+  }
+
+  private isRestarting(): boolean {
+    return this.lifecycle.kind === "RESTARTING";
+  }
+
   private waitClockMs(delayMs: number): Promise<void> {
     return new Promise((resolve) => {
       this.deps.clock.setTimeout(resolve, delayMs);
@@ -340,8 +368,6 @@ export class BrowserService implements BrowserControlPort {
   }
 
   restartBrowser(): Promise<void> {
-    this.treeFrozen = false;
-    this.pendingViewportSync = false;
     return restartChromeOnly(this.kernel);
   }
 
@@ -351,7 +377,7 @@ export class BrowserService implements BrowserControlPort {
     const delayMs = lifetimeMs < CHROME_FAST_EXIT_WINDOW_MS ? 0 : CHROME_CRASH_RESTART_DELAY_MS;
     this.crashRestartTimer = this.deps.clock.setTimeout(() => {
       this.crashRestartTimer = null;
-      if (this.stopping || this.restarting) {
+      if (this.isStopping() || this.isRestarting()) {
         return;
       }
       void handleCrashRestart(this.kernel);
@@ -359,19 +385,19 @@ export class BrowserService implements BrowserControlPort {
   }
 
   private scheduleCdpReconnect(): void {
-    if (this.stopping || this.cdpReconnectTimer !== null) {
+    if (this.isStopping() || this.cdpReconnectTimer !== null) {
       return;
     }
     this.cdpReconnectTimer = this.deps.clock.setTimeout(() => {
       this.cdpReconnectTimer = null;
-      if (!this.stopping && !this.restarting && !this.deps.cdp.isConnected()) {
+      if (!this.isStopping() && !this.isRestarting() && !this.deps.cdp.isConnected()) {
         void connectCdpAndInitialize(this.kernel);
       }
     }, CDP_RECONNECT_INTERVAL_MS);
   }
 
   private startMonitorTimer(): void {
-    if (this.monitorTimer !== null || this.monitoringPaused || this.stopping) {
+    if (this.monitorTimer !== null || this.monitoringPaused || this.isStopping()) {
       return;
     }
     this.monitorTimer = this.deps.clock.setInterval(() => {
@@ -389,7 +415,7 @@ export class BrowserService implements BrowserControlPort {
 
   private schedulePageRefetch(delayMs: number): void {
     this.clearPageRefetchTimer();
-    if (this.stopping || this.monitoringPaused) {
+    if (this.isStopping() || this.monitoringPaused) {
       return;
     }
     this.pageRefetchTimer = this.deps.clock.setTimeout(() => {

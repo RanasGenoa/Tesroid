@@ -300,4 +300,46 @@ describe("仕様 05 AC-13 (maxSize と他映像設定の同時更新における
 
     await encoder.stopAll();
   });
+
+  it("maxSize 再アライン中にブラウザ側が失敗しても同時変更された他映像設定の applySettingsUpdate はスキップされない", async () => {
+    const dataDir = await makeTempDataDir();
+    const clock = new FakeClock(1_700_000_000_000);
+    const browser = createFakeBrowser({ width: 1280, height: 720 });
+    const failingBrowser: BrowserControlPort = {
+      ...browser.port,
+      resizeViewport: async () => {
+        throw new Error("CDP_WINDOW_BOUNDS_FAILED");
+      },
+    };
+    const encoder = createTrackingEncoder();
+    const container = createAppContainer(makeEnv(dataDir), {
+      clock,
+      browser: failingBrowser,
+      encoder: encoder.port,
+    });
+    await container.coordinator.initialize();
+    await container.coordinator.completeSetup({ pin: "1234", serverPreset: "high" });
+
+    try {
+      encoder.reconfigureCalls.length = 0;
+      encoder.applyCalls.length = 0;
+
+      // maxSize を 1920 -> 960 に変えつつ fps=60 を同時変更。
+      // browser.resizeViewport が例外を投げても、エンコーダへの映像設定反映は落ちないこと。
+      await container.coordinator.updateSettings({
+        stream: {
+          preset: "custom",
+          maxSize: 960,
+          fps: 60,
+        },
+      });
+
+      expect(encoder.reconfigureCalls).toEqual([]);
+      expect(encoder.applyCalls).toEqual([
+        { videoChanged: true, audioChanged: false, dimensionsChanged: false },
+      ]);
+    } finally {
+      await container.dispose();
+    }
+  });
 });

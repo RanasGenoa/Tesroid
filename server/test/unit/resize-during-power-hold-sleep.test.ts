@@ -53,7 +53,7 @@ async function createBrowserServiceHarness() {
     },
   });
 
-  return { browser, cdp };
+  return { browser, cdp, processRunner };
 }
 
 function createResizeControllerHarness(initialPowerState: PowerState) {
@@ -158,6 +158,27 @@ describe("仕様 10 AC-08 BUFFER_HOLD / SLEEP_PAUSED 中のリサイズ・maxSiz
     await browser.freezeTree();
     await browser.resumeTree();
     expect(cdp.windowBounds).toHaveLength(1);
+  });
+
+  it("未起動状態からの restartBrowser が起動失敗しても RUNNING へ誤遷移せず後続 start が実行できる", async () => {
+    const { browser, processRunner } = await createBrowserServiceHarness();
+    const originalSpawn = processRunner.spawn.bind(processRunner);
+    let failNextChromeSpawn = true;
+    processRunner.spawn = (options) => {
+      if (failNextChromeSpawn && options.command.includes("chrom")) {
+        failNextChromeSpawn = false;
+        throw new Error("CHROME_SPAWN_FAILED");
+      }
+      return originalSpawn(options);
+    };
+
+    await expect(browser.restartBrowser()).rejects.toThrow("CHROME_SPAWN_FAILED");
+
+    // 失敗後も IDLE へ戻っているため、後続の start() が早期リターンせずプロセス群を起動する
+    const spawnsBeforeStart = processRunner.spawnCalls.length;
+    await browser.start();
+    expect(processRunner.spawnCalls.length).toBeGreaterThan(spawnsBeforeStart);
+    await browser.stop();
   });
 
   it("BUFFER_HOLD 中のリサイズと maxSize 再アラインでは epoch 進行や STREAM_RESET を行わず、Power/Streaming の状態乖離を防ぐ", async () => {
