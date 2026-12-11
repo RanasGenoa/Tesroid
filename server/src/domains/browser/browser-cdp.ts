@@ -15,6 +15,7 @@ export async function handleCrashRestart(k: BrowserRuntimeKernel): Promise<void>
       // Ignore disconnect error after crash.
     }
     await k.launchChromeProcess();
+    k.markRunning();
   } finally {
     k.endRestart();
   }
@@ -68,6 +69,7 @@ export async function restartChromeOnly(k: BrowserRuntimeKernel): Promise<void> 
     k.setChromeProc(null);
 
     await k.launchChromeProcess();
+    k.markRunning();
   } finally {
     k.endRestart();
   }

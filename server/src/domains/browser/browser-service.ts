@@ -94,12 +94,17 @@ export class BrowserService implements BrowserControlPort {
       },
       beginRestart: () => {
         if (this.lifecycle.kind !== "STOPPING") {
-          this.lifecycle = { kind: "RESTARTING" };
+          const previousKind =
+            this.lifecycle.kind === "RUNNING" ||
+            (this.lifecycle.kind === "FROZEN" && this.lifecycle.previousKind === "RUNNING")
+              ? "RUNNING"
+              : "IDLE";
+          this.lifecycle = { kind: "RESTARTING", previousKind };
         }
       },
       endRestart: () => {
         if (this.lifecycle.kind === "RESTARTING") {
-          this.lifecycle = { kind: "RUNNING" };
+          this.lifecycle = { kind: this.lifecycle.previousKind };
         }
       },
       pulseProc: () => this.pulseProc,

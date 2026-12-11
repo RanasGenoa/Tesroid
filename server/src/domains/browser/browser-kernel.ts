@@ -12,7 +12,7 @@ export type BrowserLifecycleState =
       readonly previousKind: "IDLE" | "RUNNING";
       readonly pendingViewportSync: boolean;
     }
-  | { readonly kind: "RESTARTING" }
+  | { readonly kind: "RESTARTING"; readonly previousKind: "IDLE" | "RUNNING" }
   | { readonly kind: "STOPPING" };
 
 // 各スライスへ渡す狭い中介契約。全可変状態とタイマーハンドルの単一所有は BrowserService facade（docs/domain/browser.md §7 裁定 2）。
