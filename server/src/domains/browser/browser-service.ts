@@ -68,6 +68,8 @@ export class BrowserService implements BrowserControlPort {
   private stopping = false;
   private restarting = false;
   private monitoringPaused = false;
+  private treeFrozen = false;
+  private pendingViewportSync = false;
 
   private monitorTimer: TimerHandle | null = null;
   private pageRefetchTimer: TimerHandle | null = null;
@@ -159,6 +161,8 @@ export class BrowserService implements BrowserControlPort {
   }
 
   start(): Promise<void> {
+    this.treeFrozen = false;
+    this.pendingViewportSync = false;
     return startBrowser(this.kernel);
   }
 
@@ -166,6 +170,8 @@ export class BrowserService implements BrowserControlPort {
   async stop(): Promise<void> {
     this.stopping = true;
     this.started = false;
+    this.treeFrozen = false;
+    this.pendingViewportSync = false;
     this.clearAllTimers();
     this.deps.inputRouter.dispose();
 
@@ -187,6 +193,7 @@ export class BrowserService implements BrowserControlPort {
     if (pid !== null) {
       await this.deps.processTree.freezeTree(pid);
     }
+    this.treeFrozen = true;
   }
 
   // Spec: docs/specs/06-browser-input-cdp.md#2.5
@@ -194,6 +201,13 @@ export class BrowserService implements BrowserControlPort {
     const pid = this.chromeProc?.pid ?? null;
     if (pid !== null) {
       await this.deps.processTree.resumeTree(pid);
+    }
+    this.treeFrozen = false;
+    if (this.pendingViewportSync) {
+      this.pendingViewportSync = false;
+      if (this.deps.cdp.isConnected()) {
+        await this.deps.cdp.setWindowBounds(this.viewport);
+      }
     }
   }
 
@@ -288,6 +302,11 @@ export class BrowserService implements BrowserControlPort {
   // Spec: docs/specs/05-encoder-gpu.md#2.3
   async resizeViewport(dimensions: AlignedDimensions): Promise<void> {
     this.viewport = dimensions;
+    if (this.treeFrozen) {
+      // SIGSTOP 凍結中の Chrome は CDP に応答できないため、resumeTree() まで適用を保留する（仕様 10 AC-08）。
+      this.pendingViewportSync = true;
+      return;
+    }
     if (!this.deps.cdp.isConnected()) {
       return;
     }
@@ -321,6 +340,8 @@ export class BrowserService implements BrowserControlPort {
   }
 
   restartBrowser(): Promise<void> {
+    this.treeFrozen = false;
+    this.pendingViewportSync = false;
     return restartChromeOnly(this.kernel);
   }
 

@@ -9,6 +9,7 @@ import {
 } from "@tesroid/shared";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncoderControlPort } from "../domains/encoder/ports.js";
+import type { PowerControllerPort } from "../domains/power/ports.js";
 import type { SessionServicePort } from "../domains/session/ports.js";
 import type { StreamingControlPort } from "../domains/streaming/ports.js";
 import type { Clock, TimerHandle } from "../infra/index.js";
@@ -19,6 +20,7 @@ export interface ResizeControllerDeps {
   readonly encoder: EncoderControlPort;
   readonly streaming: StreamingControlPort;
   readonly session: SessionServicePort;
+  readonly power: PowerControllerPort;
 }
 
 export class ResizeController {
@@ -76,6 +78,8 @@ export class ResizeController {
 
   // Spec 05 §2.3: maxSize 更新は次のクライアントリサイズを待たず、仮想ブラウザとエンコーダの両寸法へ即反映する。
   async realignToMaxSize(maxSize: number): Promise<void> {
+    // 旧 maxSize で計算済みの保留デバウンスによる後追い上書きを防ぐ（仕様 10 AC-08）。
+    this.cancel();
     const aligned =
       this.lastRawViewport !== null
         ? alignLayoutDimensions({
@@ -100,9 +104,13 @@ export class ResizeController {
         return;
       }
       await this.deps.browser.resizeViewport(aligned);
-      const newEpoch = this.deps.encoder.advanceEpochAndResetClock();
-      this.deps.session.clearPrimaryFeedback();
-      this.deps.streaming.handleStreamReset(newEpoch);
+      // 非 ACTIVE（BUFFER_HOLD / SLEEP_PAUSED 等）中は epoch 進行や STREAM_RESET を行わず、
+      // ブラウザ・エンコーダの保持寸法のみ更新して電源／ストリーミング状態の乖離を防ぐ（仕様 10 AC-08）。
+      if (this.deps.power.getStatus().state === "ACTIVE") {
+        const newEpoch = this.deps.encoder.advanceEpochAndResetClock();
+        this.deps.session.clearPrimaryFeedback();
+        this.deps.streaming.handleStreamReset(newEpoch);
+      }
       await this.deps.encoder.reconfigureDimensions(aligned);
       this.lastAppliedDimensions = aligned;
     });
