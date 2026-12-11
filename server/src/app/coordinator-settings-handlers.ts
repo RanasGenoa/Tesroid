@@ -1,6 +1,7 @@
 // setup / settings の REST API ハンドラ（app 配線層）。docs/domain/streaming.md §1 の境界に従い
 // ドメイン状態判断は持たない。live-apply 失敗の永続化rollback分離は仕様 01 §2.3 の契約どおり本ハンドラが維持する。
 import {
+  encodeServerControlFrame,
   expandSetupStreamSettings,
   type PublicAppSettings,
   type SettingsUpdateInput,
@@ -174,6 +175,22 @@ export class SettingsHandlers {
       }
     }
 
-    return toPublicSettings(saved);
+    const publicSettings = toPublicSettings(saved);
+    const sessions = this.deps.session.getAllSessions();
+    if (sessions.length > 0) {
+      const frame = encodeServerControlFrame({
+        type: "SETTINGS_UPDATED",
+        settings: publicSettings,
+      });
+      for (const client of sessions) {
+        try {
+          client.transport.sendBinary(frame);
+        } catch {
+          // Live broadcast failure on a single socket must not roll back persisted settings.
+        }
+      }
+    }
+
+    return publicSettings;
   }
 }
