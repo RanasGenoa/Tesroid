@@ -371,6 +371,9 @@ export class AuthSessionSlice {
     this.ctx.deps.metrics?.start();
     this.ctx.startPingTicker();
     this.ctx.rearmAutoDimTimer();
+    if (primaryAuthority) {
+      this.ctx.deps.onPrimaryAuthorityActivated?.();
+    }
     return;
   }
 
@@ -428,6 +431,9 @@ export class AuthSessionSlice {
       });
     }
     this.ctx.syncPlaybackStateFromController();
+    if (primaryAuthority) {
+      this.ctx.deps.onPrimaryAuthorityActivated?.();
+    }
     return;
   }
 

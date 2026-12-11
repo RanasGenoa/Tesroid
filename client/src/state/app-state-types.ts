@@ -159,6 +159,7 @@ export interface AppStoreDeps {
   readonly metrics?: AppMetricsPort;
   readonly onReload?: () => void;
   readonly onSettingsUpdated?: (settings: PublicAppSettings) => void;
+  readonly onPrimaryAuthorityActivated?: () => void;
 }
 
 export const HUD_AUTO_DIM_MS = 4_000;
