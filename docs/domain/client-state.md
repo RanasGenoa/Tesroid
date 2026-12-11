@@ -138,7 +138,7 @@ Phase 4 スライス分割案。`AppStore` は公開 API（§5 のメソッド�
 | `AppAction` | 21 種の `SET_*` / `UPDATE_*` / `OPEN_MODAL` / `CLOSE_MODAL` 判別ユニオン | 閉じた和。reducer の switch が網羅（default なし） |
 | `ActiveModalState` / `HudDrawerState` / `AppRoute` / `SignalQualityLevel` | 判別ユニオン・文字列和 | 不正組合せを型で表現不能にする |
 | `StoredTabSession` | `token`, `role` | `load()` 時に `SESSION_ROLE_SET` と文字列検証。不正時は null |
-| `AppStoreDeps` | `rest`, `transport`, `playback`, `sessionStorage`, `clock?`, `wsUrl?`, `telemetry?`, `metrics?`, `onReload?`, `onSettingsUpdated?` | 外部境界 Port の注入点（`ClientClock` により決定論テスト可能） |
+| `AppStoreDeps` | `rest`, `transport`, `playback`, `sessionStorage`, `clock?`, `wsUrl?`, `telemetry?`, `metrics?`, `onReload?`, `onSettingsUpdated?`, `onPrimaryAuthorityActivated?` | 外部境界 Port の注入点（`ClientClock` により決定論テスト可能） |
 
 - 他コンテキストへ公開する DTO / イベント / Port（`shared/` の型または `architecture.md` §2.3 の契約に限定）:
   - `client/ui` へ: `getState(): AppState`、`subscribe(listener): () => void`、`dispatch(action: AppAction)`、および §3 に列挙したコマンドメソッドのみ。UI は transport 生ソケット・media 内部へ直接触れない（architecture.md §2.1 `client/ui` 行）。

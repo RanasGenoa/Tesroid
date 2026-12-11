@@ -6,7 +6,7 @@ export async function handleCrashRestart(k: BrowserRuntimeKernel): Promise<void>
   if (k.isStopping() || k.isRestarting()) {
     return;
   }
-  k.setRestarting(true);
+  k.beginRestart();
   try {
     await k.deps.inputRouter.resetActiveTouches();
     try {
@@ -16,7 +16,7 @@ export async function handleCrashRestart(k: BrowserRuntimeKernel): Promise<void>
     }
     await k.launchChromeProcess();
   } finally {
-    k.setRestarting(false);
+    k.endRestart();
   }
   await k.connectCdpAndInitialize();
 }
@@ -51,7 +51,7 @@ export async function connectCdpAndInitialize(k: BrowserRuntimeKernel): Promise<
 
 // Spec: docs/specs/06-browser-input-cdp.md#2.5 — Chrome プロセスのみを再起動する saga（facade の restartBrowser() はここへ委譲）。
 export async function restartChromeOnly(k: BrowserRuntimeKernel): Promise<void> {
-  k.setRestarting(true);
+  k.beginRestart();
   k.clearCrashRestartTimer();
   k.clearCdpReconnectTimer();
   k.stopMonitorTimer();
@@ -68,9 +68,8 @@ export async function restartChromeOnly(k: BrowserRuntimeKernel): Promise<void> 
     k.setChromeProc(null);
 
     await k.launchChromeProcess();
-    k.setStarted(true);
   } finally {
-    k.setRestarting(false);
+    k.endRestart();
   }
 
   await k.connectCdpAndInitialize();

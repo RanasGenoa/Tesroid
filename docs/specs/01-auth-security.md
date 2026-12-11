@@ -20,8 +20,8 @@
   - セッション状態はサーバーのメモリ上のみに保持し、サーバー再起動時はすべての既存トークンを失効させる。
   - クライアントは取得したトークンおよびセッションロールをブラウザのタブ単位セッションストレージに保持し、WebSocket 再接続時の自動再認証（`TOKEN:<token>`）および REST API の `Authorization: Bearer <token>` 認証に使用する。
 - **エンドポイント認証境界**:
-  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、ブラウザ状態取得（`GET /api/browser/status`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
-  - **Bearer トークン必須**: 設定取得（`GET /api/settings`）、ブラウザナビゲーション。
+  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
+  - **Bearer トークン必須**: 設定取得（`GET /api/settings`）、電源・ブラウザ状態取得（`GET /api/power/status`）、ブラウザナビゲーション。
   - **プライマリ権威必須（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）**: 設定更新（`PUT /api/settings`、PIN 変更含む）、システム電源・ライフサイクル制御（`POST /api/power/*`）、配信リセット（`POST /api/stream/reset`）、保存データ完全リセット（`POST /api/system/factory-reset`）。
   - **ループバック免除（リモートは Bearer 必須）**: 品質メトリクス取得 API（`/api/metrics/*`）および詳細テレメトリ API（`/api/telemetry/*`）はループバック接続を免除し、外部接続には Bearer トークンを要求する。
   - **WebSocket（`/ws`）**: 未認証状態で認証チャンネル以外のメッセージを受信した場合は認証要求（`AUTH_REQUIRED`）を返す。セットアップ未完了状態で接続された場合でも、有効な 4〜8 桁 PIN が送信された場合は初回 PIN 登録・セットアップ完了としてそのままプライマリセッションを確立することを許容する。
