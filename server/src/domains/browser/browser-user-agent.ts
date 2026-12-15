@@ -39,7 +39,8 @@ export function applyUserAgentForUrl(
 export function syncUserAgentOnInitialConnect(k: BrowserRuntimeKernel): Promise<void> {
   return k.enqueueUserAgentSync(async () => {
     const settings = k.deps.settings.getCurrent();
-    const targetUrl = k.pageInfo().url ?? resolveHomeUrl(settings.favorites);
+    const allowFileUrl = k.deps.config.allowFileUrl === true;
+    const targetUrl = k.pageInfo().url ?? resolveHomeUrl(settings.favorites, { allowFileUrl });
     const result = await applyUserAgentForUrlUnqueued(k, targetUrl, { force: true });
     // Chrome は --user-agent= を付けずに起動するため、初期ページが非 default UA の場合は
     // CDP オーバーライド直後に 1 回リロードして初回表示から整合した UA / Client Hints を適用する。
@@ -57,7 +58,8 @@ export function applyUserAgentSettingsLive(k: BrowserRuntimeKernel): Promise<voi
       return;
     }
     const settings = k.deps.settings.getCurrent();
-    const currentUrl = k.pageInfo().url ?? resolveHomeUrl(settings.favorites);
+    const allowFileUrl = k.deps.config.allowFileUrl === true;
+    const currentUrl = k.pageInfo().url ?? resolveHomeUrl(settings.favorites, { allowFileUrl });
     const result = await applyUserAgentForUrlUnqueued(k, currentUrl);
     if (result.changed && k.deps.cdp.isConnected()) {
       k.setLastUaReloadUrl(currentUrl);

@@ -40,14 +40,21 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - システム表示言語用の `LOCALE`（既定 `ja-JP`）を環境変数としてサポートする。
 - **ポート体系 & 環境サンプル整備**:
   - コンテナ内部のサーバー待受・内蔵 `cloudflared` 接続先ポートは **`PORT`（既定 `8080`）**、Docker ホスト側へ公開するポートは **`TESROID_PORT`（既定 `9001`）** として責務を明確に分離し、`.env.example` から存在しないデプロイスクリプト向け変数（`DEPLOY_*`）を削除して実態に整備する。
+- **`ALLOW_FILE_URL` オプトイン設定**:
+  - コンテナにマウントしたローカルメディア / HTML プレイヤー（NAS 動画等）をブラウザ遷移・お気に入りで利用するためのオプトイン真偽値環境変数 `ALLOW_FILE_URL`（既定 `false`）をサポートする。
+  - `parseServerEnv` では前後空白トリム・大文字小文字無視で `"true"` / `"1"` のみ `true` とし、未設定・空文字・`"false"`・`"0"`・不正値はすべて安全側 `false` へフォールバックする。
 
 ### 2.5 マルチ環境デプロイ・導入支援・ローカル検証
-- **Docker Compose 定義（4 系統）**:
-  - 標準ローカルビルド版（`/dev/dri` マウント）
-  - 事前ビルド GHCR イメージ版（`/dev/dri` マウント）
-  - Windows Docker Desktop 版（`/dev/dxg` および `/usr/lib/wsl` マウント、`LIBVA_DRIVER_NAME=d3d12` 指定）
-  - NVIDIA GPU (NVENC) 版（`/dev/dri` なし、NVIDIA Container Toolkit 向け `deploy.resources.reservations.devices` および `NVIDIA_VISIBLE_DEVICES=all` / `NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`、`ENCODER_MODE` 指定）
-- **ワンショット対話導入スクリプト（`scripts/install.sh`）**: Linux x86_64 チェック、メモリ 2GB 推奨確認、Docker/Compose 導入確認、NVIDIA NVENC / AMD / Intel GPU 検出とグループ権限設定、トークン形式検証、`.env`（権限 `0600`）・`docker-compose.yml` 生成、起動までを自動実行する。
+- **Docker Compose 定義（単一ファイル・3 プロファイル統合）**:
+  - `docker-compose.yml` 1 本に統合し、YAML アンカー（`x-tesroid-base` / `x-tesroid-env`）で共通設定を一元化する（`container_name: tesroid`、ボリューム `tesroid-data:/data`、全環境 `ENCODER_MODE=auto`）。
+  - `profiles` によりハードウェア露出のみを切り替える：
+    - `cpu`（Windows 非 NVIDIA / VPS / GPU なし環境）: デバイス指定なし（`libx264` 動作）
+    - `vaapi`（Linux Intel / AMD）: `/dev/dri:/dev/dri` マウント
+    - `nvidia`（Linux / Windows Docker Desktop WSL2 共通）: `driver: nvidia` + `NVIDIA_VISIBLE_DEVICES=all` / `NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`
+  - ローカルソースビルドは `docker build -t ghcr.io/ranasgenoa/tesroid:latest .`（または NAS 向けタグ）として運用手順へ分離する。
+- **ワンショット対話導入スクリプト（`scripts/install.sh` / `scripts/install.ps1`）**:
+  - Linux (`scripts/install.sh`): x86_64 チェック、メモリ 2GB 推奨確認、Docker/Compose 導入確認、NVIDIA NVENC / `/dev/dri` 自動検出とグループ権限設定、トークン形式検証、`.env`（権限 `0600`・`COMPOSE_PROFILES`・`ENCODER_MODE=auto`・`ALLOW_FILE_URL=false`）出力および起動を自動実行する。
+  - Windows (`scripts/install.ps1`): PowerShell から Docker Desktop 稼働確認・`nvidia-smi` による `nvidia` / `cpu` 自動判定、`.env`（BOM なし UTF-8）出力および起動を自動実行する。
 - **ローカル検証プロキシ（`scripts/pc-proxy.mjs`）**: LAN 内別 PC 等から HTTPS 公開前にテストできるよう、`http://127.0.0.1:<ポート>`（WebCodecs セキュアコンテキスト扱い）として HTTP + WebSocket を転送する。
 
 ### 2.6 CI/CD & 品質ガードレール
@@ -62,7 +69,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 - **サードパーティ再配布禁止**: Google Chrome 同梱イメージのパブリックレジストリ公開を禁止する。
 - **機密非コミット原則**: 平文パスワード・API トークン・SSH 鍵・プライベート固定 IP・開発者ローカルパスをリポジトリへコミットしない。
-- **環境変数（整理後主要一覧）**: `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `BUFFER_HOLD_EXPIRE_MINUTES` (`10`)。
+- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`)。
 
 ---
 
@@ -70,7 +77,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 1. **初回 Chrome ダウンロード失敗・破損アーカイブ**: `dpkg-deb` 検証でエラーを検知した場合は一時ディレクトリをクリーンアップした上で、起動失敗として終了する（不完全導入のまま稼働させない）。
 2. **非対応 OS / ARM64 環境での導入スクリプト実行**: 起動前チェックで理由を明示して即時終了する。
-3. **Windows WSL2 で `/dev/dri` 不在時の起動**: `/dev/dri` マウントエラーを避け専用 Compose（`/dev/dxg`）を使用し、非対応時は自動的にソフトウェアエンコードへ降格する。
+3. **Windows / GPU なし環境での `/dev/dri` 不在時の起動**: `docker-compose.yml` では `cpu` / `nvidia` プロファイルが `/dev/dri` をマウントしないため、デバイス不在による起動エラーを起こさず稼働する（NVIDIA 非搭載の Windows / VPS では `cpu` プロファイルで `libx264` 動作）。
 4. **`cloudflared` の予期せぬ終了**: 終了コードが 130/143 以外の場合、その値をエラーログへ出力してトークン確認を促す（メインサーバー自体はローカルアクセス用に継続稼働）。
 5. **コンテナ内での `/etc/libva.conf` 干渉**: `libva` が環境変数より設定ファイルを優先するため、設定ファイルはコメントのみに保ち自動検出・明示環境変数の適用を阻害しない。
 
@@ -98,6 +105,10 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** コンテナ公開ワークフロー定義
   - **When** プレリリース（`v*-rc.1` 等）と安定版（`vX.Y.Z`）タグの付与条件を評価する
   - **Then** プレリリースタグでは `latest` が更新されず、安定版タグ時のみ `latest` が付与され、常に `INSTALL_CHROME=false` でビルドされる。
+- **AC-06 (`ALLOW_FILE_URL` 環境変数の厳密パースと既定 `false`)**:
+  - **Given** `ALLOW_FILE_URL` の各種値（未設定・空文字・`false`・`0`・不正文字列・`true`・`TRUE`・`1`・前後空白付き）
+  - **When** `parseServerEnv` でサーバー環境設定を解析する
+  - **Then** 未設定・空文字・`false`・`0`・不正文字列はすべて `allowFileUrl: false` となり、`true` / `1`（大文字小文字無視・前後空白トリム）のみ `allowFileUrl: true` となる。
 
 ---
 

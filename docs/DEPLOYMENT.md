@@ -4,201 +4,61 @@
 
 > [!TIP]
 > **初めて導入される方へ（かんたんセットアップ）**:
-> 公開済みイメージ（`docker-compose.prebuilt.yml`）と **Cloudflare Tunnel (`TUNNEL_TOKEN`)** を使って、ビルド不要・ポート開放なしで最短構築する手順は **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
+> 公開済みイメージ（`docker-compose.yml`）と **Cloudflare Tunnel (`TUNNEL_TOKEN`)** を使って、ビルド不要・ポート開放なしで最短構築する手順は **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
 
 > [!NOTE]
 > リバースプロキシ（Caddy / Nginx / VPS）等のネットワーク公開手順は [docs/NETWORK.md](NETWORK.md) をご参照ください。
 
 ---
 
-## 1. 動作要件 (System Requirements)
+## 1. 動作要件とプロファイル選択
 
-Tesroid は、仮想 X11 画面キャプチャとハードウェア支援エンコード（VAAPI）により、極めて低負荷・低遅延なストリーミングを実現します。
+CPU アーキテクチャ・OS・GPU 別の対応表は **[README.md の動作要件](../README.md#動作要件)** を参照してください。
 
-### ハードウェア要件
-- **CPU アーキテクチャ**: `x86_64` (`amd64`) 専用
-- **GPU / エンコーダ（出力ストリームのハードウェアエンコード）**:
-  - **Intel Quick Sync Video (VAAPI)**: 第5世代 Core (Broadwell) 以降は `iHD` (`intel-media-va-driver-non-free`)、それ以前の旧世代（Haswell 等）は `i965` (`i965-va-driver-shaders`) に対応。起動時に `vainfo` プローブで自動判定します。
-  - **AMD Radeon GPU (VAAPI)**: `radeonsi` に対応（コンテナは Ubuntu 24.04 / Mesa `25.2.x` ベースで RDNA 4 を含む Radeon 系列の VAAPI に対応。起動時にベンダー ID `0x1002` を自動判定、または `.env` で `LIBVA_DRIVER_NAME=radeonsi` を指定）。
-  - **Windows (Docker Desktop / WSL2 D3D12)**: [`docker-compose.windows.yml`](../docker-compose.windows.yml) により `/dev/dxg` + `/usr/lib/wsl` を用いた D3D12 ブリッジ構成に対応します。ただし Docker Desktop 既定の VM で `vgem`（`/dev/dri/renderD*`）が露出されない環境や、AMD RX 9070 XT の WSL D3D12 UMD のように H.264 VAAPI エンコード非対応の環境では、`ENCODER_MODE=auto`（既定値）により自動的に **`libx264` ソフトウェアエンコード** へフォールバックします。
-  - **NVIDIA GPU (NVENC)**: NVIDIA Container Toolkit（Linux）または Docker Desktop の GPU サポート（Windows WSL2）で GPU を露出する構成に対応します。[`docker-compose.nvidia.yml`](../docker-compose.nvidia.yml)（`deploy.resources.reservations.devices` driver: nvidia）を使用します。NVIDIA デバイス露出時は FFmpeg `h264_nvenc` の実エンコードプローブを最優先で実行し、成功すれば NVENC を選択、失敗時は VAAPI プローブを経て `libx264` へ自動降格します。`.env` で `ENCODER_MODE=nvenc` の明示固定も可能です（実装済み・実機検証は未了）。
-  - **エンコーダのフォールバック連鎖**: 起動時は NVIDIA デバイス露出時の `h264_nvenc` 実エンコードプローブを最優先とし、非対応時は `vainfo` で `VAProfileH264 + VAEntrypointEncSlice` を厳密検証して VAAPI（AMD `radeonsi` → Intel `iHD`/`i965` / WSL2 `d3d12`）を選択し、いずれも不可の場合に CPU (`libx264`) で起動します。稼働中に FFmpeg が即死した場合は段階的に software エンコードへ降格し、発生した降格は `/api/health` の `encoder.lastFallbackReason` / `encoder.lastFallbackAt` に記録されます。安定重視で CPU 固定を望む環境では `.env` で `ENCODER_MODE=software` を指定できます。
-  - **Chrome 内の動画デコードについて**: コンテナ内 Chrome は Xvfb 環境での GPU プロセス連続クラッシュを避けるため、`--disable-gpu` により **描画・動画デコードともソフトウェア固定** で動作します（仕様書 06 §2.1）。ハードウェアで高速化されるのは FFmpeg による **出力ストリームのエンコード側** です。
-- **動作確認済み GPU / 環境リスト**:
-  | GPU / 環境 | アーキテクチャ / 方式 | ドライバ / バックエンド | ステータス | 備考 |
-  | :--- | :--- | :--- | :--- | :--- |
-  | **Intel UHD Graphics 630** | Coffee Lake (第8/9世代 Core) | `iHD` (VAAPI) | 動作確認済み | 開発基準環境（1280x720@30/60fps 安定動作） |
-  | **Intel UHD Graphics 600** | Gemini Lake (Celeron 等) | `iHD` (VAAPI) | 動作確認済み | 省電力 iGPU 環境（パフォーマンス調整・軽量プリセット等により安定動作） |
-  | **旧世代 Intel iGPU** | Haswell 以前 (Core i5-4590 / Intel HD Graphics 4600 等) | `i965` (`i965-va-driver-shaders`) | 動作確認済み | HD Graphics 4600 実機で H.264 ハードウェアエンコード動作確認。起動時に `vainfo` プローブで `iHD` 非対応時に自動選択（`.env` で `LIBVA_DRIVER_NAME=i965` の明示指定も可） |
-  | **Windows 10/11 + Docker Desktop** (AMD Radeon RX 9070 XT) | D3D12 ブリッジ + 自動フォールバック | `libx264` (Software) | 動作確認済み | `vgem` 不在および RX 9070 XT WSL UMD 制限のため `ENCODER_MODE=auto` により `libx264` で 1280x720@30fps リアルタイム動作を確認 |
-  | **AMD Radeon (Linux)** | RDNA 3/4 系等 (Ubuntu 24.04 Mesa 25.2.x) | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT (Navi 48) + Linux amdgpu (VCN) 実機で検証済: `radeonsi` / `renderD128` 自動判定、H.264 `EncSlice` プロファイル検出、`scale_vaapi` GPU CSC による VCN エンコード 20 倍超速度 |
-  | **NVIDIA GPU (GeForce RTX 等)** | Linux + NVIDIA Container Toolkit / Windows Docker Desktop (WSL2) | `h264_nvenc` (NVENC) | 実装済み（実機未検証） | `docker-compose.nvidia.yml` で NVENC パイプライン対応。コミュニティから RTX 4060 Laptop + WSL2 環境での動作報告あり（参考情報・実機での長時間安定性検証は未実施） |
-- **メモリ**: 2GB 以上推奨（コンテナ内 Google Chrome + FFmpeg + PulseAudio + Node.js が稼働）
-- **ストレージ**: コンテナイメージ用（約 2GB）+ ブラウザプロファイル・設定永続化用（1GB〜）
-
-### サポート OS
-- **一般的な Linux ディストリビューション**: Ubuntu 20.04 / 22.04 / 24.04 LTS, Debian 11 / 12, Arch Linux 等（`x86_64`）
-- **NAS OS**: TrueNAS SCALE (Docker / Custom App), Unraid, CasaOS 等（Intel/AMD `x86_64` CPU 搭載機）
-- **Windows**: Windows 10 / 11（Docker Desktop for Windows / WSL2 バックエンド有効環境 — PowerShell / CMD から直接起動可能）
-
-### 必要なソフトウェア
-- Docker Engine 24.0 以上 / Docker Compose v2.0 以上（Windows は Docker Desktop for Windows）
-
-### 注意が必要な環境・非推奨の環境
-
-Tesroid は低遅延・省CPU負荷を実現するため、VAAPI ハードウェアエンコードを第一推奨しつつ、非対応環境では `ENCODER_MODE=auto` による `libx264` ソフトウェアフォールバックで動作します。以下の環境は運用面またはコスト面で注意が必要です：
-
-1. **格安 VPS / GPU なしクラウド VM（動作可能・非推奨）**:
-   - `ENCODER_MODE=auto` / `software` により `libx264` ソフトウェアエンコードへ自動フォールバックして起動・配信できます。
-   - ただし、CPU エンコードでの安定動作には 2〜4 vCPU / 2GB〜4GB RAM 以上（月額 1,500〜3,500 円程度）のスペックと動画ストリーミングに伴う高い CPU 負荷・帯域コストがかかるため、常時利用には VAAPI 対応の自宅環境を推奨します。
-2. **Windows PC（Docker Desktop / WSL2 — 対応・常時稼働は運用注意）**:
-   - [`docker-compose.windows.yml`](../docker-compose.windows.yml) を使うことで、別途 WSL2 Linux ディストリビューションを用意しなくても PowerShell / CMD から直接導入・稼働できます（WSL2 Linux ディストリ内の `scripts/install.sh` も副次的に対応）。
-   - ただし、PC のスリープ移行や Windows Update による自動再起動で車載からの接続が途切れやすいため、24時間常時稼働サーバー用途には Linux / NAS を推奨します。
-3. **ARM CPU 搭載 NAS 等（Raspberry Pi / ARM64 NAS — 非対応）**:
-   - コンテナイメージ・Google Chrome Stable（`amd64` 版）がすべて `x86_64` (`amd64`) 専用で構築されているため、ARM アーキテクチャでは動作しません。
+Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つのプロファイル（`vaapi` / `nvidia` / `cpu`）を備え、全環境で `ENCODER_MODE=auto` を既定とします：
+- **`vaapi`**（Linux Intel / AMD）: `/dev/dri` をマウントして VAAPI（`iHD` / `i965` / `radeonsi`）を自動選択
+- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格
+- **`cpu`**（Windows 非 NVIDIA / GPU なし VPS）: デバイス指定なしで `libx264` ソフトウェアエンコードを使用
 
 ---
 
-## 2. 一般的な Docker / Docker Compose 環境でのデプロイ
+## 2. ローカルビルドによるデプロイ（開発者・カスタマイズ向け）
 
-Ubuntu、Debian、ミニ PC、x86_64 NAS、および Windows（Docker Desktop for Windows）環境での導入・運用手順です。初めて構築する場合は、Cloudflare アカウント登録〜ドメイン購入〜起動までをまとめた **[docs/QUICKSTART.md](QUICKSTART.md)** を参照してください。
+ビルド不要の最短導入（Cloudflare 登録〜`TUNNEL_TOKEN` 取得〜起動）は **[docs/QUICKSTART.md](QUICKSTART.md)** に一本化しています。ここではソースコードからイメージをローカルビルドする手順を説明します。
 
-### 2-A. ビルド不要の Docker Compose コピペ導入（推奨）
-
-公開されているビルド済みベースイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）と [`docker-compose.prebuilt.yml`](../docker-compose.prebuilt.yml)（Linux / NAS 向け）または [`docker-compose.windows.yml`](../docker-compose.windows.yml)（Windows Docker Desktop 向け）を使用することで、`git clone` やローカルでの `docker build` を行わずに起動できます。
-
-> [!TIP]
-> Cloudflare のアカウント登録・安価な独自ドメインの購入・Tunnel 作成〜`TUNNEL_TOKEN` 取得までの詳細な手順は **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** に記載しています。
->
-> - **`ghcr.io/ranasgenoa/tesroid:latest` について**: Google Chrome の再配布規約に配慮し、初回起動時にコンテナ内で Google Chrome 公式パッケージを自動取得します（初回のみ数十秒〜1〜2分かかります）。
-> - **DuckDNS 等の無料 DDNS や自前リバースプロキシを使う場合**: `TUNNEL_TOKEN` を空欄にして [docs/NETWORK.md のパターン B（Caddy / Nginx ＋ ルーターの 80/443 開放）](NETWORK.md#パターン-b-自宅サーバー--リバースプロキシ-caddy--nginx) を使用してください。
-
-#### 手順（Windows / Docker Desktop — PowerShell 第一推奨）
-別途 WSL2 Linux ディストリビューションを用意せず、Windows PowerShell（または CMD）から直接起動できます：
-1. 作業用フォルダを作成し、[`docker-compose.windows.yml`](../docker-compose.windows.yml) を取得します（Windows PowerShell 5.1 の `curl` エイリアスを避けるため `curl.exe` を使用してください）：
-   ```powershell
-   mkdir tesroid
-   cd tesroid
-   curl.exe -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/docker-compose.windows.yml -o docker-compose.windows.yml
-   ```
-2. `.env` ファイルを作成します（BOM なし ASCII で保存するため `Set-Content -Encoding Ascii` を使用します）：
-   ```powershell
-   @"
-   TESROID_PORT=9001
-   ENCODER_MODE=auto
-   LIBVA_DRIVER_NAME=d3d12
-   TUNNEL_TOKEN=eyJh...ここにCloudflare Zero Trustで取得したトンネルトークンを貼り付け
-   "@ | Set-Content -Encoding Ascii .env
-   ```
-   > [!NOTE]
-   > Docker Desktop 既定 VM に `/dev/dri` (`vgem`) がない場合や、GPU 側の WSL D3D12 UMD が H.264 VAAPI エンコードに対応していない場合は、`ENCODER_MODE=auto` により自動的に `libx264` ソフトウェアエンコードで起動します。
-3. コンテナを起動し、ヘルスチェックとログを確認します：
-   ```powershell
-   docker compose -f docker-compose.windows.yml up -d
-   docker compose -f docker-compose.windows.yml logs -f
-   curl.exe -s http://127.0.0.1:9001/api/health
-   ```
-
-#### 手順（Linux / NAS）
-1. 任意の作業ディレクトリを作成し、`docker-compose.prebuilt.yml` を取得（または内容を `docker-compose.yml` として保存）します：
+1. **リポジトリのクローン**:
    ```bash
-   mkdir -p ~/tesroid && cd ~/tesroid
-   curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/docker-compose.prebuilt.yml -o docker-compose.prebuilt.yml
+   git clone https://github.com/RanasGenoa/Tesroid.git
+   cd Tesroid
    ```
-2. `.env` ファイルを作成し、Cloudflare Zero Trust で取得した **Cloudflare Tunnel トークン（`TUNNEL_TOKEN`）** と公開ポート番号を設定します（未指定の `VAAPI_DEVICE` / `LIBVA_DRIVER_NAME` はコンテナ起動時に自動検出されます。Cloudflare Tunnel を使用しない場合は `TUNNEL_TOKEN` を空欄または省略し、`chmod 600` での保護を推奨します）：
+2. **環境変数の準備 (`.env`)**:
    ```bash
-   cat <<'EOF' > .env
-   TESROID_PORT=9001
-   ENCODER_MODE=auto
-   TUNNEL_TOKEN=eyJh...ここにCloudflare Zero Trustで取得したトンネルトークンを貼り付け
-   EOF
-   chmod 600 .env
+   cp .env.example .env
    ```
-3. コンテナを起動します：
+   `.env` 内の `COMPOSE_PROFILES` を環境に合わせて設定してください（`vaapi` / `nvidia` / `cpu`）。主要な変数：
+   - `COMPOSE_PROFILES`: `cpu`（既定）/ `vaapi` / `nvidia`
+   - `TESROID_PORT`: ホスト公開ポート（既定 `9001`） / `PORT`: コンテナ内待受ポート（既定 `8080`）
+   - `DATA_DIR`: 永続データディレクトリ（既定 `/data`）
+   - `DISPLAY` / `LOCALE` / `TZ`: 仮想画面・ロケール・タイムゾーン（既定 `:99` / `ja-JP` / `Asia/Tokyo`）
+   - `ENCODER_MODE`: `auto`（既定）/ `nvenc` / `vaapi` / `software`
+   - `VAAPI_DEVICE` / `LIBVA_DRIVER_NAME`: 空欄または `auto` で自動判定
+   - `TUNNEL_TOKEN`: Cloudflare Tunnel トークン（設定時は内蔵 `cloudflared` を自動起動）
+   - `ALLOW_FILE_URL`: マウントしたローカルメディア等の `file://` URL 許可（`true` / `false`、既定 `false`）
+   - `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・既定 `10`）
+3. **ローカルイメージのビルドと起動**:
    ```bash
-   docker compose -f docker-compose.prebuilt.yml up -d
+   # Chrome 同梱イメージをローカルビルド（パブリックレジストリへの再配布は禁止）
+   docker build --build-arg INSTALL_CHROME=true -t ghcr.io/ranasgenoa/tesroid:latest .
+
+   # 設定した COMPOSE_PROFILES で起動
+   docker compose up -d
    ```
-4. 起動ログおよびヘルスチェックを確認します（初回は Chrome の取得ログが流れます）：
+4. **動作確認**:
    ```bash
-   docker compose -f docker-compose.prebuilt.yml logs -f
    curl -s http://127.0.0.1:9001/api/health
+   docker compose logs -f
    ```
-   `/api/health` が `{"ok":true,...}` を返したら起動完了です。
-
-### 2-B. ワンショット導入スクリプト（x86_64 Linux 向け・副次 WSL2 ディストリ対応）
-
-Ubuntu / Debian 等の x86_64 Linux 環境（ミニ PC・自宅サーバー等）および副次的に WSL2 Linux ディストリビューション内では、[`scripts/install.sh`](../scripts/install.sh) を使うことで環境チェックから起動までを対話式で一括実行できます（※ Windows 環境では上記 **2-A の PowerShell + `docker-compose.windows.yml`** が第一推奨です）。
-
-**スクリプトが自動で行う処理**:
-- OS・CPU アーキテクチャ（`x86_64`）の確認と GPU 検出（`nvidia-smi` ＋ Docker `nvidia` runtime で `ENCODER_MODE=nvenc` を最優先、次に `/dev/dri/renderD*` 走査で `vaapi` / `auto`、GPU 不在時 `software`）
-- Docker Engine / Docker Compose v2 の確認（未導入時はエラー終了するため、あらかじめ導入してください）
-- DRI ノード所有グループの権限確認（root 実行時に `usermod` で自動追加、非 root では実行コマンドの案内のみ表示）
-- 対話プロンプトでの設定入力（公開ポート既定 `9001`、タイムゾーン既定 `Asia/Tokyo`、ブラウザロケール既定 `ja-JP`、任意の `TUNNEL_TOKEN`）
-- `ghcr.io/ranasgenoa/tesroid:latest` を使った環境別 `docker-compose.yml` と `.env` の生成・コンテナ起動
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/scripts/install.sh -o install.sh
-bash install.sh
-```
-（リポジトリを既にクローンしている場合は `bash scripts/install.sh` を実行してください）
-
-### 2-C. ソースコードからローカルビルドする場合（開発者・カスタム向け）
-
-#### ステップ 1: リポジトリのクローン
-```bash
-git clone https://github.com/RanasGenoa/Tesroid.git
-cd Tesroid
-```
-
-#### ステップ 2: ホスト側の GPU / Docker 環境の確認
-- **Linux (Intel / AMD) の場合**: ホストで GPU デバイス `/dev/dri` が利用可能であることを確認します：
-  ```bash
-  # デバイスの存在確認
-  ls -la /dev/dri
-  # 出力例: card0, renderD128 が表示されれば OK
-
-  # 必要に応じて実行ユーザーを render / video グループに追加
-  sudo usermod -aG render,video $USER
-  ```
-- **Windows (Docker Desktop) の場合**: PowerShell で `docker info` が正常応答することを確認してください（`/dev/dri` やグループ追加は不要です）。
-
-#### ステップ 3: 環境変数の準備 (`.env`)
-テンプレートから設定ファイルをコピーし、必要に応じてポート番号などを調整します：
-```bash
-cp .env.example .env
-```
-
-主要な環境変数（[`../.env.example`](../.env.example) 参照）：
-- `TESROID_PORT`: ホスト上で公開するポート番号（デフォルト: `9001`）
-- `PORT`: コンテナ内のサーバーリッスンポート（デフォルト: `8080`）
-- `DATA_DIR`: コンテナ内の永続データディレクトリ（デフォルト: `/data`）
-- `DISPLAY` / `LOCALE` / `TZ`: 仮想 X11 ディスプレイ・ブラウザ UI のロケール / タイムゾーン（デフォルト: `:99` / `ja-JP` / `Asia/Tokyo`）
-- `ENCODER_MODE`: エンコーダモード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`、デフォルト: `auto`）
-- `VAAPI_DEVICE`: VAAPI レンダーノード（未指定時はコンテナ起動時に Intel/AMD ノードを自動選択、D3D12/`software` 時は空欄可）
-- `LIBVA_DRIVER_NAME`: VAAPI ドライバ（空欄または `auto` で自動判定。手動指定: Intel Broadwell 以降 `iHD` / 旧世代 Intel `i965` / AMD `radeonsi` / Windows D3D12 `d3d12`）
-- `TUNNEL_TOKEN`: Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動、未設定時は無効）
-- `TELEMETRY_LOG_DIR`: テレメトリログ出力先（未指定時は `${DATA_DIR}/telemetry`）
-- `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・デフォルト: `10`）
-
-#### ステップ 4: Docker Compose でコンテナ起動
-```bash
-# Linux: イメージのローカルビルドとバックグラウンド起動
-docker compose up -d --build
-```
-Windows（PowerShell）でローカルビルド版を起動する場合は、リポジトリルートで `docker build -t ghcr.io/ranasgenoa/tesroid:latest .` を実行した後、`docker compose -f docker-compose.windows.yml up -d` で起動できます。
-
-#### ステップ 5: 動作確認
-コンテナが正常に起動し、ヘルスチェックに応答するか確認します：
-```bash
-# ヘルスチェック
-curl -s http://127.0.0.1:9001/api/health
-# 応答例: {"ok":true,"uptimeSec":...,"powerState":...,"encoder":{...},"streaming":{...}}
-
-# 起動ログの確認
-docker compose logs -f
-```
-
-起動後、リバースプロキシ経由（またはローカル検証プロキシ `npm run proxy`）でブラウザからアクセスし、初期 PIN コード（半角数字 4〜8 桁）を登録してください。
+   起動後、リバースプロキシ経由（またはローカル検証プロキシ `npm run proxy`）でアクセスし、初期 PIN コード（半角数字 4〜8 桁）を登録してください。
 
 ---
 
@@ -230,34 +90,40 @@ docker build -t tesroid-tesroid:latest .
 
 ### ビルド不要イメージ (GHCR) 環境の更新
 
-`docker-compose.prebuilt.yml` または `scripts/install.sh` で導入した環境では、最新イメージを取得してコンテナを再作成します：
-
 ```bash
-# docker-compose.yml（scripts/install.sh で生成した場合）
 docker compose pull
-docker compose up -d
-
-# docker-compose.prebuilt.yml を直接利用している場合 (Linux)
-docker compose -f docker-compose.prebuilt.yml pull
-docker compose -f docker-compose.prebuilt.yml up -d
-
-# docker-compose.windows.yml を利用している場合 (Windows PowerShell)
-docker compose -f docker-compose.windows.yml pull
-docker compose -f docker-compose.windows.yml up -d
+docker compose up -d --remove-orphans
 ```
 
-### 標準 Docker Compose 環境の更新
+### ローカルビルド環境の更新
 ```bash
 # 1. リモートホスト上のソースコードを最新化
 cd /opt/tesroid
 git pull origin main
 
 # 2. コンテナイメージの再ビルド & バックグラウンド再起動
-docker compose up -d --build
+docker build --build-arg INSTALL_CHROME=true -t ghcr.io/ranasgenoa/tesroid:latest .
+docker compose up -d --remove-orphans
 
 # 3. 動作ログの確認
 docker compose logs -f --tail 30
 ```
+
+### 旧 Compose ファイル構成からの移行（既存 V2 ユーザー向け）
+
+以前の `docker-compose.prebuilt.yml` / `docker-compose.nvidia.yml` / `docker-compose.windows.yml`（または単一 `tesroid` サービス時代の `docker-compose.yml`）から最新の統合 `docker-compose.yml` へ更新する場合は、以下の点にご注意ください：
+
+1. **既存 `.env` への `COMPOSE_PROFILES` 追記（必須）**:
+   統合後の `docker-compose.yml` は全サービス（`tesroid-cpu` / `tesroid-vaapi` / `tesroid-nvidia`）がプロファイル制御されているため、`.env` に `COMPOSE_PROFILES` が無い状態で `docker compose up -d` を実行すると `no service selected` になります。既存の `.env` に環境に応じた行を追記してください（`-f docker-compose.*.yml` 指定は不要になります）：
+   - Linux（Intel / AMD）: `COMPOSE_PROFILES=vaapi`
+   - Linux / Windows Docker Desktop（NVIDIA GPU）: `COMPOSE_PROFILES=nvidia`
+   - Windows（非 NVIDIA）/ GPU なし VPS: `COMPOSE_PROFILES=cpu`（旧 `docker-compose.windows.yml` の `/dev/dxg`・`LIBVA_DRIVER_NAME=d3d12` 構成は標準構成から除外され、`cpu` プロファイルへ統合されました）
+2. **旧コンテナのクリーンな置き換え**:
+   更新時は `docker compose up -d --remove-orphans`（または事前に `docker compose down`）を実行してください。旧サービス名 `tesroid` のコンテナ（`<project>-tesroid-1` 等）が残ったまま新プロファイルを起動すると、ポート `9001` や `container_name: tesroid` が競合します。後から `COMPOSE_PROFILES` を切り替える場合も同様に `--remove-orphans` を付けて実行してください。
+3. **永続データの保持**:
+   名前付きボリューム `tesroid-data`（`/data`）の定義は従来と同一のため、PIN・設定・Chrome ログイン状態はそのまま引き継がれます（**`docker compose down -v` はデータを削除するため実行しないでください**）。
+4. **TrueNAS SCALE Custom App 運用者**:
+   `Dockerfile` から直接ビルドして Custom App として起動している環境は `docker-compose.yml` を使用しないため、従来の更新手順のまま変更不要です。
 
 ### TrueNAS SCALE (Custom App) 環境の更新
 ```bash
@@ -341,11 +207,11 @@ curl -s http://127.0.0.1:9001/api/health
 ```
 コンテナ内部で DRM VAAPI デバイスが正しく認識されているか確認するコマンド（`DISPLAY=:99` の Xvfb を誤ってプローブしないよう `--display drm --device` を明示指定します。マルチ GPU で `renderD129` 等を使う場合は対象デバイスへ置き換えてください）：
 ```bash
-docker compose exec tesroid vainfo --display drm --device /dev/dri/renderD128
+docker exec tesroid vainfo --display drm --device /dev/dri/renderD128
 # 出力に VAProfileH264Main / VAEntrypointEncSlice 等が表示されていれば VAAPI エンコード対応
 ```
 > [!NOTE]
-> Windows Docker Desktop 環境では既定で `/dev/dri` (`vgem`) が存在しない（または GPU の WSL D3D12 UMD が H.264 エンコード非対応）場合、`/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。
+> Windows Docker Desktop 環境では `COMPOSE_PROFILES=cpu`（NVIDIA GPU 搭載時は `nvidia`）が選択され、非 NVIDIA 環境では `/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。
 
 パフォーマンスプリセットと CPU フォールバックの継承挙動（実機検証に基づく仕様）：
 

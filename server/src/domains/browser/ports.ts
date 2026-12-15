@@ -15,6 +15,7 @@ export interface BrowserLaunchConfig {
   readonly cdpPort: number;
   readonly initialUrl: string;
   readonly viewport: AlignedDimensions;
+  readonly allowFileUrl?: boolean;
 }
 
 export interface BrowserPageInfo {

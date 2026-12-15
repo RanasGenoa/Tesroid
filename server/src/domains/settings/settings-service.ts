@@ -25,6 +25,7 @@ import type {
 export interface SettingsServiceDeps {
   readonly store: AtomicJsonStore;
   readonly filePath: string;
+  readonly allowFileUrl?: boolean;
 }
 
 function cloneStreamSettings(stream: StreamSettings): StreamSettings {
@@ -82,11 +83,15 @@ export class SettingsService implements SettingsRepository {
     this.current = sanitizeStoredSettings(null);
   }
 
+  private urlValidationOptions(): { readonly allowFileUrl: boolean } {
+    return { allowFileUrl: this.deps.allowFileUrl === true };
+  }
+
   // Spec: docs/specs/01-auth-security.md#4
   async load(): Promise<AppSettings> {
     try {
       const raw = await this.deps.store.readJson<unknown>(this.deps.filePath);
-      this.current = sanitizeStoredSettings(raw);
+      this.current = sanitizeStoredSettings(raw, this.urlValidationOptions());
     } catch {
       this.current = sanitizeStoredSettings(null);
     }
@@ -100,7 +105,7 @@ export class SettingsService implements SettingsRepository {
 
   // Spec: docs/architecture.md#3.1
   async save(next: AppSettings): Promise<AppSettings> {
-    const favoritesResult = validateFavorites(next.favorites);
+    const favoritesResult = validateFavorites(next.favorites, this.urlValidationOptions());
     if (!favoritesResult.ok) {
       throw mapValidationError(favoritesResult.code, favoritesResult.message);
     }
@@ -173,7 +178,7 @@ export class SettingsService implements SettingsRepository {
     patch: SettingsUpdateInput,
     options: UpdateSettingsRepoOptions,
   ): Promise<AppSettings> {
-    const validated = validateSettingsUpdate(patch, options.backend);
+    const validated = validateSettingsUpdate(patch, options.backend, this.urlValidationOptions());
     if (!validated.ok) {
       throw mapValidationError(validated.code, validated.message);
     }

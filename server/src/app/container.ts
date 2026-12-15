@@ -116,6 +116,7 @@ export function createAppContainer(
   const settings = new SettingsService({
     store: jsonStore,
     filePath: path.join(env.dataDir, "settings.json"),
+    allowFileUrl: env.allowFileUrl,
   });
   const tokenStore = new SessionTokenStore({ clock, tokenGenerator });
   const lockout = new LockoutManager({
@@ -145,6 +146,7 @@ export function createAppContainer(
         pulseSocketPath,
         cdpPort: DEFAULT_CDP_PORT,
         viewport: DEFAULT_BROWSER_VIEWPORT,
+        allowFileUrl: env.allowFileUrl,
       },
       onPageInfoChanged: (info) => {
         if (info.url === null) {

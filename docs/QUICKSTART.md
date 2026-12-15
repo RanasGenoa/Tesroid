@@ -9,31 +9,26 @@
 
 ## 0. 事前に用意するもの
 
-1. **サーバー PC（Linux / ミニ PC または Windows PC、`x86_64` 専用）**
-   - **Linux の場合**: Intel（第5世代 Broadwell 以降は `iHD`、それ以前の旧世代は `i965`）または AMD Radeon（`radeonsi`）搭載の `x86_64` 環境。Raspberry Pi などの ARM 機は非対応です。GPU がない環境でも `ENCODER_MODE=auto` により `libx264`（ソフトウェアエンコード）で動作しますが、快適動作には 2〜4 vCPU を推奨します。
-   - **Windows の場合（第一推奨: Docker Desktop for Windows）**: Windows 10 / 11 (`x86_64`) ＋ **Docker Desktop for Windows**（WSL2 バックエンド有効・既定設定）。別途 WSL2 Linux ディストリビューションを入れる必要はありません。`/dev/dxg` ＋ `/usr/lib/wsl` の D3D12 ブリッジ構成で起動し、`d3d12` VAAPI エンコード非対応の GPU 環境では自動的に `libx264` へフォールバックして動作します。
-   - メモリ 2 GB 以上推奨
-   - Docker Engine 24.0+ / Docker Compose v2.0+（Linux / Windows ともあらかじめ導入してください）
+1. **サーバー PC（Linux または Windows PC、`x86_64` 専用）**
+   - Linux (`Ubuntu / Debian` 等) または Windows 10 / 11（**Docker Desktop for Windows** / WSL2 バックエンド有効・別途 WSL2 ディストリビューション導入不要）。ARM 機（Raspberry Pi 等）は非対応。
+   - メモリ 2 GB 以上推奨、Docker Engine 24.0+ / Docker Compose v2.0+ をあらかじめ導入してください。
 2. **Cloudflare アカウント（無料）と独自ドメイン**
    - DuckDNS などの無料 DDNS は Cloudflare Tunnel で使えないため、独自ドメインを 1 つ用意します（Cloudflare 上で年 \$4〜\$5 前後から購入できます）。
    - ドメイン購入用の支払い方法（クレジットカード等）をご用意ください。
 
 ---
 
-## Step 1: サーバー側の GPU / Docker 環境を確認する
+## Step 1: Docker / GPU 環境を確認する
 
 - **Windows（Docker Desktop for Windows / PowerShell）の場合**:
-  - Docker Desktop が起動しており、WSL2 バックエンド（既定設定）が有効であることを PowerShell で確認します（`/dev/dri` や `usermod` は不要です）：
+  - Docker Desktop が起動していることを PowerShell で確認します：
     ```powershell
     docker info
     ```
 - **Linux の場合**:
-  - GPU デバイス（`/dev/dri`）が認識されていること、および実行ユーザーに必要な権限があることを確認します：
+  - Intel / AMD GPU を使う場合は `/dev/dri` が認識されていること、および実行ユーザーに権限があることを確認します（NVIDIA GPU は NVIDIA Container Toolkit を導入してください）：
     ```bash
-    # 1. GPU デバイスの確認（card0 や renderD128 等が表示されれば OK）
     ls -la /dev/dri
-
-    # 2. Docker と GPU へのアクセス権限を付与（未設定の場合）
     sudo usermod -aG render,video,docker "$USER"
     # ※ 反映には一度ログアウトして再ログインが必要です
     ```
@@ -108,77 +103,70 @@
 
 ## Step 6: Docker Compose で Tesroid を起動する
 
-### 方法 A-1: Windows（Docker Desktop / PowerShell — 第一推奨）
+Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境（Linux / Windows / NVIDIA / CPU）に対応しています。
 
-Windows では WSL2 Linux ディストリビューションを手動構築せず、PowerShell（または CMD）から直接 [`docker-compose.windows.yml`](../docker-compose.windows.yml) を起動します。
+### 方法 A: ワンショット導入スクリプトを使う場合（推奨）
 
-> [!NOTE]
-> - Windows PowerShell 5.1 では `curl` が `Invoke-WebRequest` のエイリアスであるため、必ず **`curl.exe`** を使用してください。
-> - Docker Desktop 既定の VM では `/dev/dri`（`vgem`）が露出されない場合や、一部 GPU の WSL D3D12 UMD 制限（例: AMD Radeon RX 9070 XT 等）により `d3d12` VAAPI エンコードが利用できない場合がありますが、`ENCODER_MODE=auto` により自動的に **`libx264` ソフトウェアエンコード** へ切り替わりそのまま動作します。
+リポジトリを取得し、OS に合わせたスクリプトを実行すると、GPU を自動判定して `.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定し、コンテナを起動します。
 
-1. PowerShell で作業用フォルダを作成し、[`docker-compose.windows.yml`](../docker-compose.windows.yml) をダウンロードします：
-   ```powershell
-   mkdir tesroid
-   cd tesroid
-   curl.exe -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/docker-compose.windows.yml -o docker-compose.windows.yml
-   ```
-2. 同じフォルダに `.env` ファイルを作成し、Step 4 でコピーした **`TUNNEL_TOKEN`** を貼り付けます（BOM なし ASCII で作成するため `Set-Content -Encoding Ascii` を使用します）：
-   ```powershell
-   @"
-   TESROID_PORT=9001
-   ENCODER_MODE=auto
-   LIBVA_DRIVER_NAME=d3d12
-   TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
-   "@ | Set-Content -Encoding Ascii .env
-   ```
-3. コンテナを起動します：
-   ```powershell
-   docker compose -f docker-compose.windows.yml up -d
-   ```
-4. 起動ログと動作モードを確認します（初回起動時のみ Google Chrome を自動取得するため、数十秒〜1〜2 分かかります）：
-   ```powershell
-   docker compose -f docker-compose.windows.yml logs -f
-   curl.exe -s http://127.0.0.1:9001/api/health
-   ```
-   `/api/health` が `{"ok":true,...}` を返したら起動完了です（`encoder.backend` で `vaapi` / `software` のどちらが動作中か確認できます）。
+- **Windows（Docker Desktop / PowerShell）**:
+  ```powershell
+  git clone https://github.com/RanasGenoa/Tesroid.git
+  cd Tesroid
+  powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+  ```
+- **Linux（Ubuntu / Debian 等）**:
+  ```bash
+  git clone https://github.com/RanasGenoa/Tesroid.git
+  cd Tesroid
+  bash scripts/install.sh
+  ```
 
-### 方法 A-2: Linux / NAS（`docker-compose.prebuilt.yml` を使う場合）
+### 方法 B: 手動で `.env` を作成して起動する場合
 
-1. サーバー上で作業用フォルダを作成し、[`docker-compose.prebuilt.yml`](../docker-compose.prebuilt.yml) をダウンロードします：
+1. リポジトリを取得（または [`docker-compose.yml`](../docker-compose.yml) と [`.env.example`](../.env.example) を同じフォルダに配置）します：
    ```bash
-   mkdir -p ~/tesroid && cd ~/tesroid
-   curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/docker-compose.prebuilt.yml -o docker-compose.prebuilt.yml
+   git clone https://github.com/RanasGenoa/Tesroid.git
+   cd Tesroid
    ```
-2. 同じフォルダに `.env` ファイルを作成し、Step 4 でコピーした **`TUNNEL_TOKEN`** を貼り付けます：
-   ```bash
-   cat <<'EOF' > .env
-   TESROID_PORT=9001
-   ENCODER_MODE=auto
-   TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
-   EOF
-   chmod 600 .env
-   ```
+2. `.env.example` を `.env` にコピーし、環境に合わせて **`COMPOSE_PROFILES`** と Step 4 でコピーした **`TUNNEL_TOKEN`** を設定します：
+   - **`vaapi`**: Linux（Intel / AMD GPU）
+   - **`nvidia`**: Linux（NVIDIA Container Toolkit 導入済み）/ Windows（Docker Desktop + NVIDIA GPU）
+   - **`cpu`**: Windows（非 NVIDIA）/ GPU なし VPS
+
+   - **PowerShell（Windows）の例**（BOM なし UTF-8 で `.env` を作成）:
+     ```powershell
+     $envText = @"
+     COMPOSE_PROFILES=cpu
+     TESROID_PORT=9001
+     ENCODER_MODE=auto
+     TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
+     "@ -replace "`r`n", "`n"
+     [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+     ```
+   - **Bash（Linux）の例**:
+     ```bash
+     cat <<'EOF' > .env
+     COMPOSE_PROFILES=vaapi
+     TESROID_PORT=9001
+     ENCODER_MODE=auto
+     TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
+     EOF
+     chmod 600 .env
+     ```
    > [!TIP]
-   > `LIBVA_DRIVER_NAME` と `VAAPI_DEVICE` は未指定のままでコンテナ起動時に自動判定されます（Intel Broadwell 以降: `iHD`、旧世代 Intel: `i965`、AMD Radeon: `radeonsi`、NVIDIA のみの環境等は `libx264` へフォールバック）。手動で固定したい場合のみ `.env` に `LIBVA_DRIVER_NAME=radeonsi` 等を追記してください。
-3. コンテナを起動します：
+   > `LIBVA_DRIVER_NAME` と `VAAPI_DEVICE` は未指定のままでコンテナ起動時に自動判定されます（Intel Broadwell 以降: `iHD`、旧世代 Intel: `i965`、AMD Radeon: `radeonsi`）。
+
+3. コンテナを起動します（初回起動時のみ Google Chrome を自動取得するため、数十秒〜1〜2 分かかります）：
    ```bash
-   docker compose -f docker-compose.prebuilt.yml up -d
+   docker compose up -d
+   docker compose logs -f
    ```
-4. 起動ログとヘルスチェックを確認します（初回起動時のみ Google Chrome を自動取得するため、数十秒〜1〜2 分かかります）：
+4. ヘルスチェックを確認します（Windows PowerShell では `curl.exe` を使用してください）：
    ```bash
-   docker compose -f docker-compose.prebuilt.yml logs -f
    curl -s http://127.0.0.1:9001/api/health
    ```
-   `/api/health` が `{"ok":true,...}` を返したら起動完了です。
-
-### 方法 B: ワンショット導入スクリプトを使う場合（Linux / 副次的な WSL2 ディストリビューション向け）
-
-Ubuntu / Debian 等の Docker 導入済み Linux 環境で、GPU 検出から設定ファイル生成までを対話形式で自動化したい場合（および副次的に WSL2 Linux ディストリビューション内で構築したい場合）は、以下を実行し、プロンプトで `TUNNEL_TOKEN` を貼り付けてください（※ Windows 環境の第一推奨は上記の **方法 A-1: PowerShell ＋ `docker-compose.windows.yml`** です）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/RanasGenoa/Tesroid/main/scripts/install.sh -o install.sh
-bash install.sh
-```
+   `/api/health` が `{"ok":true,...}` を返したら起動完了です（`encoder.backend` で `vaapi` / `nvenc` / `software` のどれが動作中か確認できます）。
 
 ---
 
@@ -200,21 +188,12 @@ bash install.sh
 > 保存データ構造の刷新に伴い、更新後の初回アクセス時に「旧バージョン (V0.X) の保存データを検出しました」画面が自動表示されます。旧 PIN で初期化を承認するとコンテナが自動再起動し、オンボードガイドから安全に再設定できます（詳細は [docs/DEPLOYMENT.md](DEPLOYMENT.md)）。
 
 ```bash
-# Windows（PowerShell / docker-compose.windows.yml を使っている場合）
-cd tesroid
-docker compose -f docker-compose.windows.yml pull
-docker compose -f docker-compose.windows.yml up -d
-
-# Linux（docker-compose.prebuilt.yml を使っている場合）
-cd ~/tesroid
-docker compose -f docker-compose.prebuilt.yml pull
-docker compose -f docker-compose.prebuilt.yml up -d
-
-# scripts/install.sh で生成した docker-compose.yml を使っている場合
-cd ~/tesroid
 docker compose pull
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
+
+> [!TIP]
+> 旧バージョン（複数の `docker-compose.*.yml` ファイルに分かれていた構成）から移行する場合は、既存 `.env` への `COMPOSE_PROFILES` 追記などが必要です。手順は [docs/DEPLOYMENT.md](DEPLOYMENT.md#旧-compose-ファイル構成からの移行既存-v2-ユーザー向け) を参照してください。
 
 ---
 

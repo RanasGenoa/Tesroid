@@ -46,7 +46,8 @@ export function buildYouTubeSearchDrawer(
     submitBtn.disabled = true;
   }
   submitBtn.addEventListener("click", () => {
-    const targetUrl = buildYouTubeSearchUrl(k.youtubeQueryDraft());
+    const allowFileUrl = k.store.getState().systemStatus?.allowFileUrl === true;
+    const targetUrl = buildYouTubeSearchUrl(k.youtubeQueryDraft(), { allowFileUrl });
     if (targetUrl === null) {
       showToast(doc, "検索キーワードまたは URL を入力してください", "info");
       return;

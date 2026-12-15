@@ -15,6 +15,7 @@ export interface ServerEnvConfig {
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
   readonly playbackBufferMaxBytes: number;
+  readonly allowFileUrl: boolean;
 }
 
 export const SERVER_ENV_DEFAULTS = {
@@ -27,6 +28,7 @@ export const SERVER_ENV_DEFAULTS = {
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
+  allowFileUrl: false,
 } as const;
 
 export interface EnvReader {
@@ -81,6 +83,21 @@ function parseEncoderMode(value: string | undefined): EncoderMode {
   return SERVER_ENV_DEFAULTS.encoderMode;
 }
 
+function parseStrictBoolean(value: string | undefined, fallback: boolean): boolean {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return fallback;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0") {
+    return false;
+  }
+  return fallback;
+}
+
 // Spec: docs/specs/09-deploy-infra.md#2.4
 export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>): ServerEnvConfig {
   const dataDir = readTrimmedString(raw.DATA_DIR) ?? SERVER_ENV_DEFAULTS.dataDir;
@@ -117,6 +134,7 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
       1,
       Number.MAX_SAFE_INTEGER,
     ),
+    allowFileUrl: parseStrictBoolean(raw.ALLOW_FILE_URL, SERVER_ENV_DEFAULTS.allowFileUrl),
   };
 }
 

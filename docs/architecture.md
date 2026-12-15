@@ -29,11 +29,12 @@ Tesroid/
 ├── package.json                     # ルート npm workspaces 設定・共通スクリプト
 ├── biome.json                       # Biome リント・フォーマット設定
 ├── Dockerfile                       # linux/amd64 単一コンテナ定義 (INSTALL_CHROME 引数制御)
-├── docker-compose*.yml              # 標準 / prebuilt / Windows(d3d12) / NVIDIA(NVENC) 4系統
+├── docker-compose.yml               # 単一 Compose 定義 (cpu / vaapi / nvidia 3プロファイル)
 ├── docker/
 │   └── entrypoint.sh                # Chrome 初回検証導入・cloudflared(トークン秘匿)・ENV 境界
 ├── scripts/
 │   ├── install.sh                   # Linux x86_64 対話導入スクリプト
+│   ├── install.ps1                  # Windows PowerShell 対話導入スクリプト
 │   └── pc-proxy.mjs                 # ローカル検証用セキュアコンテキストプロキシ
 ├── docs/
 │   ├── architecture.md              # 本設計書

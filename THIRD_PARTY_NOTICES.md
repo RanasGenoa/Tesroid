@@ -21,7 +21,7 @@ This repository distributes **source code and build definitions (`Dockerfile`) o
 When you build the container image locally (`docker compose build` / `docker build`), the `Dockerfile` downloads and installs the following packages from official upstream repositories:
 
 1. **Google Chrome Stable** (`google-chrome-stable`)
-   - Downloaded directly from `https://dl.google.com/linux/direct/` during local Compose build (`INSTALL_CHROME=true` in `docker-compose.yml`) or at container startup (`docker/entrypoint.sh`) when using the pre-built base image (`INSTALL_CHROME=false`, `Dockerfile` default).
+   - Downloaded directly from `https://dl.google.com/linux/direct/` during local image build (`docker build --build-arg INSTALL_CHROME=true`) or at container startup (`docker/entrypoint.sh`) when using the pre-built base image (`INSTALL_CHROME=false`, `Dockerfile` default).
    - Governed by the [Google Chrome Terms of Service](https://www.google.com/chrome/terms/).
    - **Important Redistribution Notice**: Because Google Chrome is proprietary software, **do not publish or redistribute pre-built Docker images built with `INSTALL_CHROME=true` to public registries** (such as public Docker Hub or GHCR) without authorization. Official pre-built images are built with `INSTALL_CHROME=false` so that Google Chrome is not included in the distributed image.
 2. **cloudflared** (`cloudflared-linux-amd64`)
@@ -29,8 +29,8 @@ When you build the container image locally (`docker compose build` / `docker bui
    - Licensed under the **Apache License 2.0** (`https://github.com/cloudflare/cloudflared/blob/master/LICENSE`).
 3. **Ubuntu 24.04 System Packages & VA-API Drivers** (`ca-certificates`, `curl`, `gnupg`, `locales`, `procps`, `tzdata`, `tini`, `dbus-x11`, `xvfb`, `openbox`, `wmctrl`, `x11-xserver-utils`, `pulseaudio`, `pulseaudio-utils`, `alsa-utils`, `ffmpeg`, `libva2`, `libva-drm2`, `intel-media-va-driver-non-free`, `i965-va-driver-shaders`, `mesa-va-drivers`, `libdrm-amdgpu1`, `vainfo`, `libpci3`, `pciutils`, `fonts-noto-cjk`, `fonts-noto-color-emoji`, `nodejs`)
    - Installed via `apt-get` from official Ubuntu 24.04 (`main`, `universe`, `multiverse`, `noble-updates`) and NodeSource repositories under their respective open-source and upstream distribution licenses (MIT, X11, BSD, LGPL/GPL, SIL Open Font License 1.1, Mesa/gallium MIT licenses, and Intel Media Driver / `i965-va-driver-shaders` licenses).
-4. **Windows / WSL2 Host Runtime Libraries (Runtime Bind-Mount Only)**
-   - When running on Windows (Docker Desktop for Windows or WSL2 via `docker-compose.windows.yml`), `/usr/lib/wsl` (including Microsoft DirectX / DXCore WSL runtime libraries and vendor-specific GPU WSL user-mode drivers) is bind-mounted read-only from the user's host OS at container runtime and is **not** bundled or redistributed in Tesroid container images.
+4. **Windows / WSL2 Host Runtime Libraries (Manual Bind-Mount Only)**
+   - If a user manually bind-mounts `/usr/lib/wsl` (including Microsoft DirectX / DXCore WSL runtime libraries and vendor-specific GPU WSL user-mode drivers) read-only from a Windows / WSL2 host at container runtime, those libraries remain host-provided and are **not** bundled or redistributed in Tesroid container images.
 
 ---
 

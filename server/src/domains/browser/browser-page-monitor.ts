@@ -1,4 +1,4 @@
-import { isAllowedHttpUrl } from "@tesroid/shared";
+import { isAllowedNavigationUrl } from "@tesroid/shared";
 import type { BrowserRuntimeKernel } from "./browser-kernel.js";
 import { syncUserAgentOnCrossDomainNavigation } from "./browser-user-agent.js";
 import type { BrowserPageInfo, PageNavigationEvent } from "./ports.js";
@@ -32,7 +32,9 @@ export async function pollPageInfoOnce(
   try {
     const info = await k.deps.cdp.getPageInfo();
     const prev = k.pageInfo();
-    const safeUrl = info.url !== null && isAllowedHttpUrl(info.url) ? info.url : prev.url;
+    const allowFileUrl = k.deps.config.allowFileUrl === true;
+    const safeUrl =
+      info.url !== null && isAllowedNavigationUrl(info.url, { allowFileUrl }) ? info.url : prev.url;
     const next: BrowserPageInfo = {
       url: safeUrl,
       title: info.title,

@@ -63,12 +63,17 @@ export async function handleAddFavorite(
     userAgentPresetId !== undefined && userAgentPresetId !== null && userAgentPresetId !== ""
       ? userAgentPresetId
       : undefined;
-  const result = addFavorite(favorites, {
-    id,
-    title,
-    url,
-    ...(normalizedUa !== undefined ? { userAgentPresetId: normalizedUa } : {}),
-  });
+  const allowFileUrl = ctx.store.getState().systemStatus?.allowFileUrl === true;
+  const result = addFavorite(
+    favorites,
+    {
+      id,
+      title,
+      url,
+      ...(normalizedUa !== undefined ? { userAgentPresetId: normalizedUa } : {}),
+    },
+    { allowFileUrl },
+  );
   if (!result.ok) {
     tab.error = result.message;
     ctx.rerender();
@@ -105,7 +110,8 @@ export async function handleSaveEditedFavorite(
     };
     return nextItem;
   });
-  const validation = validateFavorites(updated);
+  const allowFileUrl = ctx.store.getState().systemStatus?.allowFileUrl === true;
+  const validation = validateFavorites(updated, { allowFileUrl });
   if (!validation.ok) {
     tab.error = validation.message;
     ctx.rerender();

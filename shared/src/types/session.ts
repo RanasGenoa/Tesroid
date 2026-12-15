@@ -53,6 +53,7 @@ export interface SystemStatusResponse {
   readonly isLocked: boolean;
   readonly remainingAttempts: number;
   readonly locale: string;
+  readonly allowFileUrl?: boolean;
   readonly legacyDataDetected?: boolean;
   readonly legacyPinRequired?: boolean;
 }

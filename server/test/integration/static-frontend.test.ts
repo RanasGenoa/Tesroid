@@ -29,6 +29,7 @@ function makeEnv(dataDir: string, clientDistPath: string): ServerEnvConfig {
     bufferHoldExpireMinutes: SERVER_ENV_DEFAULTS.bufferHoldExpireMinutes,
     playbackBufferSeconds: SERVER_ENV_DEFAULTS.playbackBufferSeconds,
     playbackBufferMaxBytes: SERVER_ENV_DEFAULTS.playbackBufferMaxBytes,
+    allowFileUrl: SERVER_ENV_DEFAULTS.allowFileUrl,
   };
 }
 

@@ -13,6 +13,7 @@ check_platform() {
 
   if [[ "${os_name}" != "Linux" ]]; then
     echo "Unsupported OS: ${os_name}. Tesroid install.sh supports Linux x86_64 (amd64) only." >&2
+    echo "On Windows, run scripts/install.ps1 from PowerShell." >&2
     exit 1
   fi
 
@@ -55,10 +56,15 @@ check_docker() {
     echo "Docker Compose v2 ('docker compose') is required." >&2
     exit 1
   fi
+
+  if (( DRY_RUN == 0 )) && ! docker info >/dev/null 2>&1; then
+    echo "Docker daemon is not running or current user lacks permission to access it." >&2
+    exit 1
+  fi
 }
 
 detect_gpu_profile() {
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -qE '^GPU [0-9]+:'; then
     if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -qi "nvidia"; then
       echo "nvidia"
       return 0
@@ -74,7 +80,7 @@ detect_gpu_profile() {
     fi
   done
 
-  echo "software"
+  echo "cpu"
 }
 
 check_dri_group_permissions() {
@@ -91,14 +97,15 @@ check_dri_group_permissions() {
     return 0
   fi
 
-  local group_name
+  local group_name target_user
   group_name="$(stat -c '%G' "${node}" 2>/dev/null || true)"
-  if [[ -n "${group_name}" ]] && ! id -nG | tr ' ' '\n' | grep -qx "${group_name}"; then
-    echo "Info: Current user is not in group '${group_name}' for ${node}."
+  target_user="${SUDO_USER:-${USER:-root}}"
+  if [[ -n "${group_name}" ]] && ! id -nG "${target_user}" 2>/dev/null | tr ' ' '\n' | grep -qx "${group_name}"; then
+    echo "Info: User '${target_user}' is not in group '${group_name}' for ${node}."
     if command -v usermod >/dev/null 2>&1 && (( EUID == 0 )); then
-      usermod -aG "${group_name}" "${SUDO_USER:-$USER}" || true
+      usermod -aG "${group_name}" "${target_user}" || true
     else
-      echo "Run 'sudo usermod -aG ${group_name} \$USER' if rootless Docker cannot access ${node}."
+      echo "Run 'sudo usermod -aG ${group_name} ${target_user}' if rootless Docker cannot access ${node}."
     fi
   fi
 }
@@ -153,91 +160,59 @@ prompt_inputs() {
 
 write_env_file() {
   local gpu_profile="$1"
-  local encoder_mode="auto"
-  if [[ "${gpu_profile}" == "nvidia" ]]; then
-    encoder_mode="nvenc"
-  fi
 
   (
     umask 077
     cat > .env <<EOF
+COMPOSE_PROFILES=${gpu_profile}
 TESROID_PORT=${TESROID_PORT}
 PORT=8080
 DATA_DIR=/data
 DISPLAY=:99
 LOCALE=${LOCALE}
 TZ=${TZ}
-ENCODER_MODE=${encoder_mode}
+ENCODER_MODE=auto
 VAAPI_DEVICE=
 LIBVA_DRIVER_NAME=
 TUNNEL_TOKEN=${TUNNEL_TOKEN}
 TELEMETRY_LOG_DIR=
 BUFFER_HOLD_EXPIRE_MINUTES=10
+ALLOW_FILE_URL=false
 EOF
   )
   chmod 0600 .env
 }
 
-write_compose_file() {
-  local gpu_profile="$1"
-
-  cat > docker-compose.yml <<'EOF'
-services:
-  tesroid:
-    image: ghcr.io/ranasgenoa/tesroid:latest
-    platform: linux/amd64
-    init: true
-    shm_size: "1g"
-    restart: unless-stopped
-    ports:
-      - "${TESROID_PORT:-9001}:${PORT:-8080}"
-    volumes:
-      - tesroid-data:/data
-    environment:
-      PORT: "${PORT:-8080}"
-      DATA_DIR: "${DATA_DIR:-/data}"
-      DISPLAY: "${DISPLAY:-:99}"
-      LOCALE: "${LOCALE:-ja-JP}"
-      TZ: "${TZ:-Asia/Tokyo}"
-      ENCODER_MODE: "${ENCODER_MODE:-auto}"
-      VAAPI_DEVICE: "${VAAPI_DEVICE:-}"
-      LIBVA_DRIVER_NAME: "${LIBVA_DRIVER_NAME:-}"
-      TUNNEL_TOKEN: "${TUNNEL_TOKEN:-}"
-      TELEMETRY_LOG_DIR: "${TELEMETRY_LOG_DIR:-}"
-      BUFFER_HOLD_EXPIRE_MINUTES: "${BUFFER_HOLD_EXPIRE_MINUTES:-10}"
-      TINI_KILL_PROCESS_GROUP: "1"
-EOF
-
-  if [[ "${gpu_profile}" == "vaapi" ]]; then
-    cat >> docker-compose.yml <<'EOF'
-    devices:
-      - "/dev/dri:/dev/dri"
-EOF
-  elif [[ "${gpu_profile}" == "nvidia" ]]; then
-    cat >> docker-compose.yml <<'EOF'
-      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
-      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-video,compute,utility}"
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu, video, compute, utility]
-EOF
+ensure_compose_file() {
+  if [[ -f docker-compose.yml ]]; then
+    return 0
   fi
 
-  cat >> docker-compose.yml <<'EOF'
+  echo "docker-compose.yml not found in $(pwd)." >&2
+  echo "Download docker-compose.yml from the Tesroid repository into this directory and re-run." >&2
+  exit 1
+}
 
-volumes:
-  tesroid-data:
-EOF
+confirm_env_overwrite() {
+  if [[ -f .env ]] && [[ -t 0 ]]; then
+    echo "Warning: Existing .env found in $(pwd)." >&2
+    local overwrite="n"
+    read -r -p "Overwrite existing .env? [y/N]: " overwrite
+    if [[ ! "${overwrite}" =~ ^[Yy]$ ]]; then
+      echo "Installation cancelled." >&2
+      exit 1
+    fi
+  fi
 }
 
 main() {
   check_platform
   check_memory
   check_docker
+
+  if (( DRY_RUN == 0 )); then
+    ensure_compose_file
+  fi
 
   local gpu_profile
   gpu_profile="$(detect_gpu_profile)"
@@ -246,19 +221,19 @@ main() {
     check_dri_group_permissions
   fi
 
+  confirm_env_overwrite
   prompt_inputs
   write_env_file "${gpu_profile}"
-  write_compose_file "${gpu_profile}"
   unset TUNNEL_TOKEN
 
   if (( DRY_RUN == 1 )); then
-    echo "Dry run complete: generated .env (0600) and docker-compose.yml."
+    echo "Dry run complete: generated .env (0600) with COMPOSE_PROFILES=${gpu_profile}."
     return 0
   fi
 
   docker compose pull
-  docker compose up -d
-  echo "Tesroid started. Health check: http://127.0.0.1:${TESROID_PORT}/api/health"
+  docker compose up -d --remove-orphans
+  echo "Tesroid started (profile=${gpu_profile}). Health check: http://127.0.0.1:${TESROID_PORT}/api/health"
 }
 
 main "$@"

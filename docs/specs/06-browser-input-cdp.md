@@ -17,12 +17,12 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 - **Google Chrome 起動構成（ソフトウェア描画固定）**:
   - 永続データディレクトリ内のプロファイル配下 `Singleton*` を**ワイルドカードで全除去**し、クラッシュ状態（`exit_type` 等）を**トップレベル `Preferences` と `Default/Preferences` の両方**について正常値へ修復した上でスタンドアロンアプリモード（`--app=<url>`）で起動する。
   - **ブラウザバイナリ実行時検出**: `google-chrome-stable` → `google-chrome` → `chromium-browser` → `chromium` の順に実行可能な最初のものを選択し、固定シンボルリンク名に依存しない。
-  - **起動時初期 URL**: 環境変数 `BROWSER_URL` は廃止し、常にサーバー設定のお気に入り「ホーム」URL（未設定時は `https://www.youtube.com`）から解決する。
+  - **起動時初期 URL**: 環境変数 `BROWSER_URL` は廃止し、常にサーバー設定のお気に入り「ホーム」URL（未設定時は `https://www.youtube.com`）から解決する。`ALLOW_FILE_URL=true` 時はホームお気に入りの有効なローカル `file://` URL（`file:///...`）も初期起動 URL として許可する（既定 `false` 時は従来どおり `http:` / `https:` のみ許可し、非許可時は `https://www.youtube.com` へフォールバックする）。
   - **ソフトウェア描画固定（GPU cascade の構造的排除）**: Xvfb 仮想ディスプレイでは Chrome GPU プロセスに GLX/DRI が実効提供されず、映像合成パスが GL 共有画像を確保できずに GPU プロセス連続クラッシュ（3 回連続で恒久無効化 cascade）へ収束するため、`--disable-gpu` を常に付与し、Chrome はソフトウェア描画・ソフトウェア動画デコードで安定稼働させる（対照実験で同一トリガー条件での GPU クラッシュ 0 回・droppedVideoFrames=0 のフルレート再生を実測済み）。サーバー側配信の映像エンコードは Chrome と独立した FFmpeg プロセス（x11grab キャプチャ → VAAPI / NVENC ハードウェアエンコード）であり、ハードウェアエンコードは引き続き維持する（[05-encoder-gpu.md](05-encoder-gpu.md)）。AV1 デコードは `--disable-features` により無効化し H.264/VP9 へ誘導する。さらに単一ページスクリプト注入により、**GPU のデコード能力の有無にかかわらず**ページ側のコーデック選択は VP9/AV1 を選ばず常に H.264 を選択する（互換性優先: H.264 はソフトウェアデコードで成立する唯一のユニバーサルコーデックであり、VP9 高ビット深度配信時のソフトウェアデコードによるレンダラ CPU飽和を構造的に起こさない。実測: 非対応環境での VP9 10bit 配信時にレンダラ CPU 100%）。
   - **言語・タイムゾーン・音声シンク**: 環境変数 `LOCALE`（既定 `ja-JP`）および設定タイムゾーン（既定 `Asia/Tokyo`）をプロセス環境およびブラウザ設定へ反映する。`--lang` に加え、`LOCALE` から導出する Accept-Language 順序リスト（既定は `ja-JP,ja,en-US,en`）を起動引数 `--accept-lang` と Preferences（`intl.accept_languages` / `selected_languages`）の両方で明示する。ブラウザプロセス環境には `PULSE_SERVER`（UNIX ソケット）に加え `PULSE_SINK`（仮想シンク名）を設定し、既定シンクへの暗黙依存を排除する。
   - **VAAPI 環境変数の非伝播**: Chrome はソフトウェア描画固定で稼働するため libva を用いず、ブラウザプロセス環境へ `LIBVA_DRIVER_NAME` を含まない（ホスト側のエンコーダ検出変数を漏らさない）。ブラウザプロセス環境の GPU 関連変数境界は [09-deploy-infra.md](09-deploy-infra.md) §2.4 に従う。
   - **車載表示・タッチ能力・耐障害フラグ**: 起動引数に `--touch-events=enabled`（タッチ能力検出で UI を切り替えるサイトがあるため Blink のタッチ機能を有効化）、`--force-dark-mode`（車載表示の防眩のためダークテーマを Cookie に加え恒久化）、`--hide-crash-restore-bubble`（クラッシュ状態修復と併用する復元バブル抑止の二重保証）、`--autoplay-policy=no-user-gesture-required`（車載は起動直後からユーザージェスチャなしで配信を開始するため、ジェスチャ待ちの自動再生制限だとページ側動画要素が一時停止のまま取り残され、音声マスタークロックの起点が遅延する）を常に含める。
-  - **異常終了回復 & 安全性**: Chrome が予期せず終了した場合は再起動を予定する。再起動待ちは生存時間により決定し、起動から `1,000 ms` 以内の即死（Singleton ロック競合・プロファイル修復残り等が即刻クラッシュする経路）は待機 `0 ms` で即再試行、それ以上の生存でクラッシュした場合は `2,000 ms` のバックオフ後再試行とする。ナビゲーション URL は `http:` および `https:` スキームのみ厳格に許可する。
+  - **異常終了回復 & 安全性**: Chrome が予期せず終了した場合は再起動を予定する。再起動待ちは生存時間により決定し、起動から `1,000 ms` 以内の即死（Singleton ロック競合・プロファイル修復残り等が即刻クラッシュする経路）は待機 `0 ms` で即再試行、それ以上の生存でクラッシュした場合は `2,000 ms` のバックオフ後再試行とする。ナビゲーション URL は既定で `http:` および `https:` スキームのみ厳格に許可し、`ALLOW_FILE_URL=true` の場合のみ有効なローカル `file://` URL（`file:///...` / `file://localhost/...`、非空絶対パス・リモートホストなし・制御文字なし）を追加許可する。`javascript:` / `chrome:` / `data:` / `about:` 等の危険・対象外スキームは設定にかかわらず常に拒否する。
   - **起動前の残留プロセス掃討**: Chrome 起動の直前、起動引数に本プロファイルの `--user-data-dir` パスを含むプロセスを `pkill -9` で掃討してから spawn する（名前一致ではなく `--user-data-dir=<自プロファイル>` スコープ限定であり、他ブラウザや別プロファイルのインスタンスへ干渉しない。追跡ハンドルの無い孤児 Chrome によるプロファイルロック・GPU デバイスリークの自己修復）。
   - **ナビゲーション失敗時の自動回復**: CDP `Page.navigate` が失敗した場合は入力破棄テレメトリを記録し、`2,000 ms` バックオフで Chrome 再起動を予定した上で、失敗を呼び出し元へ返す（ハングしたレンダラをプロセス終了を伴わず復旧させる自己修復経路。再起動時はホーム URL へ再到達する）。
   - **ブラウザ stdout/stderr の境界付きログ捕捉**: Chrome プロセスの stdout/stderr は必ずドレインし、永続データディレクトリ配下 `logs/chrome.log` へ追記保持する（GPU cascade・コンテキスト喪失等の診断情報の取りこぼし防止。未ドレインパイプは 64 KB で埋まりログ書き込み側を停止させ得る）。ログは容量上限 `2 MB` を超えた時点で切り詰め再開始する境界付きとし、無制限成長しない。
@@ -39,7 +39,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
   - CDP 未接続・切断時のタッチイベントは X11（`xdotool`）等へフォールバックせず安全に破棄（ログ記録可）し、進行中タッチのローカル状態をリセットした上で `2,000 ms` 周期の CDP 自動再接続を待つ。
 - **文字・特殊キー・ナビゲーション注入**:
   - クライアントの編集可能入力欄経由で送信された文字列は、検索欄への自動フォーカス等に依存しないシンプルな CDP テキスト注入で直接入力する。
-  - 特殊キー（`Enter`, `Backspace`, `Tab`, `Escape`, `Space`, `Delete`, 方向キー）および戻る・進む・再読み込み・フルスクリーン切替も CDP 経由のみで実行する。CDP 未接続・切断時はフォールバックせず安全に破棄（ログ記録可）し、再接続後に再び注入を受け付ける（非 `http:`/`https:` URL の `navigate` 要求は接続状態に関わらず即時拒否する）。
+  - 特殊キー（`Enter`, `Backspace`, `Tab`, `Escape`, `Space`, `Delete`, 方向キー）および戻る・進む・再読み込み・フルスクリーン切替も CDP 経由のみで実行する。CDP 未接続・切断時はフォールバックせず安全に破棄（ログ記録可）し、再接続後に再び注入を受け付ける（非許可スキーム URL — 既定は `http:`/`https:` 以外、`ALLOW_FILE_URL=true` 時は `http:`/`https:`/ローカル `file:` 以外 — の `navigate` 要求は接続状態に関わらず即時拒否する）。
 
 ### 2.3 Chrome ネイティブ UI（Views Bubble・infobar）抑止
 - **WebAuthn / パスキー抑止**:
@@ -60,7 +60,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 - **物理ウィンドウ寸法追従**: リサイズ処理および `maxSize` 即時反映では、CDP `Browser.getWindowForTarget` / `Browser.setWindowBounds` のみで物理ウィンドウを原点 `(0, 0)`・同一のアライメント済み寸法へ設定し、`Emulation.setDeviceMetricsOverride` は呼び出さない（物理ウィンドウ寸法とキャプチャ矩形を一致させ、レイアウト解像度と配信ピクセルの対応を一意に保つ）。上限はキャプチャキャンバス `1920×1080`（[05-encoder-gpu.md](05-encoder-gpu.md) §2.3 の高さ上限 `min(1080, maxSize)` と整合）。
 - **レイアウト再フロー通知**: 仮想フルスクリーンの進入/解除時および表示拡大ズーム適用後に `window.dispatchEvent(new Event("resize"))` を発行し、プレイヤー側レイアウト再計算を確実に引き起こす。YouTube では併せてプレイヤー内部状態 `setFauxFullscreen(true/false)` を同期する（拡張機能ロードには依存せず CDP 注入スクリプトで再フロー通知を実現する）。
 - **動画サイト側音量のセッション開始時初期化**: セッション開始時（初回ドキュメント適用時）に 1 回だけ動画プレイヤーのミュート解除・音量 100% を適用し、それ以降はイベント監視（`volumechange` / `play`）や定期ポーリングによる再介入を行わない（YouTube インラインプレビュー等のサイト側ミュート制御との非同期 `ScheduleEvent` 無限ループを構造的に排除し、開始後の音量操作はサイト／ユーザー側へ委ねる）。
-- **リアルタイムページ監視**: CDP イベントによる即時同期（`Page.frameNavigated` / `navigatedWithinDocument`（発火 400 ms 後にタイトル再取得）/ `loadEventFired` / `Page.domContentEventFired` で直ちに URL・タイトルを評価）を主経路とし、3 秒間隔の状態確認をフォールバックとして、現在 URL（`http:`/`https:` のみ）とタイトルを同期し、クライアントへ通知する（スリープ・Buffer-Hold 凍結時は監視を停止する）。
+- **リアルタイムページ監視**: CDP イベントによる即時同期（`Page.frameNavigated` / `navigatedWithinDocument`（発火 400 ms 後にタイトル再取得）/ `loadEventFired` / `Page.domContentEventFired` で直ちに URL・タイトルを評価）を主経路とし、3 秒間隔の状態確認をフォールバックとして、許可された現在 URL（既定は `http:`/`https:` のみ、`ALLOW_FILE_URL=true` 時は有効なローカル `file://` URL を含む）とタイトルを同期し、クライアントへ通知する（スリープ・Buffer-Hold 凍結時は監視を停止する）。
 
 ### 2.5 電源・ライフサイクル管理ドメインとの連携（プロセス操作責務）
 - 電源状態の遷移、タイマー排他、REST/WS 外部制御窓口はすべて **[10-power-lifecycle.md](10-power-lifecycle.md)** の単一ドメインへ集約し、本ドメインは以下のプリミティブ操作のみを単一ドメインからの指示で実行する:
@@ -70,7 +70,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 ### 2.6 User-Agent プリセット解決 & CDP オーバーライド
 - **単一軸の実効 UA 解決**: サーバー設定 `userAgent`（`globalPresetId` + `customPresets` 最大 20 件）およびお気に入り各項目の `userAgentPresetId`（`null` / 未指定はグローバル設定に従う）に基づき、対象 URL の実効プリセットを単一ルールで決定する。
   - 組み込みプリセット（読み取り専用・削除不可）: `default`（標準 Linux / Chrome、オーバーライド解除）、`windows`（Windows Chrome、`platform: "Win32"` / `Sec-CH-UA-Platform: "Windows"` / `mobile: false`）、`android`（Android モバイル Chrome、`platform: "Linux armv8l"` / `Sec-CH-UA-Platform: "Android"` / `mobile: true`）。
-  - ホスト照合は `www.` / `m.` 等のサブドメイン差異を吸収しつつ、同一ルートドメイン配下に複数のお気に入りがある場合は登録順に依存せず **最長一致（完全ホスト一致 ＞ より長いサブドメインサフィックス一致）** を優先適用する。無関係なホスト（例: `accounts.google.com`）は一致させず `globalPresetId` へフォールバックする。
+  - ホスト照合は `www.` / `m.` 等のサブドメイン差異を吸収しつつ、同一ルートドメイン配下に複数のお気に入りがある場合は登録順に依存せず **最長一致（完全ホスト一致 ＞ より長いサブドメインサフィックス一致）** を優先適用する。無関係なホスト（例: `accounts.google.com`）は一致させず `globalPresetId` へフォールバックする。また `file://` URL はホスト名照合の未一致扱いとして例外を起こさず安全に `globalPresetId`（未設定時は `default`）へフォールバックする。
 - **CDP `Emulation.setUserAgentOverride` の適用と整合性**:
   - 非 `default` プリセット適用時は `Emulation.setUserAgentOverride` へ `userAgent` と `platform` を送信し、Chromium 系 UA については `userAgentMetadata`（`brands` / `fullVersionList` / `platform` / `mobile` 等、`platformVersion` は 3 セグメント正規化）を同時送信して `User-Agent` ヘッダーと Client Hints（`Sec-CH-UA-*` / `navigator.userAgentData`）の不整合を防ぐ。非 Chromium 系カスタム UA（Safari / Firefox 等）では偽の Chrome Client Hints を付与しないよう `userAgentMetadata` を省略する。
   - `default` プリセット適用時は `{ userAgent: "" }` を送出してオーバーライドを解除し、Chrome 本来の Linux 標準 UA へ戻す。これを常に保証するため、Chrome 起動引数へ `--user-agent=` は付与しない。
@@ -95,7 +95,7 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
 ## 4. 判明しているエッジケースとエラー時の振る舞い
 
 1. **不正または `<= 0` の画面サイズに対するタッチ入力**: 例外やゼロ除算を起こさず安全に無視する。
-2. **非 HTTP/HTTPS URL への遷移要求**: `file://`, `chrome://`, `javascript:` 等は入力検証で即時拒否し遷移させない。
+2. **非許可スキーム URL への遷移要求**: `chrome://`, `javascript:`, `data:`, `about:` 等、および `ALLOW_FILE_URL=false` 時の `file://`（または `ALLOW_FILE_URL=true` 時でも不正構文やリモートホスト付き `file://`）は入力検証で即時拒否し遷移させない。
 3. **プロセス親子関係の循環異常**: プロセス一覧取得時の PPID 循環に対しても無限ループせず安全に走査を打ち切る。また Linux の 15 文字実行名切り詰めに対応する。
 4. **動画要素が存在しないページでのフルスクリーン操作**: エラーを出さず安全に無処理（no-op）とする。
 5. **非同期タイマー残存による凍結中タイムアウト**: ブラウザ凍結中に CDP 評価ポーリングが実行されタイムアウトエラーを量産することがないよう、凍結時は監視タイマーを停止する。
@@ -200,6 +200,14 @@ Docker コンテナ内の仮想ディスプレイ上でソフトウェア描画�
   - **Given** CDP 接続済みブラウザでページ監視が稼働している状態
   - **When** `Page.frameNavigated` により実効 UA が異なる別ドメインへ遷移する、および同一 URL で再通知される
   - **Then** 実効 UA 変化時は `Emulation.setUserAgentOverride` 適用後に 1 回だけリロードが実行され、同一 URL に対する重複リロードはループガードにより抑止される。
+- **AC-25 (`ALLOW_FILE_URL=false` 既定時の `file://` 拒否)**:
+  - **Given** `allowFileUrl: false`（既定）の仮想ブラウザ起動引数生成および `BrowserService`
+  - **When** `file:///media/player.html` を初期起動 URL・`navigate(url)`・ページ監視同期へ渡す
+  - **Then** 起動引数生成と `navigate` は例外で即時拒否し、ページ監視も `file://` URL を採用せず直前の有効 URL を維持する。
+- **AC-26 (`ALLOW_FILE_URL=true` 時の有効 `file://` 許可と危険スキーム拒否)**:
+  - **Given** `allowFileUrl: true` の仮想ブラウザ起動引数生成・`BrowserService`・実効 UA 解決器
+  - **When** 有効な `file:///media/player.html` と危険・対象外スキーム（`javascript:` / `chrome:` / `data:` / `about:` / 不正 `file://` / リモートホスト付き `file://`）を処理する
+  - **Then** `file:///media/player.html` は初期起動引数・`navigate`・ページ監視で許可され実効 UA 解決は例外なく `globalPresetId` へフォールバックし、危険・対象外スキームはすべて拒否される。
 
 ---
 

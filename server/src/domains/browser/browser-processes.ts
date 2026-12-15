@@ -231,7 +231,8 @@ export async function launchChromeProcess(k: BrowserRuntimeKernel): Promise<void
   );
 
   const currentSettings = k.deps.settings.getCurrent();
-  const initialUrl = resolveHomeUrl(currentSettings.favorites);
+  const allowFileUrl = k.deps.config.allowFileUrl === true;
+  const initialUrl = resolveHomeUrl(currentSettings.favorites, { allowFileUrl });
   const timezone = currentSettings.timezone;
   k.setDisplayScaleValue(clampDisplayScale(currentSettings.stream.displayScale));
 

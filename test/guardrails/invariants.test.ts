@@ -368,12 +368,15 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(dockerfile).not.toMatch(/ENV[^\n]*\bLIBVA_DRIVER_NAME=/);
     expect(dockerfile).not.toMatch(/ENV[^\n]*\bGALLIUM_DRIVER=/);
 
-    const composeFiles = [
-      "docker-compose.yml",
+    const composeFiles = ["docker-compose.yml"] as const;
+
+    for (const fileName of [
       "docker-compose.prebuilt.yml",
       "docker-compose.windows.yml",
       "docker-compose.nvidia.yml",
-    ] as const;
+    ]) {
+      expect(fs.existsSync(path.join(rootDir, fileName))).toBe(false);
+    }
 
     for (const fileName of composeFiles) {
       const content = fs.readFileSync(path.join(rootDir, fileName), "utf8");
@@ -397,34 +400,21 @@ describe("Architecture & Specification Invariant Guardrails", () => {
       );
     }
     expect(envExample).not.toMatch(/\bDEPLOY_[A-Z0-9_]+\b/);
+    expect(envExample).toContain("COMPOSE_PROFILES=");
 
-    const standardCompose = fs.readFileSync(path.join(rootDir, "docker-compose.yml"), "utf8");
-    const prebuiltCompose = fs.readFileSync(
-      path.join(rootDir, "docker-compose.prebuilt.yml"),
-      "utf8",
-    );
-    const windowsCompose = fs.readFileSync(
-      path.join(rootDir, "docker-compose.windows.yml"),
-      "utf8",
-    );
-    const nvidiaCompose = fs.readFileSync(path.join(rootDir, "docker-compose.nvidia.yml"), "utf8");
-
-    expect(standardCompose).toContain("/dev/dri:/dev/dri");
-    expect(standardCompose).not.toMatch(/LIBVA_DRIVER_NAME:\s*"\$\{LIBVA_DRIVER_NAME:-[^}]+\}"/);
-    expect(prebuiltCompose).toContain("/dev/dri:/dev/dri");
-    expect(prebuiltCompose).not.toMatch(/LIBVA_DRIVER_NAME:\s*"\$\{LIBVA_DRIVER_NAME:-[^}]+\}"/);
-
-    expect(windowsCompose).not.toContain("/dev/dri");
-    expect(windowsCompose).toContain("/dev/dxg:/dev/dxg");
-    expect(windowsCompose).toContain("/usr/lib/wsl:/usr/lib/wsl:ro");
-    expect(windowsCompose).toContain("d3d12");
-
-    expect(nvidiaCompose).not.toContain("/dev/dri");
-    expect(nvidiaCompose).toContain("driver: nvidia");
-    expect(nvidiaCompose).toContain("NVIDIA_VISIBLE_DEVICES");
-    expect(nvidiaCompose).toContain("NVIDIA_DRIVER_CAPABILITIES");
-    expect(nvidiaCompose).toContain("ENCODER_MODE");
-    expect(nvidiaCompose).toContain("nvenc");
+    const composeContent = fs.readFileSync(path.join(rootDir, "docker-compose.yml"), "utf8");
+    expect(composeContent).toContain('profiles: ["cpu"]');
+    expect(composeContent).toContain('profiles: ["vaapi"]');
+    expect(composeContent).toContain('profiles: ["nvidia"]');
+    expect(composeContent).toContain("container_name: tesroid");
+    expect(composeContent).toContain("/dev/dri:/dev/dri");
+    expect(composeContent).toContain("driver: nvidia");
+    expect(composeContent).toContain("NVIDIA_VISIBLE_DEVICES");
+    expect(composeContent).toContain("NVIDIA_DRIVER_CAPABILITIES");
+    expect(composeContent).toContain("ALLOW_FILE_URL");
+    expect(composeContent).toMatch(/ENCODER_MODE:\s*"\$\{ENCODER_MODE:-auto\}"/);
+    expect(composeContent).not.toMatch(/LIBVA_DRIVER_NAME:\s*"\$\{LIBVA_DRIVER_NAME:-[^}]+\}"/);
+    expect(composeContent).not.toContain("/dev/dxg");
 
     const syntaxCheck = spawnSync("bash", ["-n", entrypointPath], { encoding: "utf8" });
     expect(syntaxCheck.status, syntaxCheck.stderr).toBe(0);
@@ -529,7 +519,16 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(installScript).toContain("2048");
     expect(installScript).toContain("nvidia-smi");
     expect(installScript).toContain("/dev/dri/renderD");
+    expect(installScript).toContain("COMPOSE_PROFILES=");
+    expect(installScript).toContain("ENCODER_MODE=auto");
+    expect(installScript).toContain("ALLOW_FILE_URL=false");
     expect(installScript).toContain("chmod 0600 .env");
+
+    const psInstallScript = fs.readFileSync(path.join(rootDir, "scripts/install.ps1"), "utf8");
+    expect(psInstallScript).toContain("COMPOSE_PROFILES=");
+    expect(psInstallScript).toContain("nvidia-smi");
+    expect(psInstallScript).toContain("ENCODER_MODE=auto");
+    expect(psInstallScript).toContain("ALLOW_FILE_URL=false");
 
     expect(ciWorkflow).toContain("node-version: 22");
     expect(ciWorkflow).toContain("contents: read");

@@ -1,7 +1,7 @@
 import {
   type AlignedDimensions,
   clampDisplayScale,
-  isAllowedHttpUrl,
+  isAllowedNavigationUrl,
   type SpecialKey,
   type TouchFrame,
 } from "@tesroid/shared";
@@ -277,8 +277,9 @@ export class BrowserService implements BrowserControlPort {
 
   // Spec: docs/specs/06-browser-input-cdp.md#2.1
   async navigate(url: string): Promise<void> {
-    if (!isAllowedHttpUrl(url)) {
-      throw new Error(`Rejected non-HTTP(S) navigation URL: ${url}`);
+    const allowFileUrl = this.deps.config.allowFileUrl === true;
+    if (!isAllowedNavigationUrl(url, { allowFileUrl })) {
+      throw new Error(`Rejected disallowed navigation URL: ${url}`);
     }
     if (!this.deps.cdp.isConnected()) {
       this.deps.onDroppedInput?.("navigate", "cdp_disconnected");
