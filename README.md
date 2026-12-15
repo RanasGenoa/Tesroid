@@ -150,6 +150,27 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 | **NVIDIA GPU (Linux / Windows WSL2)** | `nvidia` | `h264_nvenc` (NVENC) | 実装済み（未検証） | 失敗時は `ENCODER_MODE=auto` で `libx264` へ自動降格 |
 | **Windows (非 NVIDIA) / VPS / GPU なし** | `cpu` | `libx264` (Software) | 動作確認済み | Windows + RX 9070 XT 実機等で 30fps 動作確認。VPS は 2〜4 vCPU 推奨 |
 
+#### NVIDIA GPU を使用する場合の事前準備
+
+`nvidia` プロファイル（`h264_nvenc`）を利用するには、起動前にホスト環境側で以下が準備されている必要があります（非対応・未設定時は `ENCODER_MODE=auto` で `libx264` へ自動フォールバックします）：
+
+- **Windows 10 / 11（Docker Desktop for Windows）**:
+  - NVENC 対応の NVIDIA GPU ＋ 最新の **Windows 用 NVIDIA 公式ドライバ**（Game Ready / Studio）
+  - Docker Desktop の **Settings ➔ General ➔ `Use the WSL 2 based engine`** が有効（Linux コンテナモード）。※ Windows Docker Desktop では **NVIDIA Container Toolkit の手動導入や別途 WSL2 Linux ディストリビューションの導入は不要** です。
+- **Linux（Ubuntu / Debian 等）**:
+  - NVENC 対応の NVIDIA GPU ＋ **Linux 用 NVIDIA 公式ドライバ**（`nouveau` は不可）
+  - **NVIDIA Container Toolkit** を導入し、Docker に `nvidia` ランタイムを登録：
+    ```bash
+    sudo nvidia-ctk runtime configure --runtime=docker
+    sudo systemctl restart docker
+    ```
+- **事前確認コマンド（Windows PowerShell / Linux 共通）**:
+  ```bash
+  nvidia-smi -L
+  docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+  ```
+  具体的な準備手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-1-docker-gpu-環境を確認する)、コンテナ内の NVENC 診断は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-vaapi-エンコーダバックエンドの動作診断) を参照してください。
+
 > [!NOTE]
 > Windows PC はスリープや Windows Update で接続が途切れやすいため、24 時間常時稼働には Linux / NAS を推奨します。
 

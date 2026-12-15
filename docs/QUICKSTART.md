@@ -21,16 +21,30 @@
 ## Step 1: Docker / GPU 環境を確認する
 
 - **Windows（Docker Desktop for Windows / PowerShell）の場合**:
-  - Docker Desktop が起動していることを PowerShell で確認します：
+  - Docker Desktop が **WSL2 バックエンド（Linux コンテナモード）** で起動していることを PowerShell で確認します（Settings ➔ General ➔ `Use the WSL 2 based engine` が有効であること）：
     ```powershell
-    docker info
+    docker info --format "{{.OSType}} / {{.KernelVersion}}"
+    # "linux / ...-microsoft-standard-WSL2" のように表示されれば OK
     ```
+  - **NVIDIA GPU を使う場合**（NVENC 対応 GPU + 最新 NVIDIA 公式ドライバが必要。Windows Docker Desktop では NVIDIA Container Toolkit の手動導入や別途 WSL2 ディストリビューション導入は不要です）:
+    ```powershell
+    nvidia-smi -L
+    docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+    ```
+    2 つ目のコマンドでコンテナ内から GPU 情報が表示されれば `nvidia` プロファイルを利用できます。
 - **Linux の場合**:
-  - Intel / AMD GPU を使う場合は `/dev/dri` が認識されていること、および実行ユーザーに権限があることを確認します（NVIDIA GPU は NVIDIA Container Toolkit を導入してください）：
+  - **Intel / AMD GPU を使う場合**: `/dev/dri` が認識されていること、および実行ユーザーに権限があることを確認します：
     ```bash
     ls -la /dev/dri
     sudo usermod -aG render,video,docker "$USER"
     # ※ 反映には一度ログアウトして再ログインが必要です
+    ```
+  - **NVIDIA GPU を使う場合**: NVIDIA 公式ドライバ（`nouveau` は不可）と **NVIDIA Container Toolkit** を導入し、Docker ランタイムを登録したうえで疎通確認を行います：
+    ```bash
+    sudo nvidia-ctk runtime configure --runtime=docker
+    sudo systemctl restart docker
+    nvidia-smi -L
+    docker run --rm --gpus all ubuntu:24.04 nvidia-smi
     ```
 
 ---

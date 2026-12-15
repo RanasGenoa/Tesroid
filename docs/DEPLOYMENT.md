@@ -17,7 +17,7 @@ CPU アーキテクチャ・OS・GPU 別の対応表は **[README.md の動作�
 
 Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つのプロファイル（`vaapi` / `nvidia` / `cpu`）を備え、全環境で `ENCODER_MODE=auto` を既定とします：
 - **`vaapi`**（Linux Intel / AMD）: `/dev/dri` をマウントして VAAPI（`iHD` / `i965` / `radeonsi`）を自動選択
-- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格
+- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格（NVIDIA 環境の事前準備と疎通確認は [docs/QUICKSTART.md](QUICKSTART.md#step-1-docker-gpu-環境を確認する) を参照）
 - **`cpu`**（Windows 非 NVIDIA / GPU なし VPS）: デバイス指定なしで `libx264` ソフトウェアエンコードを使用
 
 ---
@@ -210,6 +210,21 @@ curl -s http://127.0.0.1:9001/api/health
 docker exec tesroid vainfo --display drm --device /dev/dri/renderD128
 # 出力に VAProfileH264Main / VAEntrypointEncSlice 等が表示されていれば VAAPI エンコード対応
 ```
+
+**NVIDIA NVENC の動作診断**（`COMPOSE_PROFILES=nvidia` 運用時）:
+```bash
+docker exec tesroid nvidia-smi
+docker exec tesroid ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i color=black:s=256x144:r=1 -frames:v 1 \
+  -c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -repeat-headers 1 \
+  -pix_fmt yuv420p -f null -
+```
+エラーが出た場合の主な確認ポイント：
+- コンテナ起動時にデバイス割り当てエラーが出る: Linux では `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker` を実施し、Windows では Docker Desktop の WSL2 バックエンド有効化を確認してください。
+- `Driver does not support the required nvenc API version`: ホスト側の NVIDIA ドライバを最新版へ更新してください。
+- `Cannot load libnvidia-encode.so.1`: `.env` で `COMPOSE_PROFILES=nvidia`（`NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`）が有効になっているか確認してください。
+- `No capable devices found`: GT 1030 等の NVENC 非搭載 GPU です（`ENCODER_MODE=auto` で `libx264` へ自動フォールバックするか、`COMPOSE_PROFILES=cpu` を使用してください）。
+
 > [!NOTE]
 > Windows Docker Desktop 環境では `COMPOSE_PROFILES=cpu`（NVIDIA GPU 搭載時は `nvidia`）が選択され、非 NVIDIA 環境では `/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。
 
