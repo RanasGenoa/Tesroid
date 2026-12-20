@@ -90,18 +90,8 @@ export function buildVideoFfmpegArgs(input: VideoEncodeArgsInput): readonly stri
     } else {
       args.push("-pix_fmt", "yuv420p");
     }
-    args.push(
-      "-c:v",
-      "h264_nvenc",
-      "-preset",
-      "p1",
-      "-tune",
-      "ull",
-      "-zerolatency",
-      "1",
-      "-repeat-headers",
-      "1",
-    );
+    // FFmpeg 6.1 の h264_nvenc は -repeat-headers 未定義であり、Annex-B 出力では各 IDR 前に SPS/PPS を自動出力する。
+    args.push("-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-zerolatency", "1");
   } else {
     if (needsScale) {
       args.push("-vf", `scale=${encW}:${encH}`);

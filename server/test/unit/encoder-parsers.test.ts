@@ -589,6 +589,11 @@ describe("server/domains/encoder (Spec 05)", () => {
       vaapiDevice: null,
     });
     expect(nvencArgs).toContain("scale=624:488,format=yuv420p");
+    expect(nvencArgs).toContain("h264_nvenc");
+    expect(nvencArgs[nvencArgs.indexOf("-preset") + 1]).toBe("p1");
+    expect(nvencArgs[nvencArgs.indexOf("-tune") + 1]).toBe("ull");
+    expect(nvencArgs[nvencArgs.indexOf("-zerolatency") + 1]).toBe("1");
+    expect(nvencArgs).not.toContain("-repeat-headers");
     expect(nvencArgs).not.toContain("-vaapi_device");
 
     const softwareArgs = buildVideoFfmpegArgs({

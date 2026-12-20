@@ -33,7 +33,7 @@
 - **サーバー起動時の先行バックエンド検出**:
   - サーバー初期化時（初回セットアップ未完了・`STOPPED` 状態を含む）に `detectBackend()` を先行実行し、最初のエンコーダ起動前であっても `GET /api/health` の `encoder.backend` および `POST /api/setup` のプリセット適合検証が実機のバックエンドを参照できるようにする。起動時プローブが失敗・例外終了した場合はサーバー起動を中断せず安全に継続する。
 - **起動時バックエンド選択優先順位（`auto` モード時）**:
-  1. **NVIDIA (`h264_nvenc`)**: NVIDIA デバイス露出確認（`NVIDIA_VISIBLE_DEVICES` が `none`/`void` 以外で非空、または `/dev/nvidiactl` / `/dev/nvidia0` 存在）の上、稼働時と同一の低遅延構成（`-preset p1 -tune ull -zerolatency 1 -repeat-headers 1`、入力 `256×144:r=1`、`-pix_fmt yuv420p`）で 1 フレームの `h264_nvenc` 実エンコードプローブ（8 秒タイムアウト）に成功した場合は **最優先で NVENC を採用** する。
+  1. **NVIDIA (`h264_nvenc`)**: NVIDIA デバイス露出確認（`NVIDIA_VISIBLE_DEVICES` が `none`/`void` 以外で非空、または `/dev/nvidiactl` / `/dev/nvidia0` 存在）の上、稼働時と同一の低遅延構成（`-preset p1 -tune ull -zerolatency 1`、入力 `256×144:r=1`、`-pix_fmt yuv420p`）で 1 フレームの `h264_nvenc` 実エンコードプローブ（8 秒タイムアウト）に成功した場合は **最優先で NVENC を採用** する。Ubuntu 24.04 標準の FFmpeg 6.1 系 `h264_nvenc` には `-repeat-headers` オプションが存在せず、Annex-B 出力では各 IDR 前に SPS/PPS が自動出力されるため付与しない。
   2. **AMD (VAAPI `radeonsi`)**: `/dev/dri/renderD*` を走査し、AMD ベンダ（`0x1002`）ノード上で `vainfo`（3 秒タイムアウト）の同一行に `VAProfileH264...VAEntrypointEncSlice` が存在する場合に採用する。
   3. **Intel (VAAPI `iHD` → `i965`) / Windows WSL2 (`d3d12`)**: Intel（`0x8086`）ノードでは `iHD` で H.264 エンコード可否を実測し不可なら旧世代向け `i965` へフォールバックする。WSL2（`/dev/dxg` 存在時）は `d3d12` でプローブする（明示ユーザー指定ドライバがある場合は尊重）。
   4. **Software (`libx264`)**: 上記いずれのハードウェアエンコーダも利用不可の場合に自動採用する。

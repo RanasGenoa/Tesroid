@@ -280,7 +280,7 @@ docker exec tesroid vainfo --display drm --device /dev/dri/renderD128
 docker exec tesroid nvidia-smi
 docker exec tesroid ffmpeg -hide_banner -loglevel error \
   -f lavfi -i color=black:s=256x144:r=1 -frames:v 1 \
-  -c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -repeat-headers 1 \
+  -c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 \
   -pix_fmt yuv420p -f null -
 ```
 エラーが出た場合の主な確認ポイント：
