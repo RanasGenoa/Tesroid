@@ -103,13 +103,12 @@ export class NodeGpuHardwareProbe implements GpuHardwareProbePort {
         "-c:v",
         "h264_nvenc",
         // 稼働時と同一の低遅延構成でプローブし、運用時のみ失敗する構成を排除する（仕様 05 §2.2）。
+        // FFmpeg 6.1 の h264_nvenc は -repeat-headers 未定義であり、Annex-B 出力では各 IDR 前に SPS/PPS を自動出力する。
         "-preset",
         "p1",
         "-tune",
         "ull",
         "-zerolatency",
-        "1",
-        "-repeat-headers",
         "1",
         "-pix_fmt",
         "yuv420p",
