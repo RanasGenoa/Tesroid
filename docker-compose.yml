@@ -1,3 +1,10 @@
+# Tesroid Docker Compose (単一 YAML + 3 プロファイル構成)
+# 起動前に .env（または環境変数）で COMPOSE_PROFILES を指定してください（未設定時は no service selected になります）:
+#   - COMPOSE_PROFILES=vaapi  : Linux (Intel / AMD GPU)
+#   - COMPOSE_PROFILES=nvidia : Linux (NVIDIA Container Toolkit) / Windows Docker Desktop (NVIDIA GPU)
+#   - COMPOSE_PROFILES=cpu    : Windows (非 NVIDIA) / VPS / GPU なし環境
+# ※ NAS の Docker GUI（UGREEN / QNAP / Portainer 等）で profiles 未対応の場合は docs/DEPLOYMENT.md の単一サービス YAML をご利用ください。
+
 x-tesroid-env: &tesroid-env
   PORT: "${PORT:-8080}"
   DATA_DIR: "${DATA_DIR:-/data}"
