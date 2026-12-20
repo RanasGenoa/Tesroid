@@ -64,9 +64,9 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
 
 ## 3. NAS 環境（UGREEN / QNAP / TrueNAS SCALE 等）でのデプロイ
 
-### 3-1. GUI Docker 管理（UGREEN NAS / QNAP Container Station / Portainer 等・ビルド不要）
+### 3-1. GUI Docker 管理（Docker アプリ対応の x86_64 NAS / Portainer 等・ビルド不要）
 
-UGREEN NASync（DXP2800 / Intel N100 等）や QNAP（TS-453D / Celeron J4125 等）の Docker GUI から Compose YAML を貼り付けて運用する手順です。公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）を使うため、NAS 上でのビルドは不要です。
+x86_64 CPU を搭載し、Docker アプリ（Docker Compose）に対応した NAS（UGREEN / QNAP / Synology 等）の GUI から Compose YAML を貼り付けて運用する手順です。公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）を使うため、NAS 上でのビルドは不要です。
 
 > [!IMPORTANT]
 > **統合版 `docker-compose.yml` をそのまま貼る場合の注意点**:
@@ -105,7 +105,7 @@ volumes:
 ```
 
 > [!TIP]
-> - UGREEN NAS（N100）や QNAP（J4125）では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI（`iHD`）が自動選択されます。
+> - Intel / AMD GPU 内蔵の x86_64 NAS では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI が自動選択されます。
 > - 自前のリバースプロキシ（Caddy / Nginx）と同じ NAS 上で動かして TeslaMate 等の既存コンテナとネットワーク分離したい場合は、[docs/NETWORK.md のセキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) も参照してください。
 
 ### 3-2. TrueNAS SCALE Custom App（ローカルビルド）でのデプロイ

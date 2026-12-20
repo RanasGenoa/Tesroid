@@ -81,14 +81,16 @@
 
 独自ドメインを取得する前に動作確認したい場合や、常時稼働 PC を持たず「使うときだけ PC を起動して完全無料で利用したい」場合は、アカウント登録・ドメイン不要の **Cloudflare Quick Tunnels**（`*.trycloudflare.com`）を利用できます。
 
-`.env` の `TUNNEL_TOKEN` を空欄のまま Tesroid コンテナを起動した状態で以下のコマンドを実行すると、一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
+`.env` の `TUNNEL_TOKEN` を空欄のまま Tesroid コンテナを起動した状態で以下のコマンドを実行すると、実行中のターミナル出力（`Your quick Tunnel has been created!` の枠内）に一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
 
 ```bash
 docker exec tesroid cloudflared tunnel --no-autoupdate --url http://localhost:8080
 ```
 
+表示された URL をそのままテスラ車載ブラウザで開いて接続してください。
+
 > [!NOTE]
-> - Quick Tunnels はコマンドを終了（`Ctrl+C`）または PC・コンテナを再起動するたびに URL が変わるため、毎回新しい URL を車載ブラウザへ開く必要があります（発行された URL をメールやメモで車側へ送る運用も可能です）。
+> - Quick Tunnels はコマンドを終了（`Ctrl+C`）または PC・コンテナを再起動すると URL が無効になり、次回実行時に別の URL が再発行されます。使うたびにターミナル出力で新しい URL を確認して車載ブラウザへ入力する必要があります。
 > - 稼働保証（SLA）がないため、固定 URL で快適に日常運用したい場合は上記の `TUNNEL_TOKEN`（独自ドメイン）構成、またはパターン B を推奨します。
 
 <details>
