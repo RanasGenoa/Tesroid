@@ -62,11 +62,57 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
 
 ---
 
-## 3. NAS 環境 (TrueNAS SCALE Custom App 等) でのデプロイ
+## 3. NAS 環境（UGREEN / QNAP / TrueNAS SCALE 等）でのデプロイ
 
-TrueNAS SCALE などの GUI コンテナ管理環境でカスタムアプリとして運用する場合の手順です。
+### 3-1. GUI Docker 管理（UGREEN NAS / QNAP Container Station / Portainer 等・ビルド不要）
 
-### 1. イメージのローカルビルド
+UGREEN NASync（DXP2800 / Intel N100 等）や QNAP（TS-453D / Celeron J4125 等）の Docker GUI から Compose YAML を貼り付けて運用する手順です。公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）を使うため、NAS 上でのビルドは不要です。
+
+> [!IMPORTANT]
+> **統合版 `docker-compose.yml` をそのまま貼る場合の注意点**:
+> リポジトリの [`docker-compose.yml`](../docker-compose.yml) は全サービスが `profiles:` で制御されているため、環境変数（または `.env`）に **`COMPOSE_PROFILES=vaapi`** を設定せずに起動すると `no service selected` エラーになります。
+
+NAS の Docker GUI が `profiles:` に対応していない場合や、最小構成でシンプルに貼り付けたい場合は、以下の単一サービス YAML をそのまま使用できます（Intel / AMD GPU 搭載 NAS 向け）：
+
+```yaml
+services:
+  tesroid:
+    image: ghcr.io/ranasgenoa/tesroid:latest
+    platform: linux/amd64
+    container_name: tesroid
+    init: true
+    shm_size: "1g"
+    restart: unless-stopped
+    ports:
+      - "9001:8080"
+    devices:
+      - "/dev/dri:/dev/dri"
+    volumes:
+      - tesroid-data:/data
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      DISPLAY: ":99"
+      LOCALE: "ja-JP"
+      TZ: "Asia/Tokyo"
+      ENCODER_MODE: "auto"
+      TUNNEL_TOKEN: "" # Cloudflare Tunnel を使う場合は eyJh... を設定
+      ALLOW_FILE_URL: "false"
+      TINI_KILL_PROCESS_GROUP: "1"
+
+volumes:
+  tesroid-data:
+```
+
+> [!TIP]
+> - UGREEN NAS（N100）や QNAP（J4125）では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI（`iHD`）が自動選択されます。
+> - 自前のリバースプロキシ（Caddy / Nginx）と同じ NAS 上で動かして TeslaMate 等の既存コンテナとネットワーク分離したい場合は、[docs/NETWORK.md のセキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) も参照してください。
+
+### 3-2. TrueNAS SCALE Custom App（ローカルビルド）でのデプロイ
+
+TrueNAS SCALE の Custom App としてホスト上でビルドして運用する場合の手順です。
+
+#### 1. イメージのローカルビルド
 SSH 等で NAS ホスト上でイメージをビルドします（Google Chrome の再配布規約により、ホスト上で直接ビルドします）：
 ```bash
 git clone https://github.com/RanasGenoa/Tesroid.git /opt/tesroid
@@ -74,13 +120,31 @@ cd /opt/tesroid
 docker build -t tesroid-tesroid:latest .
 ```
 
-### 2. TrueNAS SCALE WebUI での Custom App 登録例
+#### 2. TrueNAS SCALE WebUI での Custom App 登録例
 1. TrueNAS WebUI ➔ **Apps** ➔ **Discover Apps** ➔ **Custom App** を選択。
 2. **Application Name**: `tesroid`
 3. **Image Repository**: `tesroid-tesroid` / **Tag**: `latest`
 4. **Port Forwarding**: Host Port `9001` ➔ Container Port `8080` (TCP)
 5. **Storage (Host Path Volume)**: ホスト上の任意のデータセットパス（例: `/mnt/<POOL>/tesroid-data`）➔ Container Path `/data`
 6. **GPU Passthrough**: `/dev/dri` デバイスパススルーを有効化。
+
+### 3-3. ローカルメディア再生（`ALLOW_FILE_URL=true`）の安全な設定例
+
+NAS やホストに保存したローカル動画（`.mp4` 等）や自作の連続再生用 HTML プレイヤーを Tesroid のお気に入り・アドレスバーから `file://` スキームで開くためのオプトイン機能です（既定はセキュリティ保護のため `false`）。
+
+1. **環境変数と読み取り専用マウントを設定**:
+   `.env` に `ALLOW_FILE_URL=true` を設定し、`docker-compose.yml`（または `docker-compose.override.yml`）の `volumes:` に **再生用フォルダだけを読み取り専用（`:ro`）で追加** します：
+   ```yaml
+   volumes:
+     - tesroid-data:/data
+     - /mnt/media/videos:/media/videos:ro
+   ```
+2. **Tesroid の設定画面（ブラウザタブ）から URL を登録**:
+   `ALLOW_FILE_URL=true` で起動すると、直接 URL 移動欄およびお気に入り登録欄でコンテナ内パス（`file` スキームで `/media/videos/player.html` 等）を受け付けるようになります。
+
+> [!CAUTION]
+> - **最小権限マウントを徹底してください**: ルート（`/`）や他のサービスの設定ディレクトリ・個人フォルダなど不要な範囲をマウントしないでください。マウント対象は再生専用フォルダのみ・`:ro`（読み取り専用）に限定することを強く推奨します。
+> - **自作 HTML で JavaScript（`fetch` 等）を使う場合**: ブラウザの仕様上、`file://` スキームでは CORS 制限により一部スクリプトが動作しない場合があります。高度な HTML プレイヤーを動かす場合は、LAN 内に軽量な Nginx コンテナ等を立てて HTTP で配信し、Tesroid からそのローカル URL を開く構成をおすすめします。
 
 ---
 
@@ -224,6 +288,10 @@ docker exec tesroid ffmpeg -hide_banner -loglevel error \
 - `Driver does not support the required nvenc API version`: ホスト側の NVIDIA ドライバを最新版へ更新してください。
 - `Cannot load libnvidia-encode.so.1`: `.env` で `COMPOSE_PROFILES=nvidia`（`NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`）が有効になっているか確認してください。
 - `No capable devices found`: GT 1030 等の NVENC 非搭載 GPU です（`ENCODER_MODE=auto` で `libx264` へ自動フォールバックするか、`COMPOSE_PROFILES=cpu` を使用してください）。
+- **設定画面では `NVENC` と表示されるのに映像が黒画面になる場合**（Windows Docker Desktop + eGPU 環境等で報告例あり）:
+  1. `docker compose logs --tail 100` および `/api/health` で FFmpeg のエラー出力やフォールバック履歴を確認します。
+  2. 旧構成（`docker-compose.windows.yml` 等）から移行した場合は、旧コンテナや `LIBVA_DRIVER_NAME=d3d12` 等の設定が `.env` に残っていないか確認し、`docker compose up -d --remove-orphans` でクリーンに再作成してください。
+  3. すぐに視聴を再開したい場合は、`.env` を `COMPOSE_PROFILES=cpu`（または `ENCODER_MODE=software`）へ切り替えて `docker compose up -d --remove-orphans` を実行すると `libx264` で回避できます。解決しない場合は GPU モデル名・ドライバ版・上記診断コマンドの出力を添えて GitHub Issue へご報告いただけると調査に大変助かります。
 
 > [!NOTE]
 > Windows Docker Desktop 環境では `COMPOSE_PROFILES=cpu`（NVIDIA GPU 搭載時は `nvidia`）が選択され、非 NVIDIA 環境では `/api/health` 上で `encoder.backend: "software"` となり `libx264` で正常動作します。

@@ -144,11 +144,23 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 | GPU / 環境 | プロファイル | 方式 / ドライバ | 状況 | 備考 |
 | :--- | :--- | :--- | :---: | :--- |
-| **Intel iGPU (Broadwell 以降)** | `vaapi` | `iHD` (VAAPI) | 動作確認済み | UHD 630 / 600 等で 1280x720@30/60fps 安定動作 |
-| **旧世代 Intel iGPU (Haswell 以前)** | `vaapi` | `i965` (VAAPI) | 動作確認済み | HD Graphics 4600 で確認。`vainfo` で自動選択 |
+| **Intel iGPU (Broadwell 以降)** | `vaapi` | `iHD` (VAAPI) | 動作確認済み | UHD 630 / 600（Celeron J4125）/ UHD 24EUs（Intel N100 / N150）等で 1280x720@30/60fps 安定動作 |
+| **旧世代 Intel iGPU (Haswell 以前)** | `vaapi` | `i965` (VAAPI) | 動作確認済み | Core i5-4590 (HD Graphics 4600 / Proxmox Ubuntu VM) で確認。`vainfo` で自動選択 |
 | **AMD Radeon (Linux)** | `vaapi` | `radeonsi` (VAAPI) | 動作確認済み | RX 9070 XT 等 (Ubuntu 24.04 Mesa 25.2.x) で検証済 |
-| **NVIDIA GPU (Linux / Windows WSL2)** | `nvidia` | `h264_nvenc` (NVENC) | 実装済み（未検証） | 失敗時は `ENCODER_MODE=auto` で `libx264` へ自動降格 |
-| **Windows (非 NVIDIA) / VPS / GPU なし** | `cpu` | `libx264` (Software) | 動作確認済み | Windows + RX 9070 XT 実機等で 30fps 動作確認。VPS は 2〜4 vCPU 推奨 |
+| **NVIDIA GPU (Linux / Windows WSL2)** | `nvidia` | `h264_nvenc` (NVENC) | 実装済み（v2.x 検証中） | v0.x で RTX 4060 Laptop 動作確認済。v2.x では一部環境（eGPU 等）で黒画面報告あり。不可時は `libx264` へ自動降格（`cpu` へ切替可） |
+| **Windows (非 NVIDIA) / VPS / GPU なし** | `cpu` | `libx264` (Software) | 動作確認済み | Windows 11 Docker Desktop（Ryzen 7 5800X + RX 9070 XT / RTX 4060 Laptop 等）で 30fps 実用動作。VPS は 2〜4 vCPU 推奨 |
+
+#### コミュニティ動作確認済み環境（実機報告）
+
+フォーラムや Issue で動作報告をいただいた代表的な環境です（いずれも `x86_64`）：
+
+| 環境・機種 | CPU / GPU | OS / Docker 環境 | エンコーダ | 備考 |
+| :--- | :--- | :--- | :--- | :--- |
+| **UGREEN NASync DXP2800** | Intel N100 / UHD Graphics 24EUs (RAM 8GB) | Debian 12 / UGREEN Docker | VAAPI (`iHD`) | 1280x720@30fps リアルタイム動作（MCU3 で快適） |
+| **QNAP TS-453D** | Intel Celeron J4125 / UHD Graphics 600 (RAM 16GB) | QTS / Container Station | VAAPI (`iHD`) | Model Y (Juniper) 前席・後席モニター動作確認 |
+| **省電力ミニ PC** | Intel N150 (RAM 16GB) | Debian（Home Assistant 兼用） | VAAPI (`iHD`) | 導入・動画再生動作確認 |
+| **自作 / 仮想化ホスト** | Core i5-4590 / HD Graphics 4600 (Haswell) | Proxmox + Ubuntu VM | VAAPI (`i965`) | GPU パススルーで H.264 HW エンコード確認 |
+| **Windows 11 PC / ノート** | Ryzen 7 5800X / Ryzen 7 7735HS / DeskMini B760 等 | Windows 11 Docker Desktop (WSL2) | `libx264` (`cpu`) | ソフトウェアエンコードで 30fps 実用動作 |
 
 #### NVIDIA GPU を使用する場合の事前準備
 
@@ -169,7 +181,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
   nvidia-smi -L
   docker run --rm --gpus all ubuntu:24.04 nvidia-smi
   ```
-  具体的な準備手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-1-docker-gpu-環境を確認する)、コンテナ内の NVENC 診断は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-vaapi-エンコーダバックエンドの動作診断) を参照してください。
+  具体的な準備手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-1-docker-gpu-環境を確認する)、コンテナ内の NVENC 診断および黒画面時の切り分けは [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-vaapi-エンコーダバックエンドの動作診断) を参照してください。
 
 > [!NOTE]
 > Windows PC はスリープや Windows Update で接続が途切れやすいため、24 時間常時稼働には Linux / NAS を推奨します。
@@ -181,20 +193,22 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）と **Cloudflare Tunnel（`TUNNEL_TOKEN`）** を使うことで、**ビルド不要・ポート開放不要・SSL 証明書の手動取得なし** で最短構築できます（初回起動時にコンテナが Google Chrome を自動取得します）。
 
 > [!TIP]
-> Cloudflare の登録〜独自ドメイン取得〜`TUNNEL_TOKEN` 発行〜起動までを一通り行う場合は、**[かんたん導入ガイド (docs/QUICKSTART.md)](docs/QUICKSTART.md)** をご覧ください。
+> Cloudflare の登録〜独自ドメイン取得（または完全無料で試せる Quick Tunnel）〜起動までを一通り行う場合は、**[かんたん導入ガイド (docs/QUICKSTART.md)](docs/QUICKSTART.md)** をご覧ください。`git` をインストールしていない環境でも `curl` で必要ファイルだけ取得して始められます。
 
 - **方法 A: 自動判定スクリプト（おすすめ・GPU を意識せず 1 コマンド導入）**
-  リポジトリルート（[`docker-compose.yml`](docker-compose.yml) のあるフォルダ）で以下を実行すると、GPU を自動判定して `.env`（`COMPOSE_PROFILES` / `ENCODER_MODE=auto`）を生成・起動します（詳細な手順は [docs/QUICKSTART.md](docs/QUICKSTART.md)）：
+  [`docker-compose.yml`](docker-compose.yml) を配置したフォルダで以下を実行すると、GPU を自動判定して `.env`（`COMPOSE_PROFILES` / `ENCODER_MODE=auto`）を生成・起動します（`git` 不要の取得コマンドを含む詳細手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-6-docker-compose-で-tesroid-を起動する)）：
   - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`（[`scripts/install.ps1`](scripts/install.ps1)）
   - **Linux (Ubuntu / Debian 等)**: `bash scripts/install.sh`（[`scripts/install.sh`](scripts/install.sh)）
 - **方法 B: 手動で `.env` を書いて起動する場合**
-  [`docker-compose.yml`](docker-compose.yml) と [`.env.example`](.env.example) を取得し、`.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）と `TUNNEL_TOKEN` を設定して `docker compose up -d` を実行します。
+  [`docker-compose.yml`](docker-compose.yml) を取得し、`.env` に `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）と `TUNNEL_TOKEN` を設定して `docker compose up -d` を実行します。
+- **NAS の Docker GUI（UGREEN NAS / QNAP Container Station / Portainer 等）の場合**
+  GUI に Compose YAML を貼り付けて運用する場合は、環境変数に `COMPOSE_PROFILES=vaapi` を指定するか、[docs/DEPLOYMENT.md の NAS GUI 向け手順](docs/DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) の最小 YAML 例をご利用ください。
 
 ### 高度なセットアップ（ローカルビルド・自前リバースプロキシ・NAS 運用向け）
 
-ソースコードからのローカルイメージビルド、TrueNAS SCALE 等の NAS 環境での構築、Caddy / Nginx / DuckDNS / VPS を用いた公開構成については、以下の詳細ガイドを参照してください：
-- **デプロイ・ローカルビルド・保守・トラブルシューティング**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **外部公開・リバースプロキシ（Caddy / Nginx / VPS）構成**: [docs/NETWORK.md](docs/NETWORK.md)
+ソースコードからのローカルイメージビルド、NAS 環境（UGREEN / QNAP / TrueNAS SCALE）での構築、ローカルメディア再生（`ALLOW_FILE_URL`）、Caddy / Nginx / DuckDNS / VPS を用いた公開構成については、以下の詳細ガイドを参照してください：
+- **デプロイ・NAS GUI / TrueNAS・ローカルメディア・トラブルシューティング**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **外部公開・リバースプロキシ（Caddy / Nginx / DDNS 分離構成 / Quick Tunnel）**: [docs/NETWORK.md](docs/NETWORK.md)
 
 > [!IMPORTANT]
 > 本リポジトリの `Dockerfile` からビルドした Google Chrome 同梱イメージは、Google Chrome の利用規約に基づきパブリックレジストリへ再配布しないでください。配布済みの `ghcr.io/ranasgenoa/tesroid:latest` は Chrome 非同梱のベースイメージであり、ユーザー環境での初回起動時に公式パッケージを取得します。

@@ -3,7 +3,8 @@
 **ビルド不要・ルーターのポート開放不要**で、Tesroid を Linux サーバーまたは Windows PC（Docker Desktop for Windows）に起動し、テスラ車載ブラウザから HTTPS で接続できる状態までセットアップする手順です。
 
 > [!TIP]
-> 自前のリバースプロキシ（Caddy / Nginx）、DuckDNS、NAS（TrueNAS SCALE 等）、またはソースからのローカルビルドを使いたい場合は、[docs/DEPLOYMENT.md](DEPLOYMENT.md) / [docs/NETWORK.md](NETWORK.md) をご覧ください。
+> - **UGREEN NAS / QNAP（Container Station）/ Portainer 等の NAS Docker GUI** で Compose YAML を貼り付けて構築したい場合は、[docs/DEPLOYMENT.md の NAS GUI 手順](DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) をご覧ください。
+> - 自前のリバースプロキシ（Caddy / Nginx）、無料 DDNS（DuckDNS 等）、またはソースからのローカルビルドを使いたい場合は、[docs/DEPLOYMENT.md](DEPLOYMENT.md) / [docs/NETWORK.md](NETWORK.md) をご覧ください。
 
 ---
 
@@ -11,10 +12,10 @@
 
 1. **サーバー PC（Linux または Windows PC、`x86_64` 専用）**
    - Linux (`Ubuntu / Debian` 等) または Windows 10 / 11（**Docker Desktop for Windows** / WSL2 バックエンド有効・別途 WSL2 ディストリビューション導入不要）。ARM 機（Raspberry Pi 等）は非対応。
-   - メモリ 2 GB 以上推奨、Docker Engine 24.0+ / Docker Compose v2.0+ をあらかじめ導入してください。
-2. **Cloudflare アカウント（無料）と独自ドメイン**
-   - DuckDNS などの無料 DDNS は Cloudflare Tunnel で使えないため、独自ドメインを 1 つ用意します（Cloudflare 上で年 \$4〜\$5 前後から購入できます）。
-   - ドメイン購入用の支払い方法（クレジットカード等）をご用意ください。
+   - メモリ 2 GB 以上推奨、Docker Engine 24.0+ / Docker Compose v2.0+ をあらかじめ導入してください（**`git` のインストールは不要** です）。
+2. **Cloudflare アカウント（無料）と独自ドメイン（固定 URL で日常運用する場合）**
+   - DuckDNS などの無料 DDNS は Cloudflare Tunnel で使えないため、固定 URL で運用する場合は独自ドメインを 1 つ用意します（Cloudflare 上で年 \$4〜\$5 前後から購入できます）。
+   - **まず完全無料で試したい場合（ドメイン購入なし・アカウント登録不要）**: Step 2〜5 をスキップし、`TUNNEL_TOKEN` を空欄のまま Step 6 で起動したあと、[Cloudflare Quick Tunnels（`*.trycloudflare.com`）](NETWORK.md#補足ドメイン購入前の動作確認や完全無料運用quick-tunnels-trycloudflarecom) で一時的な HTTPS URL を発行して動作確認することもできます（起動ごとに URL が変わるため、常用には独自ドメイン推奨）。
 
 ---
 
@@ -119,31 +120,28 @@
 
 Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境（Linux / Windows / NVIDIA / CPU）に対応しています。
 
+> [!TIP]
+> **`git` をインストールしていない環境の場合**: GitHub リポジトリ画面の右上 **「Code」➔「Download ZIP」** でアーカイブをダウンロードして任意のフォルダに展開するか、[`docker-compose.yml`](../docker-compose.yml) と該当 OS のスクリプト（[`scripts/install.ps1`](../scripts/install.ps1) または [`scripts/install.sh`](../scripts/install.sh)）を同じフォルダに保存して実行すれば `git` なしで導入できます。
+
 ### 方法 A: ワンショット導入スクリプトを使う場合（推奨）
 
-リポジトリを取得し、OS に合わせたスクリプトを実行すると、GPU を自動判定して `.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定し、コンテナを起動します。
+展開したフォルダ（または `git clone` したリポジトリ直下）で OS に合わせたスクリプトを実行すると、GPU を自動判定して `.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定し、コンテナを起動します。
 
 - **Windows（Docker Desktop / PowerShell）**:
   ```powershell
-  git clone https://github.com/RanasGenoa/Tesroid.git
-  cd Tesroid
+  # 展開した Tesroid フォルダ（docker-compose.yml がある場所）へ移動して実行
   powershell -ExecutionPolicy Bypass -File scripts\install.ps1
   ```
 - **Linux（Ubuntu / Debian 等）**:
   ```bash
-  git clone https://github.com/RanasGenoa/Tesroid.git
-  cd Tesroid
+  # 展開した Tesroid フォルダ（docker-compose.yml がある場所）へ移動して実行
   bash scripts/install.sh
   ```
 
 ### 方法 B: 手動で `.env` を作成して起動する場合
 
-1. リポジトリを取得（または [`docker-compose.yml`](../docker-compose.yml) と [`.env.example`](../.env.example) を同じフォルダに配置）します：
-   ```bash
-   git clone https://github.com/RanasGenoa/Tesroid.git
-   cd Tesroid
-   ```
-2. `.env.example` を `.env` にコピーし、環境に合わせて **`COMPOSE_PROFILES`** と Step 4 でコピーした **`TUNNEL_TOKEN`** を設定します：
+1. 展開した Tesroid フォルダへ移動します（[`docker-compose.yml`](../docker-compose.yml) だけ保存した空フォルダでも動作します）。
+2. 同じフォルダに `.env` を作成し、環境に合わせて **`COMPOSE_PROFILES`** と Step 4 でコピーした **`TUNNEL_TOKEN`** を設定します（Quick Tunnel で試す場合は `TUNNEL_TOKEN=` のまま空欄）：
    - **`vaapi`**: Linux（Intel / AMD GPU）
    - **`nvidia`**: Linux（NVIDIA Container Toolkit 導入済み）/ Windows（Docker Desktop + NVIDIA GPU）
    - **`cpu`**: Windows（非 NVIDIA）/ GPU なし VPS
