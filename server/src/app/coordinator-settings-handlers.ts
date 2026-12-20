@@ -27,6 +27,7 @@ export interface SettingsHandlersDeps {
   readonly power: PowerControllerPort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
+  readonly allowFileUrl?: boolean;
   /** maxSize 変更時の即時再アライン（ResizeController へ委譲、裁定 4）。寸法再構成を実行した場合 true。 */
   realignToMaxSize(maxSize: number): Promise<boolean>;
 }
@@ -83,7 +84,9 @@ export class SettingsHandlers {
   async updateSettings(patch: SettingsUpdateInput): Promise<PublicAppSettings> {
     const prev = this.deps.settings.getCurrent();
     const backend = this.deps.encoder.getActiveBackend();
-    const validation = validateSettingsUpdate(patch, backend);
+    const validation = validateSettingsUpdate(patch, backend, {
+      allowFileUrl: this.deps.allowFileUrl === true,
+    });
     if (!validation.ok) {
       if (validation.code === "DUPLICATE_FAVORITE_URL") {
         throw new SettingsDomainError("DUPLICATE_FAVORITE_URL", validation.message, 400);

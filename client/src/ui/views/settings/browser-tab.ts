@@ -1,4 +1,8 @@
-import { DEFAULT_FAVORITES, DEFAULT_USER_AGENT_SETTINGS, isAllowedHttpUrl } from "@tesroid/shared";
+import {
+  DEFAULT_FAVORITES,
+  DEFAULT_USER_AGENT_SETTINGS,
+  isAllowedNavigationUrl,
+} from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
@@ -99,6 +103,7 @@ export function renderBrowserTab(
   const favorites = state.settings?.favorites ?? [];
   const uaSettings = state.settings?.userAgent ?? DEFAULT_USER_AGENT_SETTINGS;
   const isStandby = state.role === "SECONDARY_STANDBY";
+  const allowFileUrl = state.systemStatus?.allowFileUrl === true;
 
   if (tab.error !== null) {
     root.appendChild(
@@ -114,7 +119,9 @@ export function renderBrowserTab(
     className: "form-input form-input--compact",
     attrs: {
       type: "url",
-      placeholder: "任意 URL へ移動 (https://...)",
+      placeholder: allowFileUrl
+        ? "任意 URL へ移動 (https://... / file:///...)"
+        : "任意 URL へ移動 (https://...)",
       "data-testid": "settings-direct-url-input",
     },
   });
@@ -132,8 +139,10 @@ export function renderBrowserTab(
           "移動",
           () => {
             const trimmed = tab.directUrlDraft.trim();
-            if (!isAllowedHttpUrl(trimmed)) {
-              tab.error = "有効な http(s):// URL を入力してください";
+            if (!isAllowedNavigationUrl(trimmed, { allowFileUrl })) {
+              tab.error = allowFileUrl
+                ? "有効な http(s):// または file:/// URL を入力してください"
+                : "有効な http(s):// URL を入力してください";
               ctx.rerender();
               return;
             }
@@ -170,7 +179,7 @@ export function renderBrowserTab(
     className: "form-input form-input--compact",
     attrs: {
       type: "url",
-      placeholder: "https://...",
+      placeholder: allowFileUrl ? "https://... または file:///..." : "https://...",
       "data-testid": "settings-fav-add-url",
     },
   });

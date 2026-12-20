@@ -95,6 +95,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       power: deps.power,
       browser: deps.browser,
       encoder: deps.encoder,
+      allowFileUrl: deps.env.allowFileUrl,
       realignToMaxSize: (maxSize) => this.resize.realignToMaxSize(maxSize),
     });
     this.ws = new WsHandlers({
@@ -149,6 +150,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       isLocked: lockout.isLocked,
       remainingAttempts: lockout.remainingAttempts,
       locale: this.deps.env.locale,
+      allowFileUrl: this.deps.env.allowFileUrl,
       legacyDataDetected: legacy.legacyDataDetected,
       legacyPinRequired: legacy.legacyPinRequired,
     };

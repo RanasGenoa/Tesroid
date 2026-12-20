@@ -1,4 +1,9 @@
-import { BUFFER_HOLD_CONSTANTS, DEFAULT_STREAM_SETTINGS, isAllowedHttpUrl } from "@tesroid/shared";
+import {
+  BUFFER_HOLD_CONSTANTS,
+  DEFAULT_STREAM_SETTINGS,
+  isAllowedNavigationUrl,
+  type NavigationUrlOptions,
+} from "@tesroid/shared";
 import type { WsConnectionStatus } from "../transport/ports.js";
 import {
   type HudUiState,
@@ -195,15 +200,34 @@ export function formatBitrateLabel(bps: number): string {
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1
-export function buildYouTubeSearchUrl(rawInput: string): string | null {
+export function buildYouTubeSearchUrl(
+  rawInput: string,
+  options?: NavigationUrlOptions,
+): string | null {
   const trimmed = rawInput.trim();
   if (trimmed.length === 0) {
     return null;
   }
-  if (isAllowedHttpUrl(trimmed)) {
+  if (isAllowedNavigationUrl(trimmed, options)) {
     return trimmed;
   }
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(trimmed)}`;
+}
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.1
+export function formatFavoriteHostLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.length > 0) {
+      return parsed.hostname;
+    }
+    if (parsed.protocol === "file:") {
+      return parsed.pathname.length > 0 ? parsed.pathname : url;
+    }
+    return url;
+  } catch {
+    return url;
+  }
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1

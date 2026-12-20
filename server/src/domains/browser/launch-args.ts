@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, DEFAULT_TIMEZONE, isAllowedHttpUrl } from "@tesroid/shared";
+import { DEFAULT_LOCALE, DEFAULT_TIMEZONE, isAllowedNavigationUrl } from "@tesroid/shared";
 import type { BrowserLaunchConfig } from "./ports.js";
 
 export interface ChromePreferencesPatch {
@@ -70,8 +70,13 @@ function getNestedRecord(parent: Record<string, unknown>, key: string): Record<s
 
 // Spec: docs/specs/06-browser-input-cdp.md#2.1
 export function buildChromeLaunchArgs(config: BrowserLaunchConfig): readonly string[] {
-  if (!isAllowedHttpUrl(config.initialUrl)) {
-    throw new Error("Initial URL must use http or https scheme");
+  const allowFileUrl = config.allowFileUrl === true;
+  if (!isAllowedNavigationUrl(config.initialUrl, { allowFileUrl })) {
+    throw new Error(
+      allowFileUrl
+        ? "Initial URL must use http, https, or local file scheme"
+        : "Initial URL must use http or https scheme",
+    );
   }
 
   const locale = config.locale.trim() || DEFAULT_LOCALE;

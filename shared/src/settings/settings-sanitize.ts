@@ -6,7 +6,7 @@ import {
   DEFAULT_TIMEZONE,
   STREAM_BOUNDS,
 } from "./constants.js";
-import { validateFavorites } from "./favorites.js";
+import { type NavigationUrlOptions, validateFavorites } from "./favorites.js";
 import type {
   AppSettings,
   ClientProfileName,
@@ -155,7 +155,7 @@ function sanitizeStreamSettings(rawStream: unknown): StreamSettings {
 }
 
 // Spec: docs/specs/01-auth-security.md#4
-export function sanitizeStoredSettings(raw: unknown): AppSettings {
+export function sanitizeStoredSettings(raw: unknown, options?: NavigationUrlOptions): AppSettings {
   if (!isRecord(raw)) {
     return {
       isSetupCompleted: DEFAULT_APP_SETTINGS.isSetupCompleted,
@@ -174,7 +174,7 @@ export function sanitizeStoredSettings(raw: unknown): AppSettings {
       ? raw.timezone
       : DEFAULT_TIMEZONE;
   const stream = sanitizeStreamSettings(raw.stream);
-  const favoritesValidation = validateFavorites(raw.favorites);
+  const favoritesValidation = validateFavorites(raw.favorites, options);
   const rawFavorites = favoritesValidation.ok
     ? favoritesValidation.value
     : DEFAULT_FAVORITES.map((item) => ({ ...item }));

@@ -1,4 +1,4 @@
-import type { AppState } from "../../state/index.js";
+import { type AppState, formatFavoriteHostLabel } from "../../state/index.js";
 import { el, touchButton } from "../dom.js";
 import { escapeHtml } from "../escape.js";
 import { showToast } from "../toast-view.js";
@@ -84,7 +84,7 @@ export function buildFavoritesDrawer(k: HudBarKernel, doc: Document, state: AppS
       },
     );
     const safeTitle = escapeHtml(fav.title);
-    const safeHost = escapeHtml(hostOf(fav.url));
+    const safeHost = escapeHtml(formatFavoriteHostLabel(fav.url));
     btn.innerHTML = fav.isHome
       ? `<span class="hud-favorite-item-main"><span class="hud-favorite-title">${safeTitle}</span><span class="hud-favorite-home-badge">ホーム</span></span><span class="hud-favorite-host">${safeHost}</span>`
       : `<span class="hud-favorite-item-main"><span class="hud-favorite-title">${safeTitle}</span></span><span class="hud-favorite-host">${safeHost}</span>`;
@@ -93,12 +93,4 @@ export function buildFavoritesDrawer(k: HudBarKernel, doc: Document, state: AppS
   drawer.appendChild(list);
 
   return drawer;
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
 }

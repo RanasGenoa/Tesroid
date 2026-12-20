@@ -4,6 +4,7 @@ import {
   DEFAULT_FAVORITES,
   DEFAULT_USER_AGENT_SETTINGS,
   reconcileUserAgentReferences,
+  resolveEffectiveUserAgent,
   sanitizeStoredSettings,
   validateUserAgentSettingsUpdate,
 } from "../src/index.js";
@@ -78,5 +79,29 @@ describe("user-agent presets", () => {
     expect(reconciled.userAgent.globalPresetId).toBe("default");
     expect(reconciled.favorites[0]?.userAgentPresetId).toBeNull();
     expect(reconciled.favorites[1]?.userAgentPresetId).toBe("windows");
+  });
+
+  it("falls back safely to globalPresetId or default for file:// URLs without host matching errors", () => {
+    const withGlobalWindows = resolveEffectiveUserAgent("file:///media/player.html", {
+      userAgent: { globalPresetId: "windows", customPresets: [] },
+      favorites: [
+        {
+          id: "nas",
+          title: "NAS",
+          url: "file:///media/player.html",
+          isHome: true,
+          userAgentPresetId: "android",
+        },
+      ],
+    });
+    expect(withGlobalWindows.presetId).toBe("windows");
+    expect(withGlobalWindows.source).toBe("global");
+
+    const withDefault = resolveEffectiveUserAgent("file:///media/player.html", {
+      userAgent: DEFAULT_USER_AGENT_SETTINGS,
+      favorites: DEFAULT_FAVORITES,
+    });
+    expect(withDefault.presetId).toBe("default");
+    expect(withDefault.isDefault).toBe(true);
   });
 });

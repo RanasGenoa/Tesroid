@@ -233,7 +233,8 @@ export class HudBarView {
     const url = latest.hud.currentUrl ?? "";
     const title = latest.hud.currentTitle?.trim() || url;
     const id = `fav-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const result = addFavorite(favorites, { id, title, url });
+    const allowFileUrl = latest.systemStatus?.allowFileUrl === true;
+    const result = addFavorite(favorites, { id, title, url }, { allowFileUrl });
     if (!result.ok) {
       this.favoriteError = result.message;
       this.toast(result.message, "error");

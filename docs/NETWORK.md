@@ -4,7 +4,7 @@
 
 > [!TIP]
 > **初めて導入される方へ（かんたんセットアップ）**:
-> Cloudflare アカウント登録から安価なドメイン購入、Tunnel 作成、`docker-compose.prebuilt.yml` を使った起動までを一通り行う場合は、初心者向けに整理された **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
+> Cloudflare アカウント登録から安価なドメイン購入、Tunnel 作成、`docker-compose.yml` を使った起動までを一通り行う場合は、初心者向けに整理された **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
 
 ---
 
@@ -75,33 +75,38 @@
 1. Cloudflare ダッシュボードで独自ドメインを用意（購入または移譲）し、[Zero Trust ダッシュボード](https://one.dash.cloudflare.com/) の **Networks** ➔ **Tunnels** ➔ **Create a tunnel** からトンネルを作成します。
 2. コネクタインストール画面に表示される **`eyJh...` で始まるトークン文字列のみ** をコピーし、`.env` の `TUNNEL_TOKEN` に設定します（秘密情報のため `.env` は `chmod 600` で保護し、リポジトリやスクリーンショットに含めないでください）。
 3. トンネルの **Public Hostname（ルート）** で公開ドメイン（サブドメイン空欄ならルートドメイン）を設定し、Service に `HTTP` / `localhost:8080` を指定します。
-4. `docker compose -f docker-compose.prebuilt.yml up -d` で起動すると内蔵 `cloudflared` が接続され、トンネル一覧のステータスが「非アクティブ（Inactive）」から **「正常（HEALTHY）」** に変わります。詳しくは [docs/QUICKSTART.md](QUICKSTART.md) を参照してください。
+4. `docker compose up -d` で起動すると内蔵 `cloudflared` が接続され、トンネル一覧のステータスが「非アクティブ（Inactive）」から **「正常（HEALTHY）」** に変わります。詳しくは [docs/QUICKSTART.md](QUICKSTART.md) を参照してください。
 
-#### （補足）ドメイン購入前の動作確認：Quick Tunnels (`trycloudflare.com`)
+#### （補足）ドメイン購入前の動作確認や完全無料運用：Quick Tunnels (`trycloudflare.com`)
 
-独自ドメインを取得する前に、まずテスラ車載ブラウザからの HTTPS / WSS 接続とストリーミング動作だけを確認したい場合は、アカウント登録やドメイン不要の **Cloudflare Quick Tunnels**（`*.trycloudflare.com`）による一時検証が可能です。
+独自ドメインを取得する前に動作確認したい場合や、常時稼働 PC を持たず「使うときだけ PC を起動して完全無料で利用したい」場合は、アカウント登録・ドメイン不要の **Cloudflare Quick Tunnels**（`*.trycloudflare.com`）を利用できます。
 
-Tesroid コンテナが起動している状態で以下のコマンドを実行すると、コンソールに一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
+`.env` の `TUNNEL_TOKEN` を空欄のまま Tesroid コンテナを起動した状態で以下のコマンドを実行すると、実行中のターミナル出力（`Your quick Tunnel has been created!` の枠内）に一時的な HTTPS 公開 URL（`https://xxxx-xxxx.trycloudflare.com`）が表示されます：
 
 ```bash
-docker compose exec tesroid cloudflared tunnel --no-autoupdate --url http://localhost:8080
+docker exec tesroid cloudflared tunnel --no-autoupdate --url http://localhost:8080
 ```
 
+表示された URL をそのままテスラ車載ブラウザで開いて接続してください。
+
 > [!NOTE]
-> Quick Tunnels はコマンドを終了（`Ctrl+C`）または再起動するたびに URL が変わり、稼働保証（SLA）もないため **一時的な動作確認専用** です。日常運用には上記の `TUNNEL_TOKEN`（独自ドメイン）構成、またはパターン B を使用してください。
+> - Quick Tunnels はコマンドを終了（`Ctrl+C`）または PC・コンテナを再起動すると URL が無効になり、次回実行時に別の URL が再発行されます。使うたびにターミナル出力で新しい URL を確認して車載ブラウザへ入力する必要があります。
+> - 稼働保証（SLA）がないため、固定 URL で快適に日常運用したい場合は上記の `TUNNEL_TOKEN`（独自ドメイン）構成、またはパターン B を推奨します。
 
 <details>
 <summary>（参考）別コンテナで cloudflared を起動する構成（ローカルビルド版等で分離したい場合）</summary>
 
-`cloudflared` を Tesroid コンテナと分離してサイドカー起動する場合は、`docker-compose.yml` に以下を追加します。
+`cloudflared` を Tesroid コンテナと分離してサイドカー起動する場合は、`docker-compose.yml` の `x-tesroid-base` の `ports` をローカル限定に変更し、以下の `cloudflared` サービスを追加します（`container_name: tesroid` が設定されているため、有効化したプロファイル `tesroid-vaapi` / `tesroid-nvidia` / `tesroid-cpu` のいずれでも同一ネットワーク内から `http://tesroid:8080` で到達できます）。
 Public Hostname の **URL** には、同一 Docker Compose ネットワーク内の **`http://tesroid:8080` を第一推奨** として指定してください（`http://host.docker.internal:9001` を使用する場合は、Linux 環境の Docker では `cloudflared` サービス側に `extra_hosts: ["host.docker.internal:host-gateway"]` の指定が必要になる場合があります）。
 
 ```yaml
+x-tesroid-base: &tesroid-base
+  # (既存の設定を維持し、ports のみローカルホスト限定へ変更)
+  ports:
+    - "127.0.0.1:${TESROID_PORT:-9001}:${PORT:-8080}"
+
 services:
-  tesroid:
-    # (既存の tesroid サービス定義)
-    ports:
-      - "127.0.0.1:9001:8080" # ローカルホストからのみアクセス許可
+  # (既存の tesroid-cpu / tesroid-vaapi / tesroid-nvidia 定義)
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -140,6 +145,18 @@ tesroid.your-domain.com {
     }
 }
 ```
+
+##### セキュリティ分離構成の例（DDNS + 専用 Caddy + 専用 Docker ネットワーク）
+
+同じ NAS 上で TeslaMate や DriveLens などの他サービスを動かしており、外部公開ポートから既存コンテナへ到達させたくない場合は、以下のように **Tesroid 専用の Docker ネットワークと専用 Caddy** で完全分離する構成が有効です：
+
+```text
+[ Tesla Browser ] ──(443/HTTPS)──> [ ルーター (443のみ開放) ] ──> [ 専用 Caddy ] ──(専用 Docker ネットワーク)──> [ Tesroid (8080) ]
+                                                                                               ✕ (到達不可) [ TeslaMate 等 ]
+```
+
+- 無料 DDNS と組み合わせることで、外部サービスを通過せず完全無料で HTTPS 公開できます。
+- Tesroid 側の `ports:` を外し、専用 Caddy と同一の外部隔離ネットワーク（例: `tesroid-edge`）のみに参加させることで、万が一の侵入時も NAS 内の他コンテナへの横展開を防げます（Caddy 側の転送先は `reverse_proxy tesroid:8080`）。
 
 #### 3. Nginx による構成
 既存の Nginx サーバーがある場合は、以下の設定スニペットを `/etc/nginx/conf.d/tesroid.conf` に追加します。

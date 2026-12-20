@@ -1,6 +1,6 @@
 import type { EncoderBackend } from "../types/index.js";
 import { DEFAULT_TIMEZONE } from "./constants.js";
-import { validateFavorites } from "./favorites.js";
+import { type NavigationUrlOptions, validateFavorites } from "./favorites.js";
 import {
   isPresetCompatibleWithBackend,
   parseSetupClientProfile,
@@ -150,6 +150,7 @@ export function validateSetupRequest(
 export function validateSettingsUpdate(
   input: unknown,
   backend: EncoderBackend,
+  options?: NavigationUrlOptions,
 ): SettingsValidationResult<SettingsUpdateInput> {
   if (!isRecord(input)) {
     return {
@@ -210,7 +211,7 @@ export function validateSettingsUpdate(
   }
 
   if (input.favorites !== undefined) {
-    const favoritesResult = validateFavorites(input.favorites);
+    const favoritesResult = validateFavorites(input.favorites, options);
     if (!favoritesResult.ok) {
       return favoritesResult;
     }

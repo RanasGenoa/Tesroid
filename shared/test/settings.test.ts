@@ -13,6 +13,7 @@ import {
   HUD_BITRATE_FALLBACK_NEXT,
   HUD_BITRATE_STEPS,
   isAllowedHttpUrl,
+  isAllowedNavigationUrl,
   isPresetCompatibleWithBackend,
   isStrictYouTubeUrl,
   isValidPin,
@@ -472,5 +473,85 @@ describe("shared/settings (Spec 01, 05, 06, 07)", () => {
     });
     expect("pinHash" in publicView).toBe(false);
     expect(publicView.isSetupCompleted).toBe(true);
+  });
+
+  it("supports opt-in local file:// URLs across navigation validation, favorites, home resolution, settings update, and sanitization while keeping dangerous schemes rejected", () => {
+    const validFileUrl = "file:///media/player.html";
+    const localhostFileUrl = "file://localhost/media/video.mp4";
+    const disallowedInputs = [
+      "javascript:alert(1)",
+      "chrome://settings",
+      "data:text/html,<h1>x</h1>",
+      "about:blank",
+      "file://",
+      "file:player.html",
+      "file:/media/player.html",
+      "file://evil.example/share/video.mp4",
+      "file:///media/bad\nline.html",
+    ];
+
+    // Default (allowFileUrl omitted or false) rejects file:// everywhere
+    expect(isAllowedNavigationUrl(validFileUrl)).toBe(false);
+    expect(isAllowedNavigationUrl(validFileUrl, { allowFileUrl: false })).toBe(false);
+    expect(addFavorite(DEFAULT_FAVORITES, { id: "nas", title: "NAS", url: validFileUrl }).ok).toBe(
+      false,
+    );
+    expect(
+      validateFavorites([{ id: "nas", title: "NAS", url: validFileUrl, isHome: true }]).ok,
+    ).toBe(false);
+    expect(resolveHomeUrl([{ id: "nas", title: "NAS", url: validFileUrl, isHome: true }])).toBe(
+      DEFAULT_HOME_URL,
+    );
+    expect(
+      validateSettingsUpdate(
+        { favorites: [{ id: "nas", title: "NAS", url: validFileUrl, isHome: true }] },
+        "software",
+      ).ok,
+    ).toBe(false);
+    expect(
+      sanitizeStoredSettings({
+        favorites: [{ id: "nas", title: "NAS", url: validFileUrl, isHome: true }],
+      }).favorites,
+    ).toEqual(DEFAULT_FAVORITES);
+
+    // allowFileUrl: true accepts valid local file:// URLs and rejects duplicates & unsafe schemes
+    expect(isAllowedNavigationUrl(validFileUrl, { allowFileUrl: true })).toBe(true);
+    expect(isAllowedNavigationUrl(localhostFileUrl, { allowFileUrl: true })).toBe(true);
+    for (const bad of disallowedInputs) {
+      expect(isAllowedNavigationUrl(bad, { allowFileUrl: true })).toBe(false);
+      expect(
+        addFavorite(
+          DEFAULT_FAVORITES,
+          { id: "bad", title: "Bad", url: bad },
+          { allowFileUrl: true },
+        ).ok,
+      ).toBe(false);
+    }
+
+    const added = addFavorite(
+      DEFAULT_FAVORITES,
+      { id: "nas", title: "NAS", url: validFileUrl },
+      { allowFileUrl: true },
+    );
+    expect(added.ok).toBe(true);
+    if (added.ok) {
+      expect(
+        addFavorite(
+          added.value,
+          { id: "nas-dup", title: "NAS Dup", url: "file://localhost/media/player.html" },
+          { allowFileUrl: true },
+        ).ok,
+      ).toBe(false);
+    }
+
+    const favList = [{ id: "nas", title: "NAS", url: validFileUrl, isHome: true }] as const;
+    expect(validateFavorites(favList, { allowFileUrl: true }).ok).toBe(true);
+    expect(resolveHomeUrl(favList, { allowFileUrl: true })).toBe(validFileUrl);
+    expect(
+      validateSettingsUpdate({ favorites: favList }, "software", { allowFileUrl: true }).ok,
+    ).toBe(true);
+    expect(
+      sanitizeStoredSettings({ favorites: favList }, { allowFileUrl: true }).favorites,
+    ).toEqual(favList);
   });
 });

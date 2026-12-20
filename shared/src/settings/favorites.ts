@@ -1,9 +1,14 @@
 import { DEFAULT_HOME_URL, MAX_FAVORITES } from "./constants.js";
 import type { FavoriteItem, SettingsValidationResult } from "./schema.js";
 
+export interface NavigationUrlOptions {
+  readonly allowFileUrl?: boolean;
+}
+
 interface UrlLike {
   readonly protocol: string;
   readonly hostname: string;
+  readonly pathname: string;
   readonly href: string;
 }
 
@@ -23,6 +28,16 @@ function getUrlConstructor(): UrlCtor {
 
 const UrlConstructor = getUrlConstructor();
 
+function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseHttpUrl(url: string): UrlLike | null {
   if (typeof url !== "string" || url.length === 0 || url.trim() !== url) {
     return null;
@@ -41,6 +56,43 @@ function parseHttpUrl(url: string): UrlLike | null {
   }
 }
 
+function parseFileUrl(url: string): UrlLike | null {
+  if (
+    typeof url !== "string" ||
+    url.length === 0 ||
+    url.trim() !== url ||
+    hasControlCharacters(url) ||
+    !/^file:\/\/(?:localhost)?\//i.test(url)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new UrlConstructor(url);
+    if (
+      parsed.protocol === "file:" &&
+      parsed.hostname.length === 0 &&
+      parsed.pathname.length > 0 &&
+      parsed.pathname.startsWith("/")
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseNavigationUrl(url: string, options?: NavigationUrlOptions): UrlLike | null {
+  const httpUrl = parseHttpUrl(url);
+  if (httpUrl !== null) {
+    return httpUrl;
+  }
+  if (options?.allowFileUrl === true) {
+    return parseFileUrl(url);
+  }
+  return null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -48,6 +100,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // Spec: docs/specs/06-browser-input-cdp.md#2.1
 export function isAllowedHttpUrl(url: string): boolean {
   return parseHttpUrl(url) !== null;
+}
+
+// Spec: docs/specs/06-browser-input-cdp.md#2.1
+export function isAllowedNavigationUrl(url: string, options?: NavigationUrlOptions): boolean {
+  return parseNavigationUrl(url, options) !== null;
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.1
@@ -67,6 +124,7 @@ export function isStrictYouTubeUrl(url: string): boolean {
 // Spec: docs/specs/07-ui-hud-settings.md#2.3
 export function validateFavorites(
   favorites: unknown,
+  options?: NavigationUrlOptions,
 ): SettingsValidationResult<readonly FavoriteItem[]> {
   if (!Array.isArray(favorites)) {
     return {
@@ -134,12 +192,14 @@ export function validateFavorites(
       };
     }
     const trimmedUrl = entry.url.trim();
-    const parsedUrl = parseHttpUrl(trimmedUrl);
+    const parsedUrl = parseNavigationUrl(trimmedUrl, options);
     if (parsedUrl === null) {
       return {
         ok: false,
         code: "INVALID_URL_SCHEME",
-        message: `Favorite url at index ${index} must be a valid http/https URL`,
+        message: options?.allowFileUrl
+          ? `Favorite url at index ${index} must be a valid http/https/file URL`
+          : `Favorite url at index ${index} must be a valid http/https URL`,
         field: `favorites[${index}].url`,
       };
     }
@@ -210,6 +270,7 @@ export function validateFavorites(
 export function addFavorite(
   favorites: readonly FavoriteItem[],
   item: Omit<FavoriteItem, "isHome">,
+  options?: NavigationUrlOptions,
 ): SettingsValidationResult<readonly FavoriteItem[]> {
   if (favorites.length >= MAX_FAVORITES) {
     return {
@@ -245,18 +306,20 @@ export function addFavorite(
     };
   }
   const trimmedUrl = typeof item.url === "string" ? item.url.trim() : "";
-  const parsedUrl = parseHttpUrl(trimmedUrl);
+  const parsedUrl = parseNavigationUrl(trimmedUrl, options);
   if (parsedUrl === null) {
     return {
       ok: false,
       code: "INVALID_URL_SCHEME",
-      message: "Favorite url must be a valid http/https URL",
+      message: options?.allowFileUrl
+        ? "Favorite url must be a valid http/https/file URL"
+        : "Favorite url must be a valid http/https URL",
       field: "url",
     };
   }
 
   for (const existing of favorites) {
-    const parsedExisting = parseHttpUrl(existing.url.trim());
+    const parsedExisting = parseNavigationUrl(existing.url.trim(), options);
     if (parsedExisting !== null && parsedExisting.href === parsedUrl.href) {
       return {
         ok: false,
@@ -330,7 +393,10 @@ export function removeFavorite(
 }
 
 // Spec: docs/specs/06-browser-input-cdp.md#2.1
-export function resolveHomeUrl(favorites: readonly FavoriteItem[]): string {
-  const home = favorites.find((item) => item.isHome && isAllowedHttpUrl(item.url));
+export function resolveHomeUrl(
+  favorites: readonly FavoriteItem[],
+  options?: NavigationUrlOptions,
+): string {
+  const home = favorites.find((item) => item.isHome && isAllowedNavigationUrl(item.url, options));
   return home !== undefined ? home.url : DEFAULT_HOME_URL;
 }

@@ -7,7 +7,7 @@ import {
   encodeClientControlFrame,
   encodeResizeFrame,
   encodeTouchFrame,
-  isAllowedHttpUrl,
+  isAllowedNavigationUrl,
   type ResizeFrame,
   resolveHomeUrl,
   type SpecialKey,
@@ -195,10 +195,13 @@ export class WsFramesSlice {
       return;
     }
     const trimmed = url.trim();
-    if (!isAllowedHttpUrl(trimmed)) {
+    const allowFileUrl = this.ctx.getState().systemStatus?.allowFileUrl === true;
+    if (!isAllowedNavigationUrl(trimmed, { allowFileUrl })) {
       this.ctx.dispatch({
         type: "SET_ERROR_BANNER",
-        message: "有効な http(s):// URL を入力してください",
+        message: allowFileUrl
+          ? "有効な http(s):// または file:/// URL を入力してください"
+          : "有効な http(s):// URL を入力してください",
       });
       return;
     }
@@ -220,7 +223,10 @@ export class WsFramesSlice {
       return;
     }
     this.ctx.recordHudActivity();
-    const homeUrl = resolveHomeUrl(this.ctx.getState().settings?.favorites ?? DEFAULT_FAVORITES);
+    const allowFileUrl = this.ctx.getState().systemStatus?.allowFileUrl === true;
+    const homeUrl = resolveHomeUrl(this.ctx.getState().settings?.favorites ?? DEFAULT_FAVORITES, {
+      allowFileUrl,
+    });
     this.sendControl({ type: "NAVIGATE", url: homeUrl });
   }
   // Spec: docs/specs/07-ui-hud-settings.md#2.1
