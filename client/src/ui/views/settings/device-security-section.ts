@@ -7,13 +7,11 @@ import {
   stopInvitePoll,
 } from "./device-security-wizard.js";
 
-export type { DeviceSecurityState } from "./device-security-wizard.js";
+export type { DeviceGateLoadState, DeviceSecurityState } from "./device-security-wizard.js";
 
 export function createDeviceSecurityState(): DeviceSecurityState {
   return {
-    status: null,
-    loaded: false,
-    loading: false,
+    loadState: { kind: "IDLE" },
     phase: { kind: "IDLE" },
     pollTimer: null,
     error: null,
@@ -30,9 +28,7 @@ export function resetDeviceSecurityState(
     (sec.phase.kind === "ONBOARD_CAR_CONFIRM" && !sec.phase.submitting);
   sec.opSeq += 1;
   stopInvitePoll(sec);
-  sec.status = null;
-  sec.loaded = false;
-  sec.loading = false;
+  sec.loadState = { kind: "IDLE" };
   sec.phase = { kind: "IDLE" };
   sec.error = null;
   if (shouldAbort && onAbortPendingOnboarding !== undefined) {
@@ -46,26 +42,35 @@ export function renderDeviceSecuritySection(
   ctx: GeneralTabContext,
   sec: DeviceSecurityState,
 ): HTMLElement {
-  if (!sec.loaded && !sec.loading) {
-    sec.loading = true;
+  if (sec.loadState.kind === "IDLE") {
+    sec.loadState = { kind: "LOADING" };
     const seq = sec.opSeq;
     void ctx.store.getDeviceGateStatus().then((res) => {
       if (seq !== sec.opSeq) return;
-      sec.loading = false;
-      sec.loaded = true;
       if (res.ok) {
-        sec.status = res.data;
+        sec.loadState = { kind: "READY", status: res.data };
         sec.error = null;
       } else {
+        sec.loadState = { kind: "ERROR", message: res.error };
         sec.error = res.error;
       }
       ctx.rerender();
     });
   }
 
-  const gateEnabled = sec.status?.enabled === true;
-  const adminCount = sec.status?.adminCount ?? 0;
-  const carCount = sec.status?.carCount ?? 0;
+  const readyStatus = sec.loadState.kind === "READY" ? sec.loadState.status : null;
+  const isReady = readyStatus !== null;
+  const isError = sec.loadState.kind === "ERROR";
+  const gateEnabled = readyStatus?.enabled === true;
+  const adminCountText = readyStatus !== null ? String(readyStatus.adminCount) : "-";
+  const carCountText = readyStatus !== null ? String(readyStatus.carCount) : "-";
+  const badgeText = isReady
+    ? gateEnabled
+      ? "ON（有効）"
+      : "OFF（既定）"
+    : isError
+      ? "取得失敗"
+      : "確認中...";
 
   const children: HTMLElement[] = [
     el(doc, "div", { className: "settings-section__head" }, [
@@ -75,13 +80,13 @@ export function renderDeviceSecuritySection(
       ]),
       el(doc, "span", {
         className: "settings-auto-badge",
-        text: gateEnabled ? "ON（有効）" : "OFF（既定）",
+        text: badgeText,
         attrs: { "data-testid": "device-gate-badge" },
       }),
     ]),
     el(doc, "p", {
       className: "form-hint",
-      text: `管理用スマホ: ${adminCount} 台 / 承認済み車載端末: ${carCount} 台。固定ドメインの HTTPS 環境向け（管理 URL: /pair/admin/）。`,
+      text: `管理用スマホ: ${adminCountText} 台 / 承認済み車載端末: ${carCountText} 台。固定ドメインの HTTPS 環境向け（管理 URL: /pair/admin/）。`,
     }),
     el(doc, "p", {
       className: "form-hint",
@@ -99,25 +104,54 @@ export function renderDeviceSecuritySection(
     );
   }
 
-  const mainLabel = gateEnabled ? "デバイス認証を OFF" : "デバイス認証を有効にする";
+  const mainLabel = !isReady
+    ? isError
+      ? "状態を取得できません"
+      : "状態を確認中..."
+    : gateEnabled
+      ? "デバイス認証を OFF"
+      : "デバイス認証を有効にする";
   const actionButtons: HTMLElement[] = [
     touchButton(
       doc,
       mainLabel,
       () => {
+        if (sec.loadState.kind !== "READY") return;
         sec.opSeq += 1;
         stopInvitePoll(sec, ctx);
         sec.error = null;
-        sec.phase = gateEnabled ? { kind: "DISABLE_CONFIRM" } : { kind: "ONBOARD_NOTICE" };
+        sec.phase = gateEnabled
+          ? { kind: "DISABLE_CONFIRM", submitting: false }
+          : { kind: "ONBOARD_NOTICE", submitting: false };
         ctx.rerender();
       },
       {
         className: gateEnabled ? "btn btn--secondary btn--sm" : "btn btn--primary btn--sm",
-        disabled: ctx.isReadOnly,
+        disabled: ctx.isReadOnly || !isReady,
         attrs: { "data-action": "device-gate-toggle" },
       },
     ),
   ];
+
+  if (isError) {
+    actionButtons.push(
+      touchButton(
+        doc,
+        "再読み込み",
+        () => {
+          sec.opSeq += 1;
+          sec.error = null;
+          sec.loadState = { kind: "IDLE" };
+          ctx.rerender();
+        },
+        {
+          className: "btn btn--secondary btn--sm",
+          disabled: ctx.isReadOnly,
+          attrs: { "data-action": "device-gate-retry" },
+        },
+      ),
+    );
+  }
 
   if (gateEnabled) {
     actionButtons.push(

@@ -4,22 +4,26 @@ import type { GeneralTabContext } from "./context.js";
 
 type InvitePollTimerHandle = ReturnType<GeneralTabContext["clock"]["setTimeout"]>;
 
+export type DeviceGateLoadState =
+  | { readonly kind: "IDLE" }
+  | { readonly kind: "LOADING" }
+  | { readonly kind: "READY"; readonly status: DeviceGateStatusResponse }
+  | { readonly kind: "ERROR"; readonly message: string };
+
 export type DeviceAuthUiPhase =
   | { readonly kind: "IDLE" }
-  | { readonly kind: "ONBOARD_NOTICE" }
+  | { kind: "ONBOARD_NOTICE"; submitting: boolean }
   | { readonly kind: "ONBOARD_WAIT_QR"; readonly invite: AdminInviteResponse }
   | {
       kind: "ONBOARD_CAR_CONFIRM";
       pinless: boolean;
       submitting: boolean;
     }
-  | { readonly kind: "DISABLE_CONFIRM" }
+  | { kind: "DISABLE_CONFIRM"; submitting: boolean }
   | { readonly kind: "EXTRA_INVITE_QR"; readonly invite: AdminInviteResponse };
 
 export interface DeviceSecurityState {
-  status: DeviceGateStatusResponse | null;
-  loaded: boolean;
-  loading: boolean;
+  loadState: DeviceGateLoadState;
   phase: DeviceAuthUiPhase;
   pollTimer: InvitePollTimerHandle | null;
   error: string | null;
@@ -105,8 +109,14 @@ export function startInvitePoll(
         }
         if (res.data.state === "consumed") {
           sec.error = null;
-          if (sec.status !== null) {
-            sec.status = { ...sec.status, adminCount: Math.max(1, sec.status.adminCount) };
+          if (sec.loadState.kind === "READY") {
+            sec.loadState = {
+              kind: "READY",
+              status: {
+                ...sec.loadState.status,
+                adminCount: Math.max(1, sec.loadState.status.adminCount),
+              },
+            };
           }
           sec.phase = {
             kind: "ONBOARD_CAR_CONFIRM",
@@ -118,7 +128,7 @@ export function startInvitePoll(
         }
         if (res.data.state === "expired" || res.data.state === "unknown") {
           sec.error = "招待 QR の有効期限が切れました。もう一度発行してください。";
-          sec.phase = { kind: "ONBOARD_NOTICE" };
+          sec.phase = { kind: "ONBOARD_NOTICE", submitting: false };
           ctx.rerender();
           return;
         }
@@ -146,7 +156,7 @@ function cancelOnboardingAndReset(sec: DeviceSecurityState, ctx: GeneralTabConte
   ctx.rerender();
   void ctx.store.setDeviceGateEnabled(false).then((res) => {
     if (seq !== sec.opSeq) return;
-    if (res.ok) sec.status = res.data;
+    if (res.ok) sec.loadState = { kind: "READY", status: res.data };
     else sec.error = res.error;
     ctx.rerender();
   });
@@ -180,26 +190,33 @@ export function renderDeviceAuthPhasePanel(
           el(doc, "div", { className: "row-actions" }, [
             touchButton(
               doc,
-              "注意事項を確認して次へ",
+              phase.submitting ? "準備中..." : "注意事項を確認して次へ",
               () => {
+                if (phase.submitting) return;
                 const seq = ++sec.opSeq;
+                phase.submitting = true;
                 sec.error = null;
+                ctx.rerender();
                 void (async () => {
+                  const currentStatus =
+                    sec.loadState.kind === "READY" ? sec.loadState.status : null;
                   const hasResidual =
-                    (sec.status?.adminCount ?? 0) > 0 || (sec.status?.carCount ?? 0) > 0;
+                    (currentStatus?.adminCount ?? 0) > 0 || (currentStatus?.carCount ?? 0) > 0;
                   if (hasResidual) {
                     const resetRes = await ctx.store.setDeviceGateEnabled(false);
                     if (seq !== sec.opSeq || sec.phase.kind !== "ONBOARD_NOTICE") return;
                     if (!resetRes.ok) {
+                      phase.submitting = false;
                       sec.error = resetRes.error;
                       ctx.rerender();
                       return;
                     }
-                    sec.status = resetRes.data;
+                    sec.loadState = { kind: "READY", status: resetRes.data };
                   }
                   const res = await ctx.store.createAdminInvite();
                   if (seq !== sec.opSeq || sec.phase.kind !== "ONBOARD_NOTICE") return;
                   if (!res.ok) {
+                    phase.submitting = false;
                     sec.error = res.error;
                     ctx.rerender();
                     return;
@@ -211,6 +228,7 @@ export function renderDeviceAuthPhasePanel(
               },
               {
                 className: "btn btn--primary btn--sm",
+                disabled: phase.submitting,
                 attrs: { "data-action": "device-onboarding-next" },
               },
             ),
@@ -279,6 +297,7 @@ export function renderDeviceAuthPhasePanel(
         },
         {
           className: phase.pinless ? "btn btn--primary btn--sm" : "btn btn--secondary btn--sm",
+          disabled: phase.submitting,
           attrs: { "data-action": "device-onboarding-pinless-toggle" },
         },
       );
@@ -322,7 +341,7 @@ export function renderDeviceAuthPhasePanel(
                     ctx.rerender();
                     return;
                   }
-                  sec.status = res.data.gate;
+                  sec.loadState = { kind: "READY", status: res.data.gate };
                   sec.error = null;
                   sec.phase = { kind: "IDLE" };
                   ctx.rerender();
@@ -370,16 +389,20 @@ export function renderDeviceAuthPhasePanel(
           el(doc, "div", { className: "row-actions" }, [
             touchButton(
               doc,
-              "初期化して OFF にする",
+              phase.submitting ? "初期化中..." : "初期化して OFF にする",
               () => {
+                if (phase.submitting) return;
                 const seq = ++sec.opSeq;
+                phase.submitting = true;
                 sec.error = null;
+                ctx.rerender();
                 void ctx.store.setDeviceGateEnabled(false).then((res) => {
                   if (seq !== sec.opSeq) return;
                   if (res.ok) {
-                    sec.status = res.data;
+                    sec.loadState = { kind: "READY", status: res.data };
                     sec.phase = { kind: "IDLE" };
                   } else {
+                    phase.submitting = false;
                     sec.error = res.error;
                   }
                   ctx.rerender();
@@ -387,6 +410,7 @@ export function renderDeviceAuthPhasePanel(
               },
               {
                 className: "btn btn--danger btn--sm",
+                disabled: phase.submitting,
                 attrs: { "data-action": "device-gate-confirm-off" },
               },
             ),
@@ -394,6 +418,7 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "キャンセル",
               () => {
+                if (phase.submitting) return;
                 sec.opSeq += 1;
                 sec.error = null;
                 sec.phase = { kind: "IDLE" };
@@ -401,6 +426,7 @@ export function renderDeviceAuthPhasePanel(
               },
               {
                 className: "btn btn--secondary btn--sm",
+                disabled: phase.submitting,
                 attrs: { "data-action": "device-gate-cancel" },
               },
             ),

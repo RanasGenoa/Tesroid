@@ -45,6 +45,89 @@ describe("仕様 07 AC-24 設定モーダルのデバイス認証既定 OFF と 
     ).toContain("/pair/admin/?invite=");
     expect(h.rest.calls).toContain("POST /api/auth/admin-invite");
   });
+
+  it("shows loading state with disabled toggle while status is pending and opens DISABLE_CONFIRM once ON status resolves", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    let resolveStatus: () => void = () => {};
+    h.rest.getDeviceGateStatus = async () => {
+      h.rest.calls.push("GET /api/auth/device-gate");
+      await new Promise<void>((resolve) => {
+        resolveStatus = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: { enabled: true, adminCount: 1, carCount: 1 },
+      };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toBe("確認中...");
+    const pendingToggle = h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]');
+    expect(pendingToggle?.disabled).toBe(true);
+    pendingToggle?.click();
+    await flushMicrotasks();
+    expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-notice-step"]')).toBeNull();
+
+    resolveStatus();
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("ON");
+    const readyToggle = h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]');
+    expect(readyToggle?.disabled).toBe(false);
+    readyToggle?.click();
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-disable-confirm"]'),
+    ).not.toBeNull();
+  });
+
+  it("shows error state with disabled toggle on load failure and recovers via retry button", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    let shouldFail = true;
+    h.rest.getDeviceGateStatus = async () => {
+      h.rest.calls.push("GET /api/auth/device-gate");
+      if (shouldFail) {
+        return { ok: false, status: 500, error: "Temporary failure", code: "INTERNAL_ERROR" };
+      }
+      return { ok: true, status: 200, data: { enabled: true, adminCount: 1, carCount: 2 } };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toBe("取得失敗");
+    expect(h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.disabled).toBe(
+      true,
+    );
+    const retryBtn = h.settingsModalRoot.querySelector('[data-action="device-gate-retry"]');
+    expect(retryBtn).not.toBeNull();
+
+    shouldFail = false;
+    retryBtn?.click();
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("ON");
+    expect(h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.disabled).toBe(
+      false,
+    );
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
+    ).toContain("管理用スマホ: 1 台 / 承認済み車載端末: 2 台");
+  });
 });
 
 describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザード・注意事項確認", () => {
@@ -127,6 +210,87 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
       h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
     ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
   });
+
+  it("ignores double-tap on Step 1 next and disables PIN-less toggle while Step 3 submit is in flight", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    let resolveInvite: () => void = () => {};
+    h.rest.createAdminInvite = async () => {
+      h.rest.calls.push("POST /api/auth/admin-invite");
+      await new Promise<void>((resolve) => {
+        resolveInvite = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          inviteId: "inv-1",
+          invitePath: "/pair/admin/?invite=inv-1",
+          inviteUrl: "https://example.test/pair/admin/?invite=inv-1",
+          qrSvg: "<svg></svg>",
+          expiresAtMs: Date.now() + 600_000,
+        },
+      };
+    };
+
+    let resolveOnboarding: () => void = () => {};
+    h.rest.completeDeviceOnboarding = async (input) => {
+      h.rest.calls.push("POST /api/auth/device-gate/complete-onboarding");
+      h.rest.onboardingInputs.push(input);
+      await new Promise<void>((resolve) => {
+        resolveOnboarding = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ok: true,
+          gate: { enabled: true, adminCount: 1, carCount: 1 },
+          device: {
+            id: "dev-car-1",
+            kind: "car",
+            name: "車載ブラウザ",
+            pinless: Boolean(input.pinless),
+            createdAtMs: 0,
+            lastSeenMs: 0,
+          },
+        },
+      };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+
+    const nextBtn = h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]');
+    nextBtn?.click();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.disabled,
+    ).toBe(true);
+    expect(h.rest.calls.filter((c) => c === "POST /api/auth/admin-invite")).toHaveLength(1);
+
+    resolveInvite();
+    await flushMicrotasks();
+    h.rest.adminInviteStatusResult = { ok: true, status: 200, data: { state: "consumed" } };
+    h.clock.advanceBy(2_000);
+    await flushMicrotasks();
+
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-complete"]')?.click();
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="device-onboarding-pinless-toggle"]')
+        ?.disabled,
+    ).toBe(true);
+    resolveOnboarding();
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("ON");
+  });
 });
 
 describe("仕様 07 AC-27 デバイス認証 OFF 時のアプリ内初期化確認パネルと完全リセット", () => {
@@ -168,6 +332,45 @@ describe("仕様 07 AC-27 デバイス認証 OFF 時のアプリ内初期化確�
     expect(
       h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
     ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
+  });
+
+  it("ignores double-tap on disable confirm while PUT /api/auth/device-gate is in flight", async () => {
+    const h = createHarness();
+    h.rest.deviceGateStatus = { enabled: true, adminCount: 1, carCount: 2 };
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    let resolveDisable: () => void = () => {};
+    h.rest.setDeviceGateEnabled = async (enabled) => {
+      h.rest.calls.push("PUT /api/auth/device-gate");
+      await new Promise<void>((resolve) => {
+        resolveDisable = resolve;
+      });
+      return { ok: true, status: 200, data: { enabled, adminCount: 0, carCount: 0 } };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+
+    const confirmBtn = h.settingsModalRoot.querySelector('[data-action="device-gate-confirm-off"]');
+    confirmBtn?.click();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-confirm-off"]')?.click();
+    expect(
+      h.settingsModalRoot.querySelector('[data-action="device-gate-confirm-off"]')?.disabled,
+    ).toBe(true);
+    expect(h.settingsModalRoot.querySelector('[data-action="device-gate-cancel"]')?.disabled).toBe(
+      true,
+    );
+    expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(1);
+
+    resolveDisable();
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("OFF");
   });
 });
 
