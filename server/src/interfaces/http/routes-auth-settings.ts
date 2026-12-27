@@ -6,7 +6,11 @@ import {
 } from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
-import { createRequireBearerHook, createRequirePrimaryAuthorityHook } from "./auth-middleware.js";
+import {
+  createAuthRateLimitHook,
+  createRequireBearerHook,
+  createRequirePrimaryAuthorityHook,
+} from "./auth-middleware.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -26,16 +30,35 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     container.auth,
     container.session,
   );
+  const trustProxy = container.env.trustProxy ?? "false";
+  const rateLimitAuth = createAuthRateLimitHook({
+    rateLimiter: container.authRateLimiter,
+    trustProxy,
+    logger: container.logger,
+    surface: "http_auth",
+  });
+  const rateLimitSetup = createAuthRateLimitHook({
+    rateLimiter: container.authRateLimiter,
+    trustProxy,
+    logger: container.logger,
+    surface: "http_setup",
+  });
+  const rateLimitResetLegacy = createAuthRateLimitHook({
+    rateLimiter: container.authRateLimiter,
+    trustProxy,
+    logger: container.logger,
+    surface: "http_reset_legacy",
+  });
 
   app.get("/api/status", () => {
     return container.coordinator.getSystemStatus();
   });
 
-  app.post("/api/setup", async (request) => {
+  app.post("/api/setup", { preHandler: rateLimitSetup }, async (request) => {
     return container.coordinator.completeSetup(request.body as SetupRequestInput);
   });
 
-  app.post("/api/auth/verify", async (request, reply) => {
+  app.post("/api/auth/verify", { preHandler: rateLimitAuth }, async (request, reply) => {
     const body = request.body;
     const bodyRecord = isRecord(body) ? body : {};
 
@@ -77,22 +100,26 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     return container.coordinator.updateSettings(request.body as SettingsUpdateInput);
   });
 
-  app.post("/api/system/reset-legacy", async (request, reply) => {
-    const body = isRecord(request.body) ? request.body : {};
-    const pin = typeof body.pin === "string" ? body.pin : undefined;
-    const result = await container.coordinator.resetLegacyData(pin);
-    if (result.ok) {
-      return result.response;
-    }
-    return reply.code(result.statusCode).send({
-      ok: false,
-      code: result.code,
-      error: result.error,
-      ...(result.remainingAttempts !== undefined
-        ? { remainingAttempts: result.remainingAttempts }
-        : {}),
-    });
-  });
+  app.post(
+    "/api/system/reset-legacy",
+    { preHandler: rateLimitResetLegacy },
+    async (request, reply) => {
+      const body = isRecord(request.body) ? request.body : {};
+      const pin = typeof body.pin === "string" ? body.pin : undefined;
+      const result = await container.coordinator.resetLegacyData(pin);
+      if (result.ok) {
+        return result.response;
+      }
+      return reply.code(result.statusCode).send({
+        ok: false,
+        code: result.code,
+        error: result.error,
+        ...(result.remainingAttempts !== undefined
+          ? { remainingAttempts: result.remainingAttempts }
+          : {}),
+      });
+    },
+  );
 
   app.post(
     "/api/system/factory-reset",
