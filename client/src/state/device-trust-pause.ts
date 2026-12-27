@@ -12,12 +12,21 @@ interface HistoryLike {
   replaceState?: (data: unknown, unused: string, url?: string | null) => void;
 }
 
+// 実ブラウザでは location / history は Window・Window.prototype 上のアクセッサであり descriptor の .value では取得できない。
 function getLocation(): LocationLike | undefined {
-  return Object.getOwnPropertyDescriptor(globalThis, "location")?.value as LocationLike | undefined;
+  try {
+    return (globalThis as { location?: LocationLike }).location;
+  } catch {
+    return undefined;
+  }
 }
 
 function getHistory(): HistoryLike | undefined {
-  return Object.getOwnPropertyDescriptor(globalThis, "history")?.value as HistoryLike | undefined;
+  try {
+    return (globalThis as { history?: HistoryLike }).history;
+  } catch {
+    return undefined;
+  }
 }
 
 export function isPausedLocationHash(): boolean {

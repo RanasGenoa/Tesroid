@@ -24,9 +24,21 @@ export interface PlaybackStallWatcherDeps {
 
 // Spec: docs/specs/08-observability.md#2.2 (AC-13)
 export function detectPageNavigationType(): PageNavigationType {
-  const perf = Object.getOwnPropertyDescriptor(globalThis, "performance")?.value as
+  let perf:
     | { getEntriesByType?: (type: string) => readonly { readonly type?: string }[] }
     | undefined;
+  try {
+    // 実ブラウザでは performance は Window.prototype 上のアクセッサであり descriptor の .value では取得できない。
+    perf = (
+      globalThis as {
+        performance?: {
+          getEntriesByType?: (type: string) => readonly { readonly type?: string }[];
+        };
+      }
+    ).performance;
+  } catch {
+    return "navigate";
+  }
   const entry = perf?.getEntriesByType?.("navigation")?.[0];
   if (entry?.type === "reload") {
     return "reload";

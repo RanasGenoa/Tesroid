@@ -1,5 +1,6 @@
 import { CHANNEL_ID, decodeTelemetryFrame, type TelemetryEventInput } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
+import { detectPageNavigationType } from "../src/observability/playback-stall-watcher.js";
 import { ClientTelemetryReporter } from "../src/observability/telemetry-client.js";
 import { FakeClock, FakeWsTransport } from "./helpers/ui-harness.js";
 
@@ -84,5 +85,22 @@ describe("仕様 08 AC-13 network/page_load および pacer/playback_stall の�
     );
     expect(stalls).toHaveLength(0);
     reporter.dispose();
+  });
+
+  it("reads navigation type when globalThis.performance is exposed via a getter accessor", () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "performance");
+    Object.defineProperty(globalThis, "performance", {
+      get: () => ({ getEntriesByType: () => [{ type: "reload" }] }),
+      configurable: true,
+    });
+    try {
+      expect(detectPageNavigationType()).toBe("reload");
+    } finally {
+      if (originalDescriptor !== undefined) {
+        Object.defineProperty(globalThis, "performance", originalDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).performance;
+      }
+    }
   });
 });

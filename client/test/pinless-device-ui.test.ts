@@ -14,21 +14,21 @@ function installFakeLocation(initialHash = ""): {
     search: "",
     reload: () => {},
   };
+  const historyObj = {
+    replaceState: (_data: unknown, _unused: string, url?: string | null) => {
+      if (typeof url !== "string") return;
+      const hashIdx = url.indexOf("#");
+      location.hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
+    },
+  };
+  // 実ブラウザ同様の getter アクセッサで定義し、descriptor.value 依存の退行を検知する。
   Object.defineProperty(globalThis, "location", {
-    value: location,
+    get: () => location,
     configurable: true,
-    writable: true,
   });
   Object.defineProperty(globalThis, "history", {
-    value: {
-      replaceState: (_data: unknown, _unused: string, url?: string | null) => {
-        if (typeof url !== "string") return;
-        const hashIdx = url.indexOf("#");
-        location.hash = hashIdx >= 0 ? url.slice(hashIdx) : "";
-      },
-    },
+    get: () => historyObj,
     configurable: true,
-    writable: true,
   });
   return { location };
 }
