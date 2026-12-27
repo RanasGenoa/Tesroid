@@ -42,6 +42,7 @@ export const FACTORY_RESET_DATA_ENTRIES = [
   "settings.json",
   "chrome-profile",
   "lockout.json",
+  "device-auth.json",
   "telemetry",
 ] as const;
 
@@ -61,4 +62,48 @@ export interface SystemStatusResponse {
 export interface SystemResetResponse {
   readonly ok: boolean;
   readonly restarting: boolean;
+}
+
+export type DeviceKind = "car" | "admin";
+
+export interface PublicDeviceRecord {
+  readonly id: string;
+  readonly kind: DeviceKind;
+  readonly name: string;
+  readonly pinless: boolean;
+  readonly createdAtMs: number;
+  readonly lastSeenMs: number;
+}
+
+export interface DeviceGateStatusResponse {
+  readonly enabled: boolean;
+  readonly adminCount: number;
+  readonly carCount: number;
+}
+
+export interface AdminInviteResponse {
+  readonly invitePath: string;
+  readonly inviteUrl: string;
+  readonly qrSvg: string;
+  readonly expiresAtMs: number;
+}
+
+export interface PendingPairingDto {
+  readonly id: string;
+  readonly code: string;
+  readonly deviceLabel: string;
+  readonly browserSummary: string;
+  readonly networkHint: string;
+  readonly createdAtMs: number;
+  readonly expiresAtMs: number;
+}
+
+export interface AdminPairStateResponse {
+  readonly enabled: boolean;
+  readonly pending: readonly PendingPairingDto[];
+  readonly devices: readonly PublicDeviceRecord[];
+}
+
+export interface PairingStatusResponse {
+  readonly state: "pending" | "approved" | "rejected" | "expired" | "unknown";
 }

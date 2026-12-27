@@ -188,6 +188,7 @@ function createBoundarySessionFake(): {
         policyViolationReasons.push({ code: WS_CLOSE_CODE.POLICY_VIOLATION, reason });
       },
       revokeAllSessionsForReauth: () => [],
+      revokeSessionsByDeviceId: () => ({ revokedIds: [], primaryLost: false }),
       dispose: () => {},
     },
   };

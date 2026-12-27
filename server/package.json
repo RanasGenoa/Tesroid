@@ -9,9 +9,11 @@
     "@tesroid/shared": "*",
     "bcryptjs": "^3.0.3",
     "fastify": "^5.12.8",
+    "qrcode": "^1.5.4",
     "ws": "^8.23.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/ws": "^8.18.2"
   },
   "scripts": {

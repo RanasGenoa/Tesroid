@@ -10,6 +10,7 @@ export type SessionConnectionId = string;
 
 export interface SessionTransportPort {
   readonly id: SessionConnectionId;
+  readonly deviceId?: string | null;
   sendBinary(data: Uint8Array): void;
   getBufferedAmount(): number;
   close(code: WsCloseCode, reason?: string): void;
@@ -74,5 +75,9 @@ export interface SessionServicePort extends PowerSessionPort {
   getPrimarySyncMetadata(): PrimarySyncMetadata;
   closeAllWithPolicyViolation(reason: string): void;
   revokeAllSessionsForReauth(reason: string): readonly SessionConnectionId[];
+  revokeSessionsByDeviceId(
+    deviceId: string,
+    reason: string,
+  ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean };
   dispose(): void;
 }

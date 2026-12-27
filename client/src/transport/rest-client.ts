@@ -1,5 +1,7 @@
 import type {
+  AdminInviteResponse,
   ClientMetricsSample,
+  DeviceGateStatusResponse,
   HealthResponse,
   MetricsSummary,
   PowerActionResult,
@@ -143,6 +145,29 @@ export class FetchRestApiClient implements RestApiClientPort {
   factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>> {
     return this.request<SystemResetResponse>("POST", "/api/system/factory-reset", {
       body: { pin },
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-22)
+  getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.request<DeviceGateStatusResponse>("GET", "/api/auth/device-gate", {
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-22)
+  setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.request<DeviceGateStatusResponse>("PUT", "/api/auth/device-gate", {
+      body: { enabled },
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-22)
+  createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
+    return this.request<AdminInviteResponse>("POST", "/api/auth/admin-invite", {
+      body: {},
       includeAuth: true,
     });
   }

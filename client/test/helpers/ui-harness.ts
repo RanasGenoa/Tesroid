@@ -1,8 +1,10 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type AdminInviteResponse,
   createInitialStreamingState,
   DEFAULT_APP_SETTINGS,
+  type DeviceGateStatusResponse,
   encodeServerControlFrame,
   type HealthResponse,
   type MediaFrame,
@@ -448,6 +450,22 @@ export class FakeRestClient implements RestApiClientPort {
     status: 200,
     data: { ok: true, restarting: true },
   };
+  deviceGateStatus: DeviceGateStatusResponse = {
+    enabled: false,
+    adminCount: 0,
+    carCount: 0,
+  };
+  adminInviteResult: RestApiResult<AdminInviteResponse> = {
+    ok: true,
+    status: 200,
+    data: {
+      invitePath: "/pair/admin/?invite=test-invite",
+      inviteUrl: "https://example.test/pair/admin/?invite=test-invite",
+      qrSvg:
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+      expiresAtMs: 1_000_000,
+    },
+  };
   readonly calls: string[] = [];
   readonly setupInputs: SetupRequestInput[] = [];
   readonly updatePatches: SettingsUpdateInput[] = [];
@@ -581,6 +599,19 @@ export class FakeRestClient implements RestApiClientPort {
     this.calls.push("POST /api/system/factory-reset");
     this.resetPins.push(pin);
     return this.factoryResetResult;
+  }
+  async getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    this.calls.push("GET /api/auth/device-gate");
+    return { ok: true, status: 200, data: this.deviceGateStatus };
+  }
+  async setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    this.calls.push("PUT /api/auth/device-gate");
+    this.deviceGateStatus = { ...this.deviceGateStatus, enabled };
+    return { ok: true, status: 200, data: this.deviceGateStatus };
+  }
+  async createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
+    this.calls.push("POST /api/auth/admin-invite");
+    return this.adminInviteResult;
   }
 }
 

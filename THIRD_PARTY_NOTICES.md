@@ -45,6 +45,7 @@ Direct runtime and development dependencies specified in root `package.json`, `s
 | `@fastify/websocket` | MIT |
 | `ws` | MIT |
 | `bcryptjs` | MIT |
+| `qrcode` | MIT |
 | `vite` | MIT |
 | `vitest` | MIT |
 | `@biomejs/biome` | MIT / Apache-2.0 |

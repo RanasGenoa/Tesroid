@@ -5,12 +5,14 @@ import {
   AuthService,
   BcryptPasswordHasher,
   CryptoTokenGenerator,
+  DeviceAuthStore,
   LockoutManager,
   SessionTokenStore,
 } from "../domains/auth/index.js";
 import type {
   AuthRateLimiterPort,
   AuthServicePort,
+  DeviceAuthPort,
   LockoutShutdownHandler,
   PasswordHasher,
   TokenGenerator,
@@ -81,6 +83,7 @@ export interface AppContainerOverrides {
   readonly logger?: StructuredLogger;
   readonly lockoutShutdownHandler?: LockoutShutdownHandler;
   readonly authRateLimiter?: AuthRateLimiterPort;
+  readonly deviceAuth?: DeviceAuthPort;
 }
 
 export interface AppContainer {
@@ -90,6 +93,7 @@ export interface AppContainer {
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
   readonly authRateLimiter: AuthRateLimiterPort;
+  readonly deviceAuth: DeviceAuthPort;
   readonly session: SessionServicePort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
@@ -215,6 +219,14 @@ export function createAppContainer(
     shutdownHandler,
   });
   const authRateLimiter = overrides?.authRateLimiter ?? new AuthRateLimiter({ clock });
+  const deviceAuth: DeviceAuthPort =
+    overrides?.deviceAuth ??
+    new DeviceAuthStore({
+      clock,
+      store: jsonStore,
+      filePath: path.join(env.dataDir, "device-auth.json"),
+      logger,
+    });
 
   let powerRef: PowerControllerPort | undefined;
   let sessionServiceRef: SessionService | undefined;
@@ -307,6 +319,7 @@ export function createAppContainer(
     processExit,
     settings,
     auth,
+    deviceAuth,
     session,
     browser,
     encoder,
@@ -330,6 +343,7 @@ export function createAppContainer(
     settings,
     auth,
     authRateLimiter,
+    deviceAuth,
     session,
     browser,
     encoder,

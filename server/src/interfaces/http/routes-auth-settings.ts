@@ -11,6 +11,7 @@ import {
   createRequireBearerHook,
   createRequirePrimaryAuthorityHook,
 } from "./auth-middleware.js";
+import { createDeviceGateApiHook } from "./device-gate-middleware.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,47 +51,53 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     surface: "http_reset_legacy",
   });
 
+  const deviceGate = createDeviceGateApiHook(container.deviceAuth);
+
   app.get("/api/status", () => {
     return container.coordinator.getSystemStatus();
   });
 
-  app.post("/api/setup", { preHandler: rateLimitSetup }, async (request) => {
+  app.post("/api/setup", { preHandler: [rateLimitSetup, deviceGate] }, async (request) => {
     return container.coordinator.completeSetup(request.body as SetupRequestInput);
   });
 
-  app.post("/api/auth/verify", { preHandler: rateLimitAuth }, async (request, reply) => {
-    const body = request.body;
-    const bodyRecord = isRecord(body) ? body : {};
+  app.post(
+    "/api/auth/verify",
+    { preHandler: [rateLimitAuth, deviceGate] },
+    async (request, reply) => {
+      const body = request.body;
+      const bodyRecord = isRecord(body) ? body : {};
 
-    let role: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING"> = "PRIMARY";
-    if (bodyRecord.role !== undefined) {
-      if (bodyRecord.role !== "PRIMARY" && bodyRecord.role !== "SECONDARY_STREAMING") {
-        return reply.code(400).send({
-          ok: false,
-          code: "INVALID_ROLE",
-          error: "Invalid session role",
-        });
+      let role: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING"> = "PRIMARY";
+      if (bodyRecord.role !== undefined) {
+        if (bodyRecord.role !== "PRIMARY" && bodyRecord.role !== "SECONDARY_STREAMING") {
+          return reply.code(400).send({
+            ok: false,
+            code: "INVALID_ROLE",
+            error: "Invalid session role",
+          });
+        }
+        role = bodyRecord.role;
       }
-      role = bodyRecord.role;
-    }
 
-    const pin = typeof bodyRecord.pin === "string" ? bodyRecord.pin : "";
-    const result = await container.auth.verifyPin(pin, role);
-    if (result.ok) {
-      return {
-        ok: true,
-        token: result.token,
-        role: result.role,
-      };
-    }
+      const pin = typeof bodyRecord.pin === "string" ? bodyRecord.pin : "";
+      const result = await container.auth.verifyPin(pin, role);
+      if (result.ok) {
+        return {
+          ok: true,
+          token: result.token,
+          role: result.role,
+        };
+      }
 
-    return reply.code(result.statusCode).send({
-      ok: false,
-      code: result.reason,
-      error: PIN_VERIFY_FAILURE_MESSAGES[result.reason],
-      remainingAttempts: result.remainingAttempts,
-    });
-  });
+      return reply.code(result.statusCode).send({
+        ok: false,
+        code: result.reason,
+        error: PIN_VERIFY_FAILURE_MESSAGES[result.reason],
+        remainingAttempts: result.remainingAttempts,
+      });
+    },
+  );
 
   app.get("/api/settings", { preHandler: requireBearer }, () => {
     return toPublicSettings(container.settings.getCurrent());

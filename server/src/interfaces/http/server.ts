@@ -5,8 +5,10 @@ import { AuthDomainError } from "../../domains/auth/errors.js";
 import { SettingsDomainError } from "../../domains/settings/errors.js";
 import { ProcessEnvReader, type ServerEnvConfig } from "../../infra/index.js";
 import { registerWebSocketGateway } from "../ws/ws-gateway.js";
+import { createDeviceGatePageHook } from "./device-gate-middleware.js";
 import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
 import { registerObservabilityRoutes } from "./routes-observability.js";
+import { registerPairingRoutes } from "./routes-pairing.js";
 import { registerPowerAndStreamRoutes } from "./routes-power-stream.js";
 import { registerStaticFrontend } from "./static.js";
 
@@ -44,10 +46,15 @@ export function createHttpServer(container: AppContainer): FastifyInstance {
   });
 
   registerAuthAndSettingsRoutes(app, container);
+  registerPairingRoutes(app, container);
   registerPowerAndStreamRoutes(app, container);
   registerObservabilityRoutes(app, container);
   registerWebSocketGateway(app, container);
-  registerStaticFrontend(app, container.env.clientDistPath);
+  registerStaticFrontend(
+    app,
+    container.env.clientDistPath,
+    createDeviceGatePageHook(container.deviceAuth),
+  );
   return app;
 }
 

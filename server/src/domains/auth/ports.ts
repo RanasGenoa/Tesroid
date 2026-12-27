@@ -1,4 +1,12 @@
-import type { AuthLockoutStatus, SessionRole } from "@tesroid/shared";
+import type {
+  AdminPairStateResponse,
+  AuthLockoutStatus,
+  DeviceGateStatusResponse,
+  DeviceKind,
+  PairingRequestHint,
+  PublicDeviceRecord,
+  SessionRole,
+} from "@tesroid/shared";
 
 export type { AuthRateLimitDecision, AuthRateLimiterPort } from "./rate-limiter.js";
 
@@ -62,4 +70,43 @@ export interface AuthServicePort {
   resetLockout(): Promise<void>;
   startTokenSweep(): void;
   stopTokenSweep(): void;
+}
+
+export interface DeviceAuthPort {
+  load(): Promise<void>;
+  isGateEnabled(): boolean;
+  getGateStatus(): DeviceGateStatusResponse;
+  setGateEnabled(enabled: boolean): Promise<DeviceGateStatusResponse>;
+  createAdminInvite(): { readonly token: string; readonly expiresAtMs: number };
+  redeemAdminInvite(
+    token: string,
+    rawName?: string,
+  ): Promise<{ readonly device: PublicDeviceRecord; readonly cookieValue: string } | null>;
+  startPairing(hint: PairingRequestHint): {
+    readonly id: string;
+    readonly code: string;
+    readonly expiresAtMs: number;
+  };
+  checkPairingStatus(id: string): {
+    readonly state: "pending" | "approved" | "rejected" | "expired" | "unknown";
+    readonly cookieValue?: string;
+  };
+  approvePairing(
+    id: string,
+    options?: { readonly name?: string; readonly pinless?: boolean },
+  ): Promise<PublicDeviceRecord | null>;
+  rejectPairing(id: string): boolean;
+  getAdminState(): AdminPairStateResponse;
+  verifyCarCookie(rawCookieValue: string | null | undefined): {
+    readonly device: PublicDeviceRecord;
+    readonly refreshedCookieValue: string;
+  } | null;
+  verifyAdminCookie(rawCookieValue: string | null | undefined): PublicDeviceRecord | null;
+  updateDevice(
+    deviceId: string,
+    patch: { readonly name?: string; readonly pinless?: boolean },
+  ): Promise<PublicDeviceRecord | null>;
+  revokeDevice(
+    deviceId: string,
+  ): Promise<{ readonly revoked: boolean; readonly kind?: DeviceKind }>;
 }
