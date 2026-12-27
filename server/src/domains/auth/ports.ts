@@ -1,5 +1,7 @@
 import type { AuthLockoutStatus, SessionRole } from "@tesroid/shared";
 
+export type { AuthRateLimitDecision, AuthRateLimiterPort } from "./rate-limiter.js";
+
 export interface PasswordHasher {
   hash(pin: string, cost: number): Promise<string>;
   verify(pin: string, hash: string): Promise<boolean>;

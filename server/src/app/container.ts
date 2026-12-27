@@ -1,6 +1,7 @@
 import path from "node:path";
 import { type AlignedDimensions, encodeServerControlFrame } from "@tesroid/shared";
 import {
+  AuthRateLimiter,
   AuthService,
   BcryptPasswordHasher,
   CryptoTokenGenerator,
@@ -8,6 +9,7 @@ import {
   SessionTokenStore,
 } from "../domains/auth/index.js";
 import type {
+  AuthRateLimiterPort,
   AuthServicePort,
   LockoutShutdownHandler,
   PasswordHasher,
@@ -31,6 +33,7 @@ import {
   type AtomicJsonStore,
   type Clock,
   type DataDirectoryPort,
+  FileTeeStructuredLogger,
   type JsonlStore,
   NodeAtomicJsonStore,
   NodeCdpClient,
@@ -77,6 +80,7 @@ export interface AppContainerOverrides {
   readonly telemetry?: TelemetryServicePort;
   readonly logger?: StructuredLogger;
   readonly lockoutShutdownHandler?: LockoutShutdownHandler;
+  readonly authRateLimiter?: AuthRateLimiterPort;
 }
 
 export interface AppContainer {
@@ -85,6 +89,7 @@ export interface AppContainer {
   readonly logger: StructuredLogger;
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly authRateLimiter: AuthRateLimiterPort;
   readonly session: SessionServicePort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
@@ -102,7 +107,15 @@ export function createAppContainer(
   overrides?: AppContainerOverrides,
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
-  const logger = overrides?.logger ?? new NodeStructuredLogger();
+  const logger: StructuredLogger =
+    overrides?.logger ??
+    (env.structuredLogDir
+      ? new FileTeeStructuredLogger({
+          inner: new NodeStructuredLogger(),
+          dir: env.structuredLogDir,
+          clock,
+        })
+      : new NodeStructuredLogger());
   const dataDir = overrides?.dataDir ?? new NodeDataDirectoryStore(env.dataDir);
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();
@@ -201,6 +214,7 @@ export function createAppContainer(
     lockout,
     shutdownHandler,
   });
+  const authRateLimiter = overrides?.authRateLimiter ?? new AuthRateLimiter({ clock });
 
   let powerRef: PowerControllerPort | undefined;
   let sessionServiceRef: SessionService | undefined;
@@ -315,6 +329,7 @@ export function createAppContainer(
     logger,
     settings,
     auth,
+    authRateLimiter,
     session,
     browser,
     encoder,
@@ -331,6 +346,7 @@ export function createAppContainer(
         Promise.resolve().then(() => encoder.stopAll()),
         Promise.resolve().then(() => browser.stop()),
       ]);
+      await logger.close?.();
     },
   };
 }

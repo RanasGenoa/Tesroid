@@ -8,12 +8,16 @@ export type ServerLogEvent =
   | "ws_close"
   | "ws_handler_error"
   | "system_reset_lifecycle"
-  | "auth_lockout_startup_blocked";
+  | "auth_lockout_startup_blocked"
+  | "auth_rate_limited"
+  | "device_pairing_lifecycle"
+  | "device_trust_lifecycle";
 
 export type ServerLogFields = Readonly<Record<string, string | number | boolean | null>>;
 
 export interface StructuredLogger {
   info(event: ServerLogEvent, fields: ServerLogFields): void;
+  close?(): Promise<void>;
 }
 
 // Spec: docs/specs/08-observability.md#2.3

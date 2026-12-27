@@ -1,6 +1,9 @@
 import path from "node:path";
 import { ENCODER_MODES, type EncoderMode } from "@tesroid/shared";
 
+export const TRUST_PROXY_MODES = ["false", "loopback", "true"] as const;
+export type TrustProxyMode = (typeof TRUST_PROXY_MODES)[number];
+
 export interface ServerEnvConfig {
   readonly port: number;
   readonly dataDir: string;
@@ -11,6 +14,8 @@ export interface ServerEnvConfig {
   readonly vaapiDevice: string | null;
   readonly libvaDriverName: string | null;
   readonly telemetryLogDir: string;
+  readonly structuredLogDir?: string | null;
+  readonly trustProxy?: TrustProxyMode;
   readonly clientDistPath: string;
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
@@ -25,6 +30,8 @@ export const SERVER_ENV_DEFAULTS = {
   locale: "ja-JP",
   timezone: "Asia/Tokyo",
   encoderMode: "auto" as EncoderMode,
+  structuredLogDir: null as string | null,
+  trustProxy: "false" as TrustProxyMode,
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
@@ -36,6 +43,7 @@ export interface EnvReader {
 }
 
 const ENCODER_MODE_SET = new Set<string>(ENCODER_MODES);
+const TRUST_PROXY_MODE_SET = new Set<string>(TRUST_PROXY_MODES);
 const STRICT_INT_PATTERN = /^\d+$/;
 
 function readTrimmedString(value: string | undefined): string | null {
@@ -98,6 +106,18 @@ function parseStrictBoolean(value: string | undefined, fallback: boolean): boole
   return fallback;
 }
 
+function parseTrustProxy(value: string | undefined): TrustProxyMode {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return SERVER_ENV_DEFAULTS.trustProxy;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (TRUST_PROXY_MODE_SET.has(normalized)) {
+    return normalized as TrustProxyMode;
+  }
+  return SERVER_ENV_DEFAULTS.trustProxy;
+}
+
 // Spec: docs/specs/09-deploy-infra.md#2.4
 export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>): ServerEnvConfig {
   const dataDir = readTrimmedString(raw.DATA_DIR) ?? SERVER_ENV_DEFAULTS.dataDir;
@@ -114,6 +134,8 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
     vaapiDevice: readOptionalExplicitSetting(raw.VAAPI_DEVICE),
     libvaDriverName: readOptionalExplicitSetting(raw.LIBVA_DRIVER_NAME),
     telemetryLogDir,
+    structuredLogDir: readTrimmedString(raw.TESROID_LOG_DIR),
+    trustProxy: parseTrustProxy(raw.TRUST_PROXY),
     // 既定はイメージ/開発の作業ディレクトリ基準（/app/client/dist、repo ルート client/dist）で単一の配置規約とする。
     clientDistPath: path.resolve("client/dist"),
     bufferHoldExpireMinutes: parseBoundedInt(
