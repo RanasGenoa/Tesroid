@@ -97,7 +97,7 @@ async function enrollAdminAndEnableGate(
     method: "POST",
     url: "/api/auth/device-gate/complete-onboarding",
     headers: { authorization: `Bearer ${token}` },
-    payload: { pin, deviceName: "Initial Car", pinless: false },
+    payload: { deviceName: "Initial Car", pinless: false },
   });
   expect(onboardRes.statusCode).toBe(200);
   return { adminCookie, adminSetCookieRaw };
@@ -495,8 +495,8 @@ describe("仕様 08 AC-12 セキュリティ系構造化イベントの機密・
   });
 });
 
-describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマホ登録検知と PIN 認証による車両登録・同時有効化", () => {
-  it("tracks invite status pending -> consumed, keeps gate OFF on wrong PIN, and atomically registers car + enables gate on valid PIN", async () => {
+describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマホ登録検知と PIN 再入力なしの車両登録・同時有効化", () => {
+  it("rejects before admin enroll, tracks invite status pending -> consumed, and atomically registers default car name + enables gate without PIN", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac28-");
     const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
     const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
@@ -505,6 +505,15 @@ describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマ�
 
     try {
       const token = await setupWithPrimaryToken(app, "2468");
+
+      const beforeAdmin = await app.inject({
+        method: "POST",
+        url: "/api/auth/device-gate/complete-onboarding",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { pinless: true },
+      });
+      expect(beforeAdmin.statusCode).toBe(400);
+      expect((beforeAdmin.json() as { code?: string }).code).toBe("ADMIN_DEVICE_REQUIRED");
 
       const inviteRes = await app.inject({
         method: "POST",
@@ -538,23 +547,14 @@ describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマ�
       expect(consumedStatus.statusCode).toBe(200);
       expect(consumedStatus.json()).toEqual({ state: "consumed" });
 
-      const wrongPin = await app.inject({
-        method: "POST",
-        url: "/api/auth/device-gate/complete-onboarding",
-        headers: { authorization: `Bearer ${token}` },
-        payload: { pin: "9999", deviceName: "Model Y", pinless: true },
-      });
-      expect(wrongPin.statusCode).toBe(401);
-      expect(container.deviceAuth.isGateEnabled()).toBe(false);
-      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(1);
-
       const okOnboard = await app.inject({
         method: "POST",
         url: "/api/auth/device-gate/complete-onboarding",
         headers: { authorization: `Bearer ${token}` },
-        payload: { pin: "2468", deviceName: "Model Y Front", pinless: true },
+        payload: { pinless: true },
       });
       expect(okOnboard.statusCode).toBe(200);
+      expect((okOnboard.json() as { device: { name: string } }).device.name).toBe("車載ブラウザ");
       const setCookies = Array.isArray(okOnboard.headers["set-cookie"])
         ? okOnboard.headers["set-cookie"].map(String)
         : [String(okOnboard.headers["set-cookie"])];
@@ -726,7 +726,7 @@ describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie�
         method: "POST",
         url: "/api/auth/device-gate/complete-onboarding",
         headers: { authorization: `Bearer ${token}` },
-        payload: { pin: "1234", deviceName: "Car", pinless: true },
+        payload: { deviceName: "Car", pinless: true },
       });
       const cookies = Array.isArray(onboard.headers["set-cookie"])
         ? onboard.headers["set-cookie"].map(String)

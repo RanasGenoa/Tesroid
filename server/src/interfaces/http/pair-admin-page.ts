@@ -294,7 +294,7 @@ export function renderAdminPairingHtml(): string {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ invite: invite }),
       }).then(function (r) {
-        if (r.ok) showBanner("このスマホを管理端末として登録しました。上のボタンからこの画面をブックマークし、車載画面の案内に従って PIN 入力で車両登録を完了してください。", true);
+        if (r.ok) showBanner("このスマホを管理端末として登録しました。上のボタンからこの画面をブックマークし、車載画面の案内に従って車両登録を完了してください。", true);
         else showBanner("招待コードが無効または期限切れです。", false);
         loadState(false);
       }).catch(function () {

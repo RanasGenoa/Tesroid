@@ -170,7 +170,7 @@ async function setupWithPinlessCar(
     method: "POST",
     url: "/api/auth/device-gate/complete-onboarding",
     headers: { authorization: `Bearer ${primaryToken}` },
-    payload: { pin, deviceName: "Onboarding Car", pinless: false },
+    payload: { deviceName: "Onboarding Car", pinless: false },
   });
   expect(onboard.statusCode).toBe(200);
 

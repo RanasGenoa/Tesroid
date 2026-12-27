@@ -95,7 +95,6 @@ export interface AdminInviteStatusResponse {
 }
 
 export interface DeviceOnboardingCompleteRequest {
-  readonly pin: string;
   readonly deviceName?: string;
   readonly pinless?: boolean;
 }
