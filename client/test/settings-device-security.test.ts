@@ -7,8 +7,8 @@ async function flushMicrotasks(): Promise<void> {
   }
 }
 
-describe("仕様 07 AC-24 設定モーダルのデバイス認証既定 OFF とオンデマンド QR 招待 UI", () => {
-  it("renders device auth OFF with QR hidden initially and shows SVG QR only after tapping invite button", async () => {
+describe("仕様 07 AC-24 設定モーダルのデバイス認証既定 OFF と ON 時限定オンデマンド QR 招待 UI", () => {
+  it("hides extra admin invite button while OFF and shows SVG QR only after tapping invite button while ON", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -17,10 +17,20 @@ describe("仕様 07 AC-24 設定モーダルのデバイス認証既定 OFF と�
     h.store.openModal({ kind: "settings", activeTab: "general" });
     await flushMicrotasks();
 
-    const badge = h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]');
-    const inviteBtn = h.settingsModalRoot.querySelector('[data-action="admin-invite-create"]');
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("OFF");
+    expect(h.settingsModalRoot.querySelector('[data-action="admin-invite-create"]')).toBeNull();
+    expect(h.settingsModalRoot.querySelector('[data-testid="admin-invite-qr-modal"]')).toBeNull();
 
-    expect(badge?.textContent).toContain("OFF");
+    // Switch to ON state and reopen settings modal
+    h.store.closeModal();
+    h.rest.deviceGateStatus = { enabled: true, adminCount: 1, carCount: 1 };
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+
+    const inviteBtn = h.settingsModalRoot.querySelector('[data-action="admin-invite-create"]');
+    expect(inviteBtn).not.toBeNull();
     expect(h.settingsModalRoot.querySelector('[data-testid="admin-invite-qr-modal"]')).toBeNull();
 
     inviteBtn?.click();
@@ -92,7 +102,7 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
     ).toContain("ON");
   });
 
-  it("starts fresh QR wizard even when stale admin and car counts exist while OFF", async () => {
+  it("resets stale admin/car counts before issuing fresh QR when starting wizard while OFF", async () => {
     const h = createHarness();
     h.rest.deviceGateStatus = { enabled: false, adminCount: 1, carCount: 1 };
     await h.store.bootstrap();
@@ -110,8 +120,14 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
 
     h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
     await flushMicrotasks();
+    const resetIdx = h.rest.calls.indexOf("PUT /api/auth/device-gate");
+    const inviteIdx = h.rest.calls.indexOf("POST /api/auth/admin-invite");
+    expect(resetIdx).toBeGreaterThanOrEqual(0);
+    expect(inviteIdx).toBeGreaterThan(resetIdx);
     expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-qr-step"]')).not.toBeNull();
-    expect(h.rest.calls).toContain("POST /api/auth/admin-invite");
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
+    ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
   });
 });
 
@@ -153,5 +169,65 @@ describe("仕様 07 AC-27 デバイス認証 OFF 時のアプリ内初期化確�
     expect(
       h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
     ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
+  });
+});
+
+describe("仕様 07 AC-28 初期セットアップ Step 2 / Step 3 キャンセルおよびモーダル閉鎖時の即時初期化", () => {
+  it("calls PUT /api/auth/device-gate reset when cancelling at Step 2 or Step 3, and when closing the modal mid-wizard", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+
+    // Cancel at Step 2 (QR waiting) -> calls reset
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    await flushMicrotasks();
+    expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-qr-step"]')).not.toBeNull();
+
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-cancel"]')?.click();
+    await flushMicrotasks();
+    expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(1);
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
+    ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
+
+    // Cancel at Step 3 (after smartphone enrolled) -> calls reset and clears adminCount
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    await flushMicrotasks();
+    h.rest.adminInviteStatusResult = { ok: true, status: 200, data: { state: "consumed" } };
+    h.clock.advanceBy(2_000);
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-pin-step"]'),
+    ).not.toBeNull();
+
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-cancel"]')?.click();
+    await flushMicrotasks();
+    expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(2);
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
+    ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
+
+    // Closing settings modal during Step 3 -> also calls reset
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    await flushMicrotasks();
+    h.clock.advanceBy(2_000);
+    await flushMicrotasks();
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-pin-step"]'),
+    ).not.toBeNull();
+
+    h.store.closeModal();
+    await flushMicrotasks();
+    expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(3);
   });
 });

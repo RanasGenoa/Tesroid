@@ -577,8 +577,8 @@ describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマ�
   });
 });
 
-describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共有・ON 確認パネル", () => {
-  it("renders bookmark copy/share controls, notices, and inline ON confirmation panel on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
+describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共有・ON/OFF 操作の車載画面一元化", () => {
+  it("renders bookmark copy/share controls, notices, and Settings guidance without ON/OFF controls on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac26-ui-");
     const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
       clock: new FakeClock(),
@@ -596,8 +596,10 @@ describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共
       expect(adminRes.body).toContain("共有 / ブックマーク");
       expect(adminRes.body).toContain("固定ドメイン");
       expect(adminRes.body).toContain("device-auth.json");
-      expect(adminRes.body).toContain("gate-on-confirm");
-      expect(adminRes.body).toContain("gate-off-confirm");
+      expect(adminRes.body).toContain("設定画面");
+      expect(adminRes.body).not.toContain("gate-toggle");
+      expect(adminRes.body).not.toContain("gate-on-confirm");
+      expect(adminRes.body).not.toContain("gate-off-confirm");
       expect(adminRes.body).not.toMatch(/\bconfirm\s*\(/);
       expect(adminRes.body).not.toMatch(/\blocalStorage\b/);
     } finally {
@@ -608,7 +610,7 @@ describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共
 });
 
 describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie・PIN 省略の完全初期化", () => {
-  it("resets all devices, pending pairings/invites, cookieSecret, and PIN-less trust on OFF via both main and admin routes", async () => {
+  it("resets all devices, pending pairings/invites, cookieSecret, and PIN-less trust on OFF via main route and removes PUT /pair/api/admin/gate", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac29-");
     const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
     const logger = new RecordingLogger();
@@ -622,6 +624,15 @@ describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie�
     try {
       const token = await setupWithPrimaryToken(app, "1234");
       const { adminCookie } = await enrollAdminAndEnableGate(app, token, "1234");
+
+      const removedAdminGate = await app.inject({
+        method: "PUT",
+        url: "/pair/api/admin/gate",
+        headers: { cookie: adminCookie },
+        payload: { enabled: false },
+      });
+      expect(removedAdminGate.statusCode).toBe(404);
+      expect(container.deviceAuth.isGateEnabled()).toBe(true);
 
       const pendingPairing = (
         await app.inject({ method: "POST", url: "/pair/api/start" })
@@ -677,32 +688,6 @@ describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie�
           })
         ).statusCode,
       ).toBe(401);
-
-      // Re-onboard and disable via /pair/api/admin/gate to verify admin cookie expiry as well.
-      const reEnrolled = await enrollAdminAndEnableGate(app, token, "1234");
-      const offAdmin = await app.inject({
-        method: "PUT",
-        url: "/pair/api/admin/gate",
-        headers: { cookie: reEnrolled.adminCookie },
-        payload: { enabled: false },
-      });
-      expect(offAdmin.statusCode).toBe(200);
-      expect(offAdmin.json()).toEqual({ enabled: false, adminCount: 0, carCount: 0 });
-      const adminCookies = Array.isArray(offAdmin.headers["set-cookie"])
-        ? offAdmin.headers["set-cookie"].map(String)
-        : [String(offAdmin.headers["set-cookie"])];
-      expect(
-        adminCookies.some(
-          (c) =>
-            c.startsWith("tesroid_admin=") && c.includes("Path=/pair/") && c.includes("Max-Age=0"),
-        ),
-      ).toBe(true);
-      expect(
-        adminCookies.some((c) => c.startsWith("tesroid_device=") && c.includes("Max-Age=0")),
-      ).toBe(true);
-      expect(
-        adminCookies.some((c) => c.startsWith("tesroid_trust=") && c.includes("Max-Age=0")),
-      ).toBe(true);
       expect(
         logger.entries.some(
           (e) =>
@@ -778,6 +763,79 @@ describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie�
       expect(issueRes.statusCode).toBe(200);
       expect(issueRes.json()).toEqual({ ok: true, issued: false });
       expect(container.deviceAuth.verifyDeviceTrust(carDeviceId, trustToken)).toBe(false);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-30 オンボーディング途中キャンセル時の半端登録管理スマホ・未使用招待の即時破棄", () => {
+  it("purges half-registered admin smartphone, revokes its tesroid_admin cookie, and invalidates unused invite on cancel", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac30-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app, "1234");
+      const invite1 = (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/admin-invite",
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json() as AdminInviteResponse;
+      const invite1Token = new URL(invite1.inviteUrl).searchParams.get("invite") ?? "";
+      const enrollRes = await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: invite1Token, name: "Provisional Phone" },
+      });
+      expect(enrollRes.statusCode).toBe(201);
+      const adminCookie = extractCookiePair(enrollRes.headers["set-cookie"]);
+      expect(container.deviceAuth.getGateStatus()).toEqual({
+        enabled: false,
+        adminCount: 1,
+        carCount: 0,
+      });
+
+      const unusedInvite = (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/admin-invite",
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json() as AdminInviteResponse;
+      const unusedToken = new URL(unusedInvite.inviteUrl).searchParams.get("invite") ?? "";
+
+      const cancelRes = await app.inject({
+        method: "PUT",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { enabled: false },
+      });
+      expect(cancelRes.statusCode).toBe(200);
+      expect(cancelRes.json()).toEqual({ enabled: false, adminCount: 0, carCount: 0 });
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/pair/api/admin/state",
+            headers: { cookie: adminCookie },
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/pair/api/admin/enroll",
+            payload: { invite: unusedToken },
+          })
+        ).statusCode,
+      ).toBe(404);
     } finally {
       await app.close();
       await container.dispose();

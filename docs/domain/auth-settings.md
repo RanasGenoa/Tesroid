@@ -62,7 +62,7 @@
   2. ゲート有効時、未承認リクエストは PIN 照合や `lockout.json` 更新へ到達させず HTTP `401` で遮断する。
   3. `cookieSecret` および `trustToken` の平文はログ・ステータス応答へ出力せず、サーバー永続化は `trustTokenSha256` のみとする（招待トークンもハッシュのみインメモリ保持）。
   4. PIN 変更時はメモリ上の全 `trustTokenSha256` を同期クリアした上で永続化し、次回接続時の PIN 省略ログインを即座に失効させる。
-  5. デバイス認証 OFF 化（`setGateEnabled(false)`）時は全登録端末・保留中ペアリング申請・未使用招待をクリアして `cookieSecret` を再生成し、残存データ有無にかかわらず PIN 省略ログイン（発行・判定・検証）は `enabled === true` のときのみ許可する。
+  5. デバイス認証の ON / OFF 操作は車載設定エンドポイント（`PUT /api/auth/device-gate`・`completeOnboarding`）に一元化し、管理用スマホ画面（`/pair/admin/`）には切替 API を公開しない。OFF 化およびオンボーディング途中キャンセル時の `setGateEnabled(false)` は全登録端末・保留中ペアリング申請・未使用招待をクリアして `cookieSecret` を再生成し、残存データ有無にかかわらず PIN 省略ログイン（発行・判定・検証）は `enabled === true` のときのみ許可する。
   6. 端末解除（`revoke`）時は当該 `deviceId` のみ無効化し、`app` 層経由でその `deviceId` に紐づくアクティブ WS 接続だけを `4401` で切断する（他ディスプレイの視聴は継続）。
   7. `device-auth.json` は `FACTORY_RESET_DATA_ENTRIES` に含める。スマホ紛失時は `/data/device-auth.json` を削除してコンテナ再起動すればゲートのみ安全解除できる。
 - 状態変更経路: `DeviceAuthStore` の公開メソッドおよび `transitionPairingState` 経由のみ。
