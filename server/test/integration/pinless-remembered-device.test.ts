@@ -385,7 +385,7 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
     }
 
     try {
-      const { carDeviceId, carCookie } = await setupWithPinlessCar(app, "9876");
+      const { adminCookie, carDeviceId, carCookie } = await setupWithPinlessCar(app, "9876");
       const verifyRes = await app.inject({
         method: "POST",
         url: "/api/auth/verify",
@@ -407,6 +407,20 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
         headers: { authorization: `Bearer ${primaryToken}` },
         payload: { pin: "4321" },
       });
+      // Re-issue a trust token under the new PIN, then disable pinless to emit "revoked".
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        remoteAddress: "203.0.113.42",
+        headers: { cookie: carCookie },
+        payload: { pin: "4321" },
+      });
+      await app.inject({
+        method: "PATCH",
+        url: `/pair/api/admin/devices/${carDeviceId}`,
+        headers: { cookie: adminCookie },
+        payload: { pinless: false },
+      });
 
       const events = logger.entries.filter((e) => e.event === "device_trust_lifecycle");
       expect(events.map((e) => e.fields.action)).toEqual([
@@ -414,6 +428,8 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
         "verified",
         "rejected",
         "revoked_all",
+        "issued",
+        "revoked",
       ]);
       const serialized = JSON.stringify(events);
       expect(serialized).not.toContain("9876");

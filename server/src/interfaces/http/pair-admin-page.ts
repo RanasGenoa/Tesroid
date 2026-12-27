@@ -150,6 +150,8 @@ export function renderAdminPairingHtml(): string {
             if (!r.ok) { showBanner("承認に失敗しました。", false); return; }
             showBanner("端末を承認しました。", true);
             loadState(false);
+          }).catch(function () {
+            showBanner("通信に失敗しました。電波状況を確認してください。", false);
           });
         });
         var rejectBtn = el("button", "btn btn-secondary btn-sm", "拒否");
@@ -158,7 +160,12 @@ export function renderAdminPairingHtml(): string {
           fetch("/pair/api/admin/pairings/" + encodeURIComponent(item.id) + "/reject", {
             method: "POST",
             credentials: "same-origin",
-          }).then(function () { loadState(false); });
+          }).then(function (r) {
+            if (!r.ok) { showBanner("拒否処理に失敗しました。", false); return; }
+            loadState(false);
+          }).catch(function () {
+            showBanner("通信に失敗しました。電波状況を確認してください。", false);
+          });
         });
         row.appendChild(approveBtn);
         row.appendChild(rejectBtn);
@@ -198,6 +205,8 @@ export function renderAdminPairingHtml(): string {
             if (!r.ok) { showBanner("名前の更新に失敗しました。", false); return; }
             showBanner("名前を更新しました。", true);
             loadState(false);
+          }).catch(function () {
+            showBanner("通信に失敗しました。電波状況を確認してください。", false);
           });
         });
         row.appendChild(nameInput);
@@ -212,7 +221,12 @@ export function renderAdminPairingHtml(): string {
               credentials: "same-origin",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ pinless: !dev.pinless }),
-            }).then(function () { loadState(false); });
+            }).then(function (r) {
+              if (!r.ok) { showBanner("PIN 省略設定の更新に失敗しました。", false); return; }
+              loadState(false);
+            }).catch(function () {
+              showBanner("通信に失敗しました。電波状況を確認してください。", false);
+            });
           });
           row.appendChild(pinlessBtn);
         }
@@ -226,11 +240,13 @@ export function renderAdminPairingHtml(): string {
             if (revokeTimer !== null) clearTimeout(revokeTimer);
             revokeTimer = setTimeout(function () {
               revokeArmedId = null;
+              revokeTimer = null;
               if (!isEditingInput()) loadState(false);
             }, 5000);
             revokeBtn.textContent = "もう一度押して解除";
             return;
           }
+          if (revokeTimer !== null) { clearTimeout(revokeTimer); revokeTimer = null; }
           revokeArmedId = null;
           fetch("/pair/api/admin/devices/" + encodeURIComponent(dev.id), {
             method: "DELETE",
@@ -239,6 +255,8 @@ export function renderAdminPairingHtml(): string {
             if (!r.ok) { showBanner("解除できませんでした（デバイス認証 ON 中の最後の管理端末は解除不可）。", false); return; }
             showBanner("端末を解除しました。", true);
             loadState(false);
+          }).catch(function () {
+            showBanner("通信に失敗しました。電波状況を確認してください。", false);
           });
         });
         row.appendChild(revokeBtn);

@@ -23,6 +23,7 @@ export interface DeviceSecurityState {
   phase: DeviceAuthUiPhase;
   pollTimer: InvitePollTimerHandle | null;
   error: string | null;
+  opSeq: number;
 }
 
 export const DEVICE_AUTH_NOTICES: readonly string[] = [
@@ -44,6 +45,16 @@ export function buildSafeQrElement(doc: Document, svgMarkup: string): HTMLElemen
     const parsed = new Parser().parseFromString(svgMarkup, "image/svg+xml");
     const svg = parsed.documentElement;
     if (svg && svg.nodeName.toLowerCase() === "svg") {
+      for (const unsafe of [...svg.querySelectorAll("script, foreignObject")]) {
+        unsafe.remove();
+      }
+      for (const node of [svg, ...svg.querySelectorAll("*")]) {
+        for (const attr of [...node.attributes]) {
+          if (attr.name.toLowerCase().startsWith("on")) {
+            node.removeAttribute(attr.name);
+          }
+        }
+      }
       wrap.appendChild(doc.importNode(svg, true));
       return wrap;
     }
@@ -69,14 +80,23 @@ export function startInvitePoll(
   inviteId: string,
 ): void {
   stopInvitePoll(sec, ctx);
+  const seq = sec.opSeq;
   const scheduleNext = () => {
     sec.pollTimer = ctx.clock.setTimeout(() => {
       sec.pollTimer = null;
-      if (sec.phase.kind !== "ONBOARD_WAIT_QR" || sec.phase.invite.inviteId !== inviteId) {
+      if (
+        seq !== sec.opSeq ||
+        sec.phase.kind !== "ONBOARD_WAIT_QR" ||
+        sec.phase.invite.inviteId !== inviteId
+      ) {
         return;
       }
       void ctx.store.getAdminInviteStatus(inviteId).then((res) => {
-        if (sec.phase.kind !== "ONBOARD_WAIT_QR" || sec.phase.invite.inviteId !== inviteId) {
+        if (
+          seq !== sec.opSeq ||
+          sec.phase.kind !== "ONBOARD_WAIT_QR" ||
+          sec.phase.invite.inviteId !== inviteId
+        ) {
           return;
         }
         if (!res.ok) {
@@ -119,11 +139,13 @@ function buildNoticeList(doc: Document): HTMLElement {
 }
 
 function cancelOnboardingAndReset(sec: DeviceSecurityState, ctx: GeneralTabContext): void {
+  const seq = ++sec.opSeq;
   stopInvitePoll(sec, ctx);
   sec.error = null;
   sec.phase = { kind: "IDLE" };
   ctx.rerender();
   void ctx.store.setDeviceGateEnabled(false).then((res) => {
+    if (seq !== sec.opSeq) return;
     if (res.ok) sec.status = res.data;
     else sec.error = res.error;
     ctx.rerender();
@@ -160,12 +182,14 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "注意事項を確認して次へ",
               () => {
+                const seq = ++sec.opSeq;
                 sec.error = null;
                 void (async () => {
                   const hasResidual =
                     (sec.status?.adminCount ?? 0) > 0 || (sec.status?.carCount ?? 0) > 0;
                   if (hasResidual) {
                     const resetRes = await ctx.store.setDeviceGateEnabled(false);
+                    if (seq !== sec.opSeq || sec.phase.kind !== "ONBOARD_NOTICE") return;
                     if (!resetRes.ok) {
                       sec.error = resetRes.error;
                       ctx.rerender();
@@ -174,7 +198,7 @@ export function renderDeviceAuthPhasePanel(
                     sec.status = resetRes.data;
                   }
                   const res = await ctx.store.createAdminInvite();
-                  if (sec.phase.kind !== "ONBOARD_NOTICE") return;
+                  if (seq !== sec.opSeq || sec.phase.kind !== "ONBOARD_NOTICE") return;
                   if (!res.ok) {
                     sec.error = res.error;
                     ctx.rerender();
@@ -194,6 +218,7 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "キャンセル",
               () => {
+                sec.opSeq += 1;
                 stopInvitePoll(sec, ctx);
                 sec.error = null;
                 sec.phase = { kind: "IDLE" };
@@ -285,10 +310,12 @@ export function renderDeviceAuthPhasePanel(
               phase.submitting ? "登録中..." : "この車両を登録してデバイス認証を ON にする",
               () => {
                 if (phase.submitting) return;
+                const seq = ++sec.opSeq;
                 phase.submitting = true;
                 sec.error = null;
                 ctx.rerender();
                 void ctx.store.completeDeviceOnboarding({ pinless: phase.pinless }).then((res) => {
+                  if (seq !== sec.opSeq) return;
                   if (!res.ok) {
                     phase.submitting = false;
                     sec.error = res.error;
@@ -337,7 +364,7 @@ export function renderDeviceAuthPhasePanel(
             [
               "登録済みの管理用スマホ・承認済み車載端末・保留中の申請・未使用の招待はすべて削除されます。",
               "既存の Cookie と PIN 省略ログイン設定はすべて無効化されます。",
-              "再度 ON にする場合は、注意事項確認 → スマホ QR 登録 → 車載 PIN 登録を最初からやり直してください。",
+              "再度 ON にする場合は、注意事項確認 → スマホ QR 登録 → この車両を登録して同時 ON を最初からやり直してください。",
             ].map((text) => el(doc, "li", { text })),
           ),
           el(doc, "div", { className: "row-actions" }, [
@@ -345,8 +372,10 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "初期化して OFF にする",
               () => {
+                const seq = ++sec.opSeq;
                 sec.error = null;
                 void ctx.store.setDeviceGateEnabled(false).then((res) => {
+                  if (seq !== sec.opSeq) return;
                   if (res.ok) {
                     sec.status = res.data;
                     sec.phase = { kind: "IDLE" };
@@ -365,6 +394,7 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "キャンセル",
               () => {
+                sec.opSeq += 1;
                 sec.error = null;
                 sec.phase = { kind: "IDLE" };
                 ctx.rerender();
@@ -402,6 +432,7 @@ export function renderDeviceAuthPhasePanel(
               doc,
               "閉じる",
               () => {
+                sec.opSeq += 1;
                 sec.phase = { kind: "IDLE" };
                 ctx.rerender();
               },

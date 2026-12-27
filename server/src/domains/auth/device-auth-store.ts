@@ -226,12 +226,23 @@ export class DeviceAuthStore {
     return started;
   }
 
-  checkPairingStatus(id: string): {
+  hasApprovedCarDevice(deviceId: string): boolean {
+    const dev = this.devices.get(deviceId);
+    return dev !== undefined && dev.kind === "car";
+  }
+
+  checkPairingStatus(
+    id: string,
+    currentCarDeviceId?: string | null,
+  ): {
     readonly state: "pending" | "approved" | "rejected" | "expired" | "unknown";
     readonly cookieValue?: string;
   } {
-    const result = this.pairingTracker.checkStatus(id, this.deps.clock.nowMs(), (deviceId) =>
-      this.devices.has(deviceId),
+    const result = this.pairingTracker.checkStatus(
+      id,
+      this.deps.clock.nowMs(),
+      (deviceId) => this.hasApprovedCarDevice(deviceId),
+      currentCarDeviceId,
     );
     if (result.approvedDeviceId !== undefined) {
       return {
@@ -336,6 +347,7 @@ export class DeviceAuthStore {
       existing.kind === "car" && typeof patch.pinless === "boolean"
         ? patch.pinless
         : existing.pinless;
+    const hadTrust = existing.trustTokenSha256 !== null;
     const updated: StoredDeviceRecord = {
       ...existing,
       name: nextName,
@@ -345,6 +357,9 @@ export class DeviceAuthStore {
     };
     this.devices.set(deviceId, updated);
     await this.persist();
+    if (hadTrust && !nextPinless) {
+      this.deps.logger.info("device_trust_lifecycle", { action: "revoked" });
+    }
     return toPublicDevice(updated);
   }
 
@@ -362,9 +377,13 @@ export class DeviceAuthStore {
         400,
       );
     }
+    const hadTrust = existing.trustTokenSha256 !== null;
     this.devices.delete(deviceId);
     await this.persist();
     this.deps.logger.info("device_pairing_lifecycle", { action: "device_revoked" });
+    if (hadTrust) {
+      this.deps.logger.info("device_trust_lifecycle", { action: "revoked" });
+    }
     return { revoked: true, kind: existing.kind };
   }
 

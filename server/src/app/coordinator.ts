@@ -103,6 +103,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.ws = new WsHandlers({
       clock: deps.clock,
       settings: deps.settings,
+      deviceAuth: deps.deviceAuth,
       session: deps.session,
       browser: deps.browser,
       streaming: deps.streaming,
@@ -269,7 +270,16 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     if (!result.revoked) {
       return false;
     }
-    const disconnect = this.deps.session.revokeSessionsByDeviceId(deviceId, "Device revoked");
+    const revokedTokens = this.deps.auth.revokeTokensByDeviceId?.(deviceId) ?? [];
+    this.ws.revokePendingByDeviceId(deviceId, "Device revoked");
+    const disconnect = this.deps.session.revokeSessionsByDeviceId(
+      deviceId,
+      "Device revoked",
+      revokedTokens,
+    );
+    for (const id of disconnect.revokedIds) {
+      this.deps.streaming.handleSocketRemoved(id);
+    }
     if (disconnect.primaryLost) {
       this.deps.power.onPrimaryDisconnected();
     }

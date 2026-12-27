@@ -17,6 +17,7 @@ export function createDeviceSecurityState(): DeviceSecurityState {
     phase: { kind: "IDLE" },
     pollTimer: null,
     error: null,
+    opSeq: 0,
   };
 }
 
@@ -25,7 +26,9 @@ export function resetDeviceSecurityState(
   onAbortPendingOnboarding?: () => void,
 ): void {
   const shouldAbort =
-    sec.phase.kind === "ONBOARD_WAIT_QR" || sec.phase.kind === "ONBOARD_CAR_CONFIRM";
+    sec.phase.kind === "ONBOARD_WAIT_QR" ||
+    (sec.phase.kind === "ONBOARD_CAR_CONFIRM" && !sec.phase.submitting);
+  sec.opSeq += 1;
   stopInvitePoll(sec);
   sec.status = null;
   sec.loaded = false;
@@ -45,7 +48,9 @@ export function renderDeviceSecuritySection(
 ): HTMLElement {
   if (!sec.loaded && !sec.loading) {
     sec.loading = true;
+    const seq = sec.opSeq;
     void ctx.store.getDeviceGateStatus().then((res) => {
+      if (seq !== sec.opSeq) return;
       sec.loading = false;
       sec.loaded = true;
       if (res.ok) {
@@ -100,6 +105,7 @@ export function renderDeviceSecuritySection(
       doc,
       mainLabel,
       () => {
+        sec.opSeq += 1;
         stopInvitePoll(sec, ctx);
         sec.error = null;
         sec.phase = gateEnabled ? { kind: "DISABLE_CONFIRM" } : { kind: "ONBOARD_NOTICE" };
@@ -119,9 +125,11 @@ export function renderDeviceSecuritySection(
         doc,
         "管理用スマホを追加招待",
         () => {
+          const seq = ++sec.opSeq;
           stopInvitePoll(sec, ctx);
           sec.error = null;
           void ctx.store.createAdminInvite().then((res) => {
+            if (seq !== sec.opSeq) return;
             if (res.ok) {
               sec.phase = { kind: "EXTRA_INVITE_QR", invite: res.data };
             } else {

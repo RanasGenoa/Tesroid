@@ -16,8 +16,6 @@ export const PAIR_BASE_STYLE = `
   .guide-box { border-color: #38bdf8; }
   .notice-list { margin: 10px 0 0; padding-left: 18px; color: #cbd5e1; font-size: 13px; line-height: 1.55; display: flex; flex-direction: column; gap: 4px; }
   div.notice-list { padding-left: 0; }
-  .confirm-panel { margin-top: 12px; padding: 12px; border-radius: 10px; background: #172033; border: 1px solid #f59e0b; display: flex; flex-direction: column; gap: 10px; }
-  .confirm-title { margin: 0; font-size: 14px; font-weight: 700; color: #fcd34d; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid transparent; font-size: 15px; font-weight: 600; cursor: pointer; background: #0ea5e9; color: #082f49; }
   .btn:active { transform: scale(0.98); }
   .btn-secondary { background: #334155; color: #f8fafc; }
@@ -68,6 +66,7 @@ export function renderCarPairingHtml(): string {
     var countTimer = null;
     var currentId = null;
     var expiresAtMs = 0;
+    var pollInFlight = false;
 
     adminUrlEl.textContent = location.origin + "/pair/admin/";
 
@@ -88,6 +87,7 @@ export function renderCarPairingHtml(): string {
 
     function startPairing() {
       clearTimers();
+      pollInFlight = false;
       retryBtn.hidden = true;
       codeEl.textContent = "------";
       statusEl.textContent = "管理用スマホで下の URL を開き、6 桁コードを確認して「承認する」をタップしてください。";
@@ -108,9 +108,10 @@ export function renderCarPairingHtml(): string {
     }
 
     function pollStatus() {
-      if (!currentId) return;
+      if (!currentId || pollInFlight) return;
+      pollInFlight = true;
       fetch("/pair/api/status/" + encodeURIComponent(currentId), { credentials: "same-origin" })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { if (!r.ok) throw new Error("status_failed"); return r.json(); })
         .then(function (data) {
           if (data.state === "approved") {
             clearTimers();
@@ -129,7 +130,8 @@ export function renderCarPairingHtml(): string {
             retryBtn.hidden = false;
           }
         })
-        .catch(function () {});
+        .catch(function () {})
+        .finally(function () { pollInFlight = false; });
     }
 
     retryBtn.addEventListener("click", startPairing);

@@ -35,7 +35,8 @@
    - リバースプロキシ側のバッファリング（`proxy_buffering`）を必ず **OFF** にします。バッファリングが有効な場合、H.264フレームがプロキシ内に滞留し、致命的な遅延やカクつきが発生します。
    - 接続タイムアウト（Read/Send Timeout）を長期間（24時間以上）に設定し、走行中の不意な切断を防止します。
 5. **リバースプロキシ配下の認証 IP レート制限（`TRUST_PROXY` 設定）**:
-   - リバースプロキシ経由では Tesroid から見える接続元が常にプロキシ IP になります。認証エンドポイントの IP レート制限をクライアント単位で機能させるには、同一ホスト上の Caddy / Nginx / SSH トンネルなら `.env` に `TRUST_PROXY=loopback`、別 Docker ネットワークの専用 Caddy コンテナ等から中継する場合は `TRUST_PROXY=true` を明示設定してください（既定は転送ヘッダー偽装防止のため `false`）。なお、`/api/metrics/*` および `/api/telemetry/*` のループバック免除は転送ヘッダー検出時に無効のまま安全側で維持されます。
+   - リバースプロキシ経由では Tesroid から見える接続元が常にプロキシ IP になります。認証エンドポイントの IP レート制限をクライアント単位で機能させるには、同一ホスト上の `127.0.0.1` 経由（ホスト上の Caddy / Nginx・SSH リモートポートフォワード）なら `.env` に `TRUST_PROXY=loopback`、別 Docker コンテナ網（`reverse_proxy tesroid:8080`）や WireGuard 中継（`reverse_proxy <WG_HOME_IP>:9001`）など接続元ソケット IP が非ループバックになる構成では `TRUST_PROXY=true` を明示設定してください（既定は転送ヘッダー偽装防止のため `false`）。
+   - **`TRUST_PROXY=true` 運用時の注意**: 転送ヘッダー偽装を防ぐため、Tesroid のポート（`9001` / `8080`）を外部や非信頼ネットワークへ直接公開しないでください（専用 Docker ネットワークで `ports:` を外す、またはファイアウォールで WireGuard インターフェースのみ許可する）。なお、`/api/metrics/*` および `/api/telemetry/*` のループバック免除は転送ヘッダー検出時に無効のまま安全側で維持されます。
 
 > [!NOTE]
 > **公開サブドメイン命名に関するセキュリティ注意（Certificate Transparency）**:
@@ -93,7 +94,7 @@ Caddy は Let's Encrypt / ZeroSSL の証明書取得・自動更新を完全自�
 ```
 
 - 無料 DDNS（DuckDNS 等）と組み合わせることで、外部プロキシサービスを通過せず完全無料で HTTPS 公開できます。
-- Tesroid 側の `ports:` を外し、専用 Caddy と同一の外部隔離ネットワーク（例: `tesroid-edge`）のみに参加させることで、万が一の侵入時も NAS 内の他コンテナへの横展開を防げます（Caddy 側の転送先は `reverse_proxy tesroid:8080`）。
+- Tesroid 側の `ports:` を外し、専用 Caddy と同一の外部隔離ネットワーク（例: `tesroid-edge`）のみに参加させることで、万が一の侵入時も NAS 内の他コンテナへの横展開を防げます（Caddy 側の転送先は `reverse_proxy tesroid:8080`）。この場合、接続元は Caddy コンテナの非ループバック IP となるため Tesroid 側の `.env` に `TRUST_PROXY=true` を設定してください（`ports:` を外して非信頼ネットワークから到達不能に保つことが前提）。
 
 #### 3. Nginx による構成
 既存の Nginx サーバーがある場合は、以下の設定スニペットを `/etc/nginx/conf.d/tesroid.conf` に追加します。
@@ -234,7 +235,7 @@ SSH よりオーバーヘッドを下げ、WebSocket / 動画転送を安定さ�
        }
    }
    ```
-   自宅サーバーのファイアウォールでは、WireGuard インターフェース（`wg0`）から `<WG_HOME_IP>:9001` へのアクセスのみを許可し、LAN やインターネットへ直接ポート `9001` を晒さないようにしてください。
+   自宅サーバーのファイアウォールでは、WireGuard インターフェース（`wg0`）から `<WG_HOME_IP>:9001` へのアクセスのみを許可し、LAN やインターネットへ直接ポート `9001` を晒さないようにしてください。この構成では接続元が `<WG_VPS_IP>`（非ループバック）となるため、クライアント単位の認証 IP レート制限を使う場合は `.env` に `TRUST_PROXY=true` を設定してください。
 
 ---
 

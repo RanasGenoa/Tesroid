@@ -129,7 +129,7 @@ export async function authenticatePrimaryDevice(
       remainingAttempts: null,
     };
   }
-  const token = k.deps.auth.issueToken("PRIMARY").token;
+  const token = k.deps.auth.issueToken("PRIMARY", deviceId).token;
   return finalizePrimarySession(k, transport, token);
 }
 
@@ -165,9 +165,9 @@ export async function authenticatePrimaryPin(
       timezone: currentSettings.timezone,
     });
     await k.deps.auth.resetLockout();
-    token = k.deps.auth.issueToken("PRIMARY").token;
+    token = k.deps.auth.issueToken("PRIMARY", transport.deviceId ?? null).token;
   } else {
-    const result = await k.deps.auth.verifyPin(pin, "PRIMARY");
+    const result = await k.deps.auth.verifyPin(pin, "PRIMARY", transport.deviceId ?? null);
     if (!result.ok) {
       return {
         ok: false,
@@ -188,7 +188,11 @@ export async function authenticateSecondaryPin(
   transport: SessionTransportPort,
   pin: string,
 ): Promise<SessionAuthOutcome> {
-  const result = await k.deps.auth.verifyPin(pin, "SECONDARY_STREAMING");
+  const result = await k.deps.auth.verifyPin(
+    pin,
+    "SECONDARY_STREAMING",
+    transport.deviceId ?? null,
+  );
   if (!result.ok) {
     return {
       ok: false,
