@@ -118,8 +118,7 @@ export class PinAndStatusViews {
     if (this.menuOpen) {
       const backdrop = el(doc, "div", { className: "pin-menu-backdrop" });
       backdrop.addEventListener("click", () => {
-        this.menuOpen = false;
-        this.render(this.store.getState());
+        this.closeMenu();
       });
       shell.appendChild(backdrop);
 
@@ -138,7 +137,7 @@ export class PinAndStatusViews {
             "前席の接続開始と同時に自動で視聴開始",
             "connect-rear-standby",
             () => {
-              this.menuOpen = false;
+              this.closeMenu();
               if (pinlessActive) {
                 void this.store.loginSecondaryDevice();
                 return;
@@ -160,7 +159,7 @@ export class PinAndStatusViews {
             "open-settings-from-pin",
             () => {
               if (pinlessActive) {
-                this.menuOpen = false;
+                this.closeMenu();
                 void this.store.openSettingsWithDeviceAuth();
                 return;
               }
@@ -168,7 +167,7 @@ export class PinAndStatusViews {
                 showToast(doc, "設定コンソールは PIN を 4 桁以上入力してから開けます", "info");
                 return;
               }
-              this.menuOpen = false;
+              this.closeMenu();
               this.store.openSettingsWithAuthCheck(this.pinBuffer);
             },
           ),
@@ -180,7 +179,7 @@ export class PinAndStatusViews {
             "初期設定や基本操作・HUD の見方を確認",
             "open-guide-from-pin",
             () => {
-              this.menuOpen = false;
+              this.closeMenu();
               this.store.openModal({ kind: "onboarding_guide" });
             },
           ),
@@ -360,6 +359,11 @@ export class PinAndStatusViews {
     );
     btn.addEventListener("click", onClick);
     return btn;
+  }
+
+  private closeMenu(): void {
+    this.menuOpen = false;
+    this.render(this.store.getState());
   }
 
   private handleKeypadPress(key: string): void {
