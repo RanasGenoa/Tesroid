@@ -92,7 +92,7 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
     ).toContain("ON");
   });
 
-  it("shows confirmation panel before re-enabling when admin and car are already registered", async () => {
+  it("starts fresh QR wizard even when stale admin and car counts exist while OFF", async () => {
     const h = createHarness();
     h.rest.deviceGateStatus = { enabled: false, adminCount: 1, carCount: 1 };
     await h.store.bootstrap();
@@ -105,22 +105,53 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
     h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
     await flushMicrotasks();
     expect(
-      h.settingsModalRoot.querySelector('[data-testid="device-auth-reenable-confirm"]'),
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-notice-step"]'),
     ).not.toBeNull();
 
-    // Cancel keeps OFF and does not call API
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    await flushMicrotasks();
+    expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-qr-step"]')).not.toBeNull();
+    expect(h.rest.calls).toContain("POST /api/auth/admin-invite");
+  });
+});
+
+describe("仕様 07 AC-27 デバイス認証 OFF 時のアプリ内初期化確認パネルと完全リセット", () => {
+  it("shows inline reset confirmation before disabling, preserves ON on cancel, and resets counts to 0/0 on confirm", async () => {
+    const h = createHarness();
+    h.rest.deviceGateStatus = { enabled: true, adminCount: 1, carCount: 2 };
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    const confirmPanel = h.settingsModalRoot.querySelector(
+      '[data-testid="device-auth-disable-confirm"]',
+    );
+    expect(confirmPanel?.textContent).toContain("すべて削除");
+
+    // Cancel keeps ON and does not call API
     h.settingsModalRoot.querySelector('[data-action="device-gate-cancel"]')?.click();
     await flushMicrotasks();
     expect(h.rest.calls).not.toContain("PUT /api/auth/device-gate");
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
+    ).toContain("ON");
 
-    // Re-open and confirm
+    // Re-open and confirm OFF -> resets status to 0/0 and badge to OFF
     h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
     await flushMicrotasks();
-    h.settingsModalRoot.querySelector('[data-action="device-gate-confirm-on"]')?.click();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-confirm-off"]')?.click();
     await flushMicrotasks();
     expect(h.rest.calls).toContain("PUT /api/auth/device-gate");
     expect(
       h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
-    ).toContain("ON");
+    ).toContain("OFF");
+    expect(
+      h.settingsModalRoot.querySelector('[data-testid="settings-device-security"]')?.textContent,
+    ).toContain("管理用スマホ: 0 台 / 承認済み車載端末: 0 台");
   });
 });

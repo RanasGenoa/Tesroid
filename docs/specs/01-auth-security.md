@@ -109,9 +109,11 @@
   - 管理用スマホの `/pair/admin/` には申請コード・有効期限・申請時刻・ブラウザ/OS 概要ヒント・概算接続元ヒントを表示する。承認時は対象端末へ `tesroid_device` Cookie を発行し、車側が自動で `/` へ遷移する（端末名変更・遠隔解除も管理画面で実行可）。
 - **遠隔解除・完全リセット・緊急復旧**:
   - 管理画面で端末を解除（`revoke`）すると即座に無効化し、当該 `deviceId` に紐づくアクティブ WS 接続のみコード `4401` で切断する（他ディスプレイは維持）。
+  - デバイス認証を OFF にすると（`PUT /api/auth/device-gate { enabled: false }` / `PUT /pair/api/admin/gate { enabled: false }`）、`enabled: false` への変更と同時に登録済み管理用スマホ・承認済み車載端末・保留中ペアリング申請・未使用招待をすべて破棄し、`cookieSecret` を再生成して既存 Cookie を無効化する。さらに応答で `tesroid_device`・`tesroid_trust`（`/pair/api/admin/gate` では `tesroid_admin` も含む）を `Max-Age=0` で失効させる。
   - `FACTORY_RESET_DATA_ENTRIES` に `device-auth.json` を含める。管理用スマホ紛失時は `/data/device-auth.json` を削除してコンテナ再起動することでデバイス認証のみを安全解除できる（`settings.json` と Chrome プロファイルは保持）。
 
 ### 2.6 承認済み端末の PIN 省略ログイン（2 鍵 HttpOnly Cookie / Plan 009 Phase 3）
+- **有効条件**: PIN 省略ログインの発行・判定・検証はすべて **デバイス認証が有効（`enabled === true`）** であることを前提とする。`enabled === false` のときは残存データや既存 Cookie があっても常に無効（発行なし・`devicePinlessEligible: false`・`DEVICE_NOT_TRUSTED`）とする。
 - **端末別 `pinless` 設定**: 管理用スマホの `/pair/admin/` で承認済み車載端末ごとに `pinless`（ON / OFF）を切り替えられる（点検・修理預け時に一時的に `false` へ戻す運用を想定）。
 - **二重鍵発行と認証**:
   - `pinless: true` の承認済み端末が初回 PIN 認証に成功すると、32 バイトランダム記憶トークンを発行し `tesroid_trust` Cookie（`HttpOnly; Secure; SameSite=Strict; Path=/`）として保存する。サーバーは SHA-256 ハッシュのみ `/data/device-auth.json` に永続化する。
@@ -256,6 +258,10 @@
   - **Given** デバイス認証 OFF 状態・プライマリ認証済みクライアント
   - **When** 管理スマホ招待を発行して消費前後の状態 API を確認し、`POST /api/auth/device-gate/complete-onboarding` を誤 PIN・正 PIN の順で呼び出す
   - **Then** 招待状態は `pending` から `consumed` へ遷移し、誤 PIN 時は HTTP `401`（失敗回数加算・ゲート OFF 維持）となり、正 PIN 時のみ現在ブラウザへ `HttpOnly; Secure; SameSite=Strict` の `tesroid_device`（`pinless: true` 時は `tesroid_trust` も）を発行しつつ原子的に `enabled: true` へ遷移する。
+- **AC-29 (デバイス認証 OFF 時の全登録端末・Cookie・PIN 省略の完全初期化)**:
+  - **Given** 管理用スマホ・承認済み車載端末（`pinless: true`・記憶トークン発行済み）が登録され、デバイス認証が ON のサーバー（および `enabled: false` のまま旧データに記憶トークンが残存する状態）
+  - **When** `PUT /api/auth/device-gate { enabled: false }` または `PUT /pair/api/admin/gate { enabled: false }` を実行する、あるいは `enabled: false` 状態で `GET /api/status`・`POST /api/auth/trust`・WS `DEVICE` 認証を試行する
+  - **Then** OFF 操作時は `enabled: false` かつ登録端末数 `0 / 0` に初期化され、`cookieSecret` 再生成により旧 Cookie・未使用招待・保留中ペアリング申請がすべて無効化され、応答に `Max-Age=0` の失効 `Set-Cookie`（`tesroid_device`・`tesroid_trust`、管理 API では `tesroid_admin` も）が付与される。また `enabled: false` 時は残存データがあっても PIN 省略ログインは常に無効となる。
 
 ---
 

@@ -88,9 +88,20 @@ export class DeviceAuthStore {
         400,
       );
     }
-    this.enabled = enabled;
+    if (!enabled) {
+      this.enabled = false;
+      this.devices.clear();
+      this.cookieSecret = generateCookieSecret();
+      this.pairingTracker.clear();
+      this.inviteTracker.clear();
+      await this.persist();
+      this.deps.logger.info("device_pairing_lifecycle", { action: "gate_disabled_reset" });
+      this.deps.logger.info("device_pairing_lifecycle", { action: "gate_toggled", enabled: false });
+      return this.getGateStatus();
+    }
+    this.enabled = true;
     await this.persist();
-    this.deps.logger.info("device_pairing_lifecycle", { action: "gate_toggled", enabled });
+    this.deps.logger.info("device_pairing_lifecycle", { action: "gate_toggled", enabled: true });
     return this.getGateStatus();
   }
 
@@ -357,8 +368,11 @@ export class DeviceAuthStore {
     return { revoked: true, kind: existing.kind };
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-29)
   async issueDeviceTrust(deviceId: string): Promise<string | null> {
+    if (!this.enabled) {
+      return null;
+    }
     const existing = this.devices.get(deviceId);
     if (existing === undefined || existing.kind !== "car" || !existing.pinless) {
       return null;
@@ -370,8 +384,11 @@ export class DeviceAuthStore {
     return token;
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — GET /api/status 用の無音判定
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-29) — GET /api/status 用の無音判定
   isDeviceTrustEligible(deviceId: string, rawTrustToken: string | null | undefined): boolean {
+    if (!this.enabled) {
+      return false;
+    }
     if (typeof rawTrustToken !== "string" || rawTrustToken.length === 0) {
       return false;
     }
@@ -387,8 +404,11 @@ export class DeviceAuthStore {
     return matchesSha256Hex(rawTrustToken, existing.trustTokenSha256);
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27, AC-29)
   verifyDeviceTrust(deviceId: string, rawTrustToken: string | null | undefined): boolean {
+    if (!this.enabled) {
+      return false;
+    }
     const ok = this.isDeviceTrustEligible(deviceId, rawTrustToken);
     this.deps.logger.info("device_trust_lifecycle", { action: ok ? "verified" : "rejected" });
     return ok;

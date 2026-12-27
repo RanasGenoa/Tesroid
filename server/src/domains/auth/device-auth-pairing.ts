@@ -119,6 +119,10 @@ export class DevicePairingTracker {
     return pending;
   }
 
+  clear(): void {
+    this.pairings.clear();
+  }
+
   private pendingCount(): number {
     let count = 0;
     for (const entry of this.pairings.values()) {

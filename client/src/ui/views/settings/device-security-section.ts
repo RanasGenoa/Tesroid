@@ -29,7 +29,7 @@ export function resetDeviceSecurityState(sec: DeviceSecurityState): void {
   sec.error = null;
 }
 
-// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24・AC-26 (既定 OFF・3 ステップ初回ウィザード・オンデマンド QR 招待)
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24・AC-26・AC-27 (既定 OFF・3 ステップ初回ウィザード・OFF 初期化確認・オンデマンド QR 招待)
 export function renderDeviceSecuritySection(
   doc: Document,
   ctx: GeneralTabContext,
@@ -53,7 +53,6 @@ export function renderDeviceSecuritySection(
   const gateEnabled = sec.status?.enabled === true;
   const adminCount = sec.status?.adminCount ?? 0;
   const carCount = sec.status?.carCount ?? 0;
-  const needsOnboarding = adminCount === 0 || carCount === 0;
 
   const children: HTMLElement[] = [
     el(doc, "div", { className: "settings-section__head" }, [
@@ -73,7 +72,7 @@ export function renderDeviceSecuritySection(
     }),
     el(doc, "p", {
       className: "form-hint",
-      text: "初回手順: ① 注意事項確認 → ② スマホ QR 登録 → ③ この車両を PIN で登録して同時 ON（途中離脱しても OFF のまま）。",
+      text: "初回手順: ① 注意事項確認 → ② スマホ QR 登録 → ③ この車両を PIN で登録して同時 ON（OFF にすると全登録端末・Cookie・PIN 省略設定は初期化されます）。",
     }),
   ];
 
@@ -87,11 +86,7 @@ export function renderDeviceSecuritySection(
     );
   }
 
-  const mainLabel = gateEnabled
-    ? "デバイス認証を OFF"
-    : needsOnboarding
-      ? "デバイス認証をセットアップして ON"
-      : "デバイス認証を ON";
+  const mainLabel = gateEnabled ? "デバイス認証を OFF" : "デバイス認証を有効にする";
 
   children.push(
     el(doc, "div", { className: "row-actions" }, [
@@ -101,18 +96,7 @@ export function renderDeviceSecuritySection(
         () => {
           stopInvitePoll(sec, ctx);
           sec.error = null;
-          if (gateEnabled) {
-            void ctx.store.setDeviceGateEnabled(false).then((res) => {
-              if (res.ok) {
-                sec.status = res.data;
-              } else {
-                sec.error = res.error;
-              }
-              ctx.rerender();
-            });
-            return;
-          }
-          sec.phase = needsOnboarding ? { kind: "ONBOARD_NOTICE" } : { kind: "REENABLE_CONFIRM" };
+          sec.phase = gateEnabled ? { kind: "DISABLE_CONFIRM" } : { kind: "ONBOARD_NOTICE" };
           ctx.rerender();
         },
         {

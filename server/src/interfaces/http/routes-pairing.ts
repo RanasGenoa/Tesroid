@@ -9,7 +9,11 @@ import {
 import type { FastifyInstance, FastifyRequest, preHandlerHookHandler } from "fastify";
 import QRCode from "qrcode";
 import type { AppContainer } from "../../app/index.js";
-import { buildSignedCookieHeader, parseCookieHeader } from "../../domains/auth/device-cookie.js";
+import {
+  buildExpiredCookieHeader,
+  buildSignedCookieHeader,
+  parseCookieHeader,
+} from "../../domains/auth/device-cookie.js";
 import {
   createAuthRateLimitHook,
   createRequireBearerHook,
@@ -99,7 +103,18 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
         .code(400)
         .send({ ok: false, code: "BAD_REQUEST", error: "enabled must be boolean" });
     }
-    return container.deviceAuth.setGateEnabled(body.enabled);
+    const status = await container.deviceAuth.setGateEnabled(body.enabled);
+    if (!body.enabled) {
+      appendSetCookieHeader(
+        reply,
+        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.deviceCookieName, "/", true),
+      );
+      appendSetCookieHeader(
+        reply,
+        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.trustCookieName, "/", true),
+      );
+    }
+    return status;
   });
 
   app.post("/api/auth/admin-invite", { preHandler: requirePrimary }, async (request) => {
@@ -277,7 +292,22 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     if (typeof body.enabled !== "boolean") {
       return reply.code(400).send({ ok: false, code: "BAD_REQUEST" });
     }
-    return container.deviceAuth.setGateEnabled(body.enabled);
+    const status = await container.deviceAuth.setGateEnabled(body.enabled);
+    if (!body.enabled) {
+      appendSetCookieHeader(
+        reply,
+        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.adminCookieName, "/pair/", true),
+      );
+      appendSetCookieHeader(
+        reply,
+        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.deviceCookieName, "/", true),
+      );
+      appendSetCookieHeader(
+        reply,
+        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.trustCookieName, "/", true),
+      );
+    }
+    return status;
   });
 
   app.post<{ Params: { id: string } }>(

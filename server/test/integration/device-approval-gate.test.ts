@@ -597,8 +597,187 @@ describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共
       expect(adminRes.body).toContain("固定ドメイン");
       expect(adminRes.body).toContain("device-auth.json");
       expect(adminRes.body).toContain("gate-on-confirm");
+      expect(adminRes.body).toContain("gate-off-confirm");
       expect(adminRes.body).not.toMatch(/\bconfirm\s*\(/);
       expect(adminRes.body).not.toMatch(/\blocalStorage\b/);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-29 デバイス認証 OFF 時の全登録端末・Cookie・PIN 省略の完全初期化", () => {
+  it("resets all devices, pending pairings/invites, cookieSecret, and PIN-less trust on OFF via both main and admin routes", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac29-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const logger = new RecordingLogger();
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock,
+      logger,
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app, "1234");
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token, "1234");
+
+      const pendingPairing = (
+        await app.inject({ method: "POST", url: "/pair/api/start" })
+      ).json() as {
+        id: string;
+      };
+      const pendingInvite = (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/admin-invite",
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json() as AdminInviteResponse;
+      const pendingInviteToken = new URL(pendingInvite.inviteUrl).searchParams.get("invite") ?? "";
+
+      const offMain = await app.inject({
+        method: "PUT",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { enabled: false },
+      });
+      expect(offMain.statusCode).toBe(200);
+      expect(offMain.json()).toEqual({ enabled: false, adminCount: 0, carCount: 0 });
+      const mainCookies = Array.isArray(offMain.headers["set-cookie"])
+        ? offMain.headers["set-cookie"].map(String)
+        : [String(offMain.headers["set-cookie"])];
+      expect(
+        mainCookies.some((c) => c.startsWith("tesroid_device=") && c.includes("Max-Age=0")),
+      ).toBe(true);
+      expect(
+        mainCookies.some((c) => c.startsWith("tesroid_trust=") && c.includes("Max-Age=0")),
+      ).toBe(true);
+
+      // Pending pairing & invite cleared, old admin cookie rejected.
+      expect(
+        (await app.inject({ method: "GET", url: `/pair/api/status/${pendingPairing.id}` })).json(),
+      ).toEqual({ state: "unknown" });
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/pair/api/admin/enroll",
+            payload: { invite: pendingInviteToken },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/pair/api/admin/state",
+            headers: { cookie: adminCookie },
+          })
+        ).statusCode,
+      ).toBe(401);
+
+      // Re-onboard and disable via /pair/api/admin/gate to verify admin cookie expiry as well.
+      const reEnrolled = await enrollAdminAndEnableGate(app, token, "1234");
+      const offAdmin = await app.inject({
+        method: "PUT",
+        url: "/pair/api/admin/gate",
+        headers: { cookie: reEnrolled.adminCookie },
+        payload: { enabled: false },
+      });
+      expect(offAdmin.statusCode).toBe(200);
+      expect(offAdmin.json()).toEqual({ enabled: false, adminCount: 0, carCount: 0 });
+      const adminCookies = Array.isArray(offAdmin.headers["set-cookie"])
+        ? offAdmin.headers["set-cookie"].map(String)
+        : [String(offAdmin.headers["set-cookie"])];
+      expect(
+        adminCookies.some(
+          (c) =>
+            c.startsWith("tesroid_admin=") && c.includes("Path=/pair/") && c.includes("Max-Age=0"),
+        ),
+      ).toBe(true);
+      expect(
+        adminCookies.some((c) => c.startsWith("tesroid_device=") && c.includes("Max-Age=0")),
+      ).toBe(true);
+      expect(
+        adminCookies.some((c) => c.startsWith("tesroid_trust=") && c.includes("Max-Age=0")),
+      ).toBe(true);
+      expect(
+        logger.entries.some(
+          (e) =>
+            e.event === "device_pairing_lifecycle" && e.fields.action === "gate_disabled_reset",
+        ),
+      ).toBe(true);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+
+  it("keeps PIN-less login disabled when enabled is false even if residual trust data remains in device-auth.json", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac29-legacy-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app, "1234");
+      const invite = (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/admin-invite",
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json() as AdminInviteResponse;
+      const inviteToken = new URL(invite.inviteUrl).searchParams.get("invite") ?? "";
+      await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: inviteToken, name: "Phone" },
+      });
+      const onboard = await app.inject({
+        method: "POST",
+        url: "/api/auth/device-gate/complete-onboarding",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { pin: "1234", deviceName: "Car", pinless: true },
+      });
+      const cookies = Array.isArray(onboard.headers["set-cookie"])
+        ? onboard.headers["set-cookie"].map(String)
+        : [String(onboard.headers["set-cookie"])];
+      const carCookie =
+        (cookies.find((c) => c.startsWith("tesroid_device=")) ?? "").split(";")[0] ?? "";
+      const trustCookie =
+        (cookies.find((c) => c.startsWith("tesroid_trust=")) ?? "").split(";")[0] ?? "";
+      const trustToken = trustCookie.slice("tesroid_trust=".length);
+      const carDeviceId = (onboard.json() as { device: { id: string } }).device.id;
+
+      // Simulate pre-fix residual state: enabled=false on disk while device & trust hash remain.
+      const filePath = path.join(dataDir, "device-auth.json");
+      const persisted = JSON.parse(await fs.readFile(filePath, "utf8")) as Record<string, unknown>;
+      persisted.enabled = false;
+      await fs.writeFile(filePath, JSON.stringify(persisted), "utf8");
+      await container.deviceAuth.load();
+
+      const status = (
+        await app.inject({
+          method: "GET",
+          url: "/api/status",
+          headers: { cookie: `${carCookie}; ${trustCookie}` },
+        })
+      ).json() as { devicePinlessEligible?: boolean };
+      expect(status.devicePinlessEligible).toBe(false);
+
+      const issueRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/trust",
+        headers: { authorization: `Bearer ${token}`, cookie: carCookie },
+        payload: {},
+      });
+      expect(issueRes.statusCode).toBe(200);
+      expect(issueRes.json()).toEqual({ ok: true, issued: false });
+      expect(container.deviceAuth.verifyDeviceTrust(carDeviceId, trustToken)).toBe(false);
     } finally {
       await app.close();
       await container.dispose();

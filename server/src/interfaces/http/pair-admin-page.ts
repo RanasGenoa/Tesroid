@@ -58,6 +58,18 @@ export function renderAdminPairingHtml(): string {
           <button id="gate-on-confirm-cancel" class="btn btn-secondary btn-sm" type="button">キャンセル</button>
         </div>
       </div>
+      <div id="gate-off-confirm" class="confirm-panel" hidden>
+        <p class="confirm-title">デバイス認証を OFF にして初期化しますか？</p>
+        <ul class="notice-list">
+          <li>登録済みの管理用スマホ・車載端末・保留中の申請・未使用の招待はすべて削除されます。</li>
+          <li>既存 Cookie と PIN 省略設定はすべて無効化されます。</li>
+          <li>再度 ON にする場合は、車載ブラウザの設定画面からスマホ QR 登録をやり直してください。</li>
+        </ul>
+        <div class="row">
+          <button id="gate-off-confirm-ok" class="btn btn-danger btn-sm" type="button">初期化して OFF にする</button>
+          <button id="gate-off-confirm-cancel" class="btn btn-secondary btn-sm" type="button">キャンセル</button>
+        </div>
+      </div>
     </section>
 
     <h2>承認待ちの申請</h2>
@@ -77,12 +89,16 @@ export function renderAdminPairingHtml(): string {
     var gateConfirm = document.getElementById("gate-on-confirm");
     var gateConfirmOk = document.getElementById("gate-on-confirm-ok");
     var gateConfirmCancel = document.getElementById("gate-on-confirm-cancel");
+    var gateOffConfirm = document.getElementById("gate-off-confirm");
+    var gateOffConfirmOk = document.getElementById("gate-off-confirm-ok");
+    var gateOffConfirmCancel = document.getElementById("gate-off-confirm-cancel");
     var refreshBtn = document.getElementById("refresh-btn");
     var pendingEl = document.getElementById("pending-list");
     var deviceEl = document.getElementById("device-list");
     var gateEnabled = false;
     var revokeArmedId = null;
     var revokeTimer = null;
+    var pollTimer = null;
     var adminUrl = location.origin + "/pair/admin/";
 
     adminUrlEl.textContent = adminUrl;
@@ -294,6 +310,7 @@ export function renderAdminPairingHtml(): string {
           gateBadge.className = gateEnabled ? "badge badge-on" : "badge";
           gateToggle.textContent = gateEnabled ? "デバイス認証を OFF" : "デバイス認証を ON";
           if (gateEnabled) gateConfirm.hidden = true;
+          else gateOffConfirm.hidden = true;
           renderPending(data.pending);
           renderDevices(data.devices);
         })
@@ -319,20 +336,37 @@ export function renderAdminPairingHtml(): string {
           });
         }
         gateConfirm.hidden = true;
+        gateOffConfirm.hidden = true;
+        if (!nextEnabled) {
+          gateEnabled = false;
+          gateBox.hidden = true;
+          pendingEl.textContent = "";
+          deviceEl.textContent = "";
+          if (pollTimer !== null) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+          showBanner("デバイス認証を OFF にし、登録済み端末・Cookie・PIN 省略設定をすべて初期化しました。再度有効にする場合は車載ブラウザの設定画面からやり直してください。", true);
+          return;
+        }
         loadState(false);
       });
     }
 
     gateToggle.addEventListener("click", function () {
       if (gateEnabled) {
-        setGate(false);
+        gateOffConfirm.hidden = !gateOffConfirm.hidden;
+        gateConfirm.hidden = true;
         return;
       }
       gateConfirm.hidden = !gateConfirm.hidden;
+      gateOffConfirm.hidden = true;
     });
 
     gateConfirmOk.addEventListener("click", function () { setGate(true); });
     gateConfirmCancel.addEventListener("click", function () { gateConfirm.hidden = true; });
+    gateOffConfirmOk.addEventListener("click", function () { setGate(false); });
+    gateOffConfirmCancel.addEventListener("click", function () { gateOffConfirm.hidden = true; });
     refreshBtn.addEventListener("click", function () { loadState(false); });
 
     var params = new URLSearchParams(location.search);
@@ -354,7 +388,7 @@ export function renderAdminPairingHtml(): string {
     } else {
       loadState(false);
     }
-    setInterval(function () { loadState(true); }, 5000);
+    pollTimer = setInterval(function () { loadState(true); }, 5000);
   })();
   </script>
 </body>
