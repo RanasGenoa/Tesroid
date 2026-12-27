@@ -1,4 +1,4 @@
-import { decodeAuthFrame } from "@tesroid/shared";
+import { decodeAuthFrame, WS_CLOSE_CODE } from "@tesroid/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness } from "./helpers/ui-harness.js";
 
@@ -106,6 +106,25 @@ describe("仕様 01 AC-27 明示停止時の #paused=1 自動ログイン抑止�
     await hReloaded.store.bootstrap();
     expect(hReloaded.store.getState().route).toBe("PIN");
     expect(hReloaded.transport.status).toBe("DISCONNECTED");
+  });
+
+  it("clears session and schedules reload without #paused=1 on WS 4401, and clears #paused=1 after PIN AUTH_OK", async () => {
+    const { location } = installFakeLocation("#paused=1");
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+    expect(location.hash).toBe("");
+    expect(h.sessionStorage.load()).not.toBeNull();
+
+    h.transport.triggerClose(WS_CLOSE_CODE.DEVICE_REVOKED, "Device revoked");
+    expect(h.sessionStorage.load()).toBeNull();
+    expect(h.store.getState().isAuthenticated).toBe(false);
+    expect(h.store.getState().route).toBe("PIN");
+    expect(location.hash).toBe("");
+    expect(h.wasReloaded()).toBe(false);
+    h.clock.advanceBy(100);
+    expect(h.wasReloaded()).toBe(true);
   });
 });
 

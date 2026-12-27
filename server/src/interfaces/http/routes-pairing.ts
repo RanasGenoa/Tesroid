@@ -14,10 +14,13 @@ import {
   buildSignedCookieHeader,
   parseCookieHeader,
 } from "../../domains/auth/device-cookie.js";
+import type { TrustProxyMode } from "../../infra/index.js";
 import {
   createAuthRateLimitHook,
   createRequireBearerHook,
   createRequirePrimaryAuthorityHook,
+  extractBearerToken,
+  shouldTrustForwardingHeaders,
 } from "./auth-middleware.js";
 import {
   appendSetCookieHeader,
@@ -51,17 +54,58 @@ function buildPairingHint(request: FastifyRequest): PairingRequestHint {
   };
 }
 
-function resolvePublicOrigin(request: FastifyRequest): string {
-  const forwardedProto = request.headers["x-forwarded-proto"];
-  const protoRaw = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+const HOST_HEADER_PATTERN = /^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?$/;
+
+function readRightmostHeaderToken(value: string | string[] | undefined): string | null {
+  const raw = Array.isArray(value) ? value[value.length - 1] : value;
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const parts = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? null;
+}
+
+function validateHostHeader(candidate: string | null): string | null {
+  if (candidate === null) {
+    return null;
+  }
+  const match = HOST_HEADER_PATTERN.exec(candidate);
+  if (match === null) {
+    return null;
+  }
+  const portText = match[2];
+  if (portText !== undefined) {
+    const port = Number.parseInt(portText, 10);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      return null;
+    }
+  }
+  return candidate;
+}
+
+function resolvePublicOrigin(request: FastifyRequest, trustProxy: TrustProxyMode): string {
+  const trustForwarding = shouldTrustForwardingHeaders(request, trustProxy);
+  const forwardedProto = trustForwarding
+    ? readRightmostHeaderToken(request.headers["x-forwarded-proto"])?.toLowerCase()
+    : undefined;
   const proto =
-    typeof protoRaw === "string" && (protoRaw.startsWith("https") || protoRaw.startsWith("http"))
-      ? protoRaw.split(",")[0]?.trim() || request.protocol
-      : request.protocol;
-  const hostHeader = request.headers["x-forwarded-host"] ?? request.headers.host;
-  const hostRaw = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
-  const host =
-    typeof hostRaw === "string" && hostRaw.trim().length > 0 ? hostRaw.trim() : "localhost";
+    forwardedProto === "https" || forwardedProto === "http"
+      ? forwardedProto
+      : request.protocol === "https"
+        ? "https"
+        : "http";
+  const forwardedHost = trustForwarding
+    ? validateHostHeader(readRightmostHeaderToken(request.headers["x-forwarded-host"]))
+    : null;
+  const hostHeader = validateHostHeader(
+    Array.isArray(request.headers.host)
+      ? (request.headers.host[0] ?? null)
+      : (request.headers.host ?? null),
+  );
+  const host = forwardedHost ?? hostHeader ?? "localhost";
   return `${proto}://${host}`;
 }
 
@@ -92,11 +136,12 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
   });
 
   // --- Settings-side endpoints (main app) ---
-  app.get("/api/auth/device-gate", { preHandler: requireBearer }, () => {
-    return container.deviceAuth.getGateStatus();
+  app.get("/api/auth/device-gate", { preHandler: requireBearer }, (_request, reply) => {
+    return reply.header("cache-control", "no-store").send(container.deviceAuth.getGateStatus());
   });
 
   app.put("/api/auth/device-gate", { preHandler: requirePrimary }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
     const body = isRecord(request.body) ? request.body : {};
     if (typeof body.enabled !== "boolean") {
       return reply
@@ -117,10 +162,10 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     return status;
   });
 
-  app.post("/api/auth/admin-invite", { preHandler: requirePrimary }, async (request) => {
+  app.post("/api/auth/admin-invite", { preHandler: requirePrimary }, async (request, reply) => {
     const invite = container.deviceAuth.createAdminInvite();
     const invitePath = `/pair/admin/?invite=${encodeURIComponent(invite.token)}`;
-    const inviteUrl = `${resolvePublicOrigin(request)}${invitePath}`;
+    const inviteUrl = `${resolvePublicOrigin(request, container.env.trustProxy ?? "false")}${invitePath}`;
     const qrSvg = await QRCode.toString(inviteUrl, { type: "svg", margin: 2, width: 220 });
     const response: AdminInviteResponse = {
       inviteId: invite.id,
@@ -129,7 +174,7 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
       qrSvg,
       expiresAtMs: invite.expiresAtMs,
     };
-    return response;
+    return reply.header("cache-control", "no-store").send(response);
   });
 
   app.get<{ Params: { id: string } }>(
@@ -162,6 +207,10 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
         name: typeof body.deviceName === "string" ? body.deviceName : undefined,
         pinless: body.pinless === true,
       });
+      const bearer = extractBearerToken(request.headers.authorization);
+      if (bearer !== null) {
+        container.auth.bindTokenToDevice?.(bearer, done.device.id);
+      }
       appendSetCookieHeader(
         reply,
         buildSignedCookieHeader(DEVICE_AUTH_CONSTANTS.deviceCookieName, done.deviceCookieValue, {
@@ -209,7 +258,8 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
   });
 
   app.get<{ Params: { id: string } }>("/pair/api/status/:id", async (request, reply) => {
-    const result = container.deviceAuth.checkPairingStatus(request.params.id);
+    const currentCarId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+    const result = container.deviceAuth.checkPairingStatus(request.params.id, currentCarId);
     reply.header("cache-control", "no-store");
     if (result.cookieValue !== undefined) {
       reply.header(

@@ -302,13 +302,32 @@ export class SessionService implements SessionServicePort {
   revokeSessionsByDeviceId(
     deviceId: string,
     reason: string,
+    extraRevokedTokens: readonly string[] = [],
   ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean } {
     const hadPrimary = this.hasActivePrimaryOrActing();
+    let extraClearedPrimary = false;
+    for (const token of extraRevokedTokens) {
+      if (this.activePrimaryToken === token) {
+        this.activePrimaryToken = null;
+        extraClearedPrimary = true;
+      }
+      if (this.pendingGracePrimaryToken === token) {
+        this.pendingGracePrimaryToken = null;
+        this.deps.registry.cancelReloadGrace();
+        extraClearedPrimary = true;
+      }
+      this.revokeAndForgetToken(token);
+    }
+
     const sessions = this.deps.registry.getAll();
     const revokedIds: SessionConnectionId[] = [];
+    let primarySessionRevoked = false;
     for (const session of sessions) {
       if (session.transport.deviceId !== deviceId) {
         continue;
+      }
+      if (session.role === "PRIMARY") {
+        primarySessionRevoked = true;
       }
       this.deps.registry.remove(session.id);
       if (this.activePrimaryToken === session.token) {
@@ -321,7 +340,12 @@ export class SessionService implements SessionServicePort {
       revokedIds.push(session.id);
       session.transport.close(WS_CLOSE_CODE.DEVICE_REVOKED, reason);
     }
-    const primaryLost = hadPrimary && !this.hasActivePrimaryOrActing();
+
+    if (primarySessionRevoked && !this.hasActivePrimaryOrActing()) {
+      this.promoteFirstStreamingSecondary();
+    }
+
+    const primaryLost = (hadPrimary || extraClearedPrimary) && !this.hasActivePrimaryOrActing();
     if (primaryLost) {
       this.deps.registry.cancelReloadGrace();
       this.deps.registry.clearPrimaryFeedback();

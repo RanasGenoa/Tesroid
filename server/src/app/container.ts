@@ -210,15 +210,6 @@ export function createAppContainer(
     },
   };
 
-  const auth = new AuthService({
-    clock,
-    settings,
-    passwordHasher,
-    tokenStore,
-    lockout,
-    shutdownHandler,
-  });
-  const authRateLimiter = overrides?.authRateLimiter ?? new AuthRateLimiter({ clock });
   const deviceAuth: DeviceAuthPort =
     overrides?.deviceAuth ??
     new DeviceAuthStore({
@@ -227,6 +218,16 @@ export function createAppContainer(
       filePath: path.join(env.dataDir, "device-auth.json"),
       logger,
     });
+  const auth = new AuthService({
+    clock,
+    settings,
+    passwordHasher,
+    tokenStore,
+    lockout,
+    deviceAuth,
+    shutdownHandler,
+  });
+  const authRateLimiter = overrides?.authRateLimiter ?? new AuthRateLimiter({ clock });
 
   let powerRef: PowerControllerPort | undefined;
   let sessionServiceRef: SessionService | undefined;

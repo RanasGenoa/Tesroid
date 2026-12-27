@@ -15,6 +15,7 @@ import {
   clearPausedLocationHash,
   isPausedLocationHash,
   markPausedLocationHash,
+  navigateToPairingPage,
   triggerLocationReload,
 } from "./device-trust-pause.js";
 import { applyPrimarySessionStatus, applySessionRoleChanged } from "./slice-auth-role-frames.js";
@@ -46,6 +47,9 @@ export class AuthSessionSlice {
       return;
     }
     if (!statusResult.ok) {
+      if (statusResult.code === "DEVICE_UNAPPROVED" && navigateToPairingPage()) {
+        return;
+      }
       this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTION_ERROR" });
       this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: statusResult.error });
       return;
@@ -314,6 +318,25 @@ export class AuthSessionSlice {
       return;
     }
 
+    if (info.code === WS_CLOSE_CODE.DEVICE_REVOKED) {
+      this.pendingAuth = null;
+      this.clearAuthenticatedSessionState();
+      this.ctx.dispatch({ type: "CLOSE_MODAL" });
+      this.ctx.dispatch({ type: "SET_LAST_CLOSE_REASON", reason: info.reason || null });
+      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: info.reason || null });
+      this.ctx.dispatch({ type: "SET_ROUTE", route: "PIN" });
+      this.clearReloadTimer();
+      this.reloadTimer = this.ctx.clock.setTimeout(() => {
+        this.reloadTimer = null;
+        if (this.ctx.deps.onReload !== undefined) {
+          this.ctx.deps.onReload();
+          return;
+        }
+        triggerLocationReload();
+      }, DISCONNECT_RELOAD_DELAY_MS);
+      return;
+    }
+
     if (
       info.code === WS_CLOSE_CODE.SESSION_SUPERSEDED ||
       info.code === WS_CLOSE_CODE.SESSION_CONFLICT
@@ -362,6 +385,7 @@ export class AuthSessionSlice {
   }
 
   handleAuthOk(message: AuthOkFrame): void {
+    clearPausedLocationHash();
     const prevAuthKind = this.pendingAuth?.kind;
     this.autoDeviceAuthInFlight = false;
     this.pendingAuth = { kind: "TOKEN", token: message.token };

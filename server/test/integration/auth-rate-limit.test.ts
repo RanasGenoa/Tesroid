@@ -159,7 +159,7 @@ describe("仕様 01 AC-21 認証 IP レート制限と転送ヘッダー偽装�
   });
 });
 
-describe("仕様 08 AC-12 セキュリティ系構造化イベントの機密・IP 非出力", () => {
+describe("仕様 08 AC-12 auth_rate_limited の機密・IP 非出力", () => {
   it("emits auth_rate_limited with surface only and omits IP, PIN, and tokens", async () => {
     const dataDir = await makeTempDataDir();
     const clock = new FakeClock(Date.parse("2026-12-27T03:00:00.000Z"));

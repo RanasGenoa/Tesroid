@@ -80,6 +80,7 @@ export interface SessionServicePort extends PowerSessionPort {
   revokeSessionsByDeviceId(
     deviceId: string,
     reason: string,
+    extraRevokedTokens?: readonly string[],
   ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean };
   dispose(): void;
 }

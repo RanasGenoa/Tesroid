@@ -48,7 +48,7 @@ describe("仕様 07 AC-24 設定モーダルのデバイス認証既定 OFF と 
 });
 
 describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザード・注意事項確認", () => {
-  it("runs notice -> QR auto-detect -> PIN registration and atomically turns device auth ON, and cancels cleanly", async () => {
+  it("runs notice -> QR auto-detect -> vehicle confirmation and atomically turns device auth ON, and cancels cleanly", async () => {
     const h = createHarness();
     await h.store.bootstrap();
     await h.store.loginPrimaryPin("1234");
@@ -146,6 +146,7 @@ describe("仕様 07 AC-27 デバイス認証 OFF 時のアプリ内初期化確�
       '[data-testid="device-auth-disable-confirm"]',
     );
     expect(confirmPanel?.textContent).toContain("すべて削除");
+    expect(confirmPanel?.textContent).not.toContain("車載 PIN 登録");
 
     // Cancel keeps ON and does not call API
     h.settingsModalRoot.querySelector('[data-action="device-gate-cancel"]')?.click();
@@ -227,5 +228,83 @@ describe("仕様 07 AC-28 初期セットアップ Step 2 / Step 3 キャンセ�
     h.store.closeModal();
     await flushMicrotasks();
     expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(3);
+  });
+
+  it("does not abort onboarding when closing modal while Step 3 submit is in-flight, and ignores stale invite responses after cancel", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    const onboardingGate: { resolve: () => void } = { resolve: () => {} };
+    h.rest.completeDeviceOnboarding = async (input) => {
+      h.rest.calls.push("POST /api/auth/device-gate/complete-onboarding");
+      h.rest.onboardingInputs.push(input);
+      await new Promise<void>((resolve) => {
+        onboardingGate.resolve = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ok: true,
+          gate: { enabled: true, adminCount: 1, carCount: 1 },
+          device: {
+            id: "dev-car-1",
+            kind: "car",
+            name: "車載ブラウザ",
+            pinless: Boolean(input.pinless),
+            createdAtMs: 0,
+            lastSeenMs: 0,
+          },
+        },
+      };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    await flushMicrotasks();
+    h.rest.adminInviteStatusResult = { ok: true, status: 200, data: { state: "consumed" } };
+    h.clock.advanceBy(2_000);
+    await flushMicrotasks();
+
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-complete"]')?.click();
+    h.store.closeModal();
+    onboardingGate.resolve();
+    await flushMicrotasks();
+    expect(h.rest.calls.filter((c) => c === "PUT /api/auth/device-gate")).toHaveLength(0);
+
+    // Cancel before createAdminInvite resolves -> stale response must not reopen Step 2 QR.
+    const inviteGate: { resolve: () => void } = { resolve: () => {} };
+    h.rest.createAdminInvite = async () => {
+      h.rest.calls.push("POST /api/auth/admin-invite");
+      await new Promise<void>((resolve) => {
+        inviteGate.resolve = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          inviteId: "stale-inv",
+          invitePath: "/pair/admin/?invite=stale",
+          inviteUrl: "https://example.test/pair/admin/?invite=stale",
+          qrSvg: "<svg></svg>",
+          expiresAtMs: Date.now() + 600_000,
+        },
+      };
+    };
+
+    h.store.openModal({ kind: "settings", activeTab: "general" });
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-gate-toggle"]')?.click();
+    await flushMicrotasks();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-next"]')?.click();
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-cancel"]')?.click();
+    inviteGate.resolve();
+    await flushMicrotasks();
+    expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-qr-step"]')).toBeNull();
   });
 });

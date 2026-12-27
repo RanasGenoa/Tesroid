@@ -104,7 +104,14 @@ export function createDeviceGatePageHook(deviceAuth: DeviceAuthPort): onRequestH
       return;
     }
     const rawUrl = request.raw.url ?? request.url;
-    const pathname = rawUrl.split("?")[0] ?? "/";
+    const rawPathname = rawUrl.split("?")[0] ?? "/";
+    let decodedPathname = rawPathname;
+    try {
+      decodedPathname = decodeURIComponent(rawPathname);
+    } catch {
+      // 不正な percent-encoding はそのまま正規化する。
+    }
+    const pathname = decodedPathname.replace(/\/+/g, "/");
     if (pathname !== "/" && pathname !== "/index.html") {
       return;
     }
