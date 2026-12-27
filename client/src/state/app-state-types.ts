@@ -132,7 +132,9 @@ export type AppAction =
 
 export type AppStateListener = (state: AppState) => void;
 
-export type AppTelemetryPort = Pick<ClientTelemetryReporter, "setEnabled">;
+export type AppTelemetryPort = Pick<ClientTelemetryReporter, "setEnabled"> & {
+  resetPlaybackStall?(): void;
+};
 
 export type AppMetricsPort = Pick<
   ClientMetricsCollector,

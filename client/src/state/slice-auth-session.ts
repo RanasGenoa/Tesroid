@@ -390,11 +390,13 @@ export class AuthSessionSlice {
     this.ctx.deps.playback.rebaselineEpoch(message.streamEpoch);
 
     if (message.role === "SECONDARY_STANDBY") {
+      this.ctx.deps.telemetry?.resetPlaybackStall?.();
       this.ctx.deps.playback.dispatchStreamingEvent({
         type: "ENTER_STANDBY",
         reason: "REAR_STANDBY",
       });
     } else if (message.powerState === "SLEEP_PAUSED") {
+      this.ctx.deps.telemetry?.resetPlaybackStall?.();
       this.ctx.deps.playback.dispatchStreamingEvent({ type: "POWER_SLEEP" });
     } else {
       this.ctx.deps.playback.dispatchStreamingEvent({

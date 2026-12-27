@@ -28,6 +28,7 @@ export function applySessionRoleChanged(
     ctx.dispatch({ type: "SET_AUDIO_UNLOCK_NEEDED", needed: false });
   }
   if (message.role === "SECONDARY_STANDBY") {
+    ctx.deps.telemetry?.resetPlaybackStall?.();
     ctx.deps.playback.dispatchStreamingEvent({
       type: "ENTER_STANDBY",
       reason: "REAR_STANDBY",
@@ -73,6 +74,7 @@ export function applyPrimarySessionStatus(
     if (stored !== null) {
       ctx.deps.sessionStorage.save({ token: stored.token, role: "SECONDARY_STANDBY" });
     }
+    ctx.deps.telemetry?.resetPlaybackStall?.();
     ctx.deps.playback.dispatchStreamingEvent({
       type: "ENTER_STANDBY",
       reason: "REAR_STANDBY",

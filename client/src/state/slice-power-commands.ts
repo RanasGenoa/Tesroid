@@ -45,6 +45,7 @@ export class PowerCommandsSlice {
       return;
     }
     this.ctx.dispatch({ type: "SET_POWER_STATE", powerState: result.data.state });
+    this.ctx.deps.telemetry?.resetPlaybackStall?.();
     this.ctx.deps.playback.dispatchStreamingEvent({ type: "POWER_SLEEP" });
     this.ctx.syncPlaybackStateFromController();
   }
