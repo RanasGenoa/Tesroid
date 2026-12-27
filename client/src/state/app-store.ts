@@ -1,7 +1,10 @@
 import type {
   AdminInviteResponse,
+  AdminInviteStatusResponse,
   ClientControlMessage,
   DeviceGateStatusResponse,
+  DeviceOnboardingCompleteRequest,
+  DeviceOnboardingCompleteResponse,
   PublicAppSettings,
   ResizeFrame,
   SettingsUpdateInput,
@@ -309,6 +312,18 @@ export class AppStore {
   // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
   createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
     return this.deps.rest.createAdminInvite();
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-26)
+  getAdminInviteStatus(inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>> {
+    return this.deps.rest.getAdminInviteStatus(inviteId);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-26)
+  completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
+    return this.deps.rest.completeDeviceOnboarding(input);
   }
 
   // Spec: docs/architecture.md#3.3

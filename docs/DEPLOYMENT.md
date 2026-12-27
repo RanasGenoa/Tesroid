@@ -261,8 +261,8 @@ docker run --rm -v <プロジェクト名>_tesroid-data:/data alpine rm -f /data
 docker compose restart
 ```
 
-### 1-2. 端末承認ゲート有効時の管理用スマホ紛失・緊急復旧
-端末承認ゲート（既定 OFF）を有効化した状態で管理用スマホを紛失した場合は、永続ボリューム内の `device-auth.json` のみを削除してコンテナを再起動することで、`settings.json` や Chrome ログイン状態を保持したまま承認ゲートを安全に解除できます：
+### 1-2. デバイス認証有効時の管理用スマホ紛失・緊急復旧
+デバイス認証（既定 OFF）を有効化した状態で管理用スマホを紛失したり Cookie が消失した場合は、永続ボリューム内の `device-auth.json` のみを削除してコンテナを再起動することで、`settings.json` や Chrome ログイン状態を保持したままデバイス認証のみを安全に解除できます：
 
 ```bash
 # ホストパス (./data:/data) マウントの場合

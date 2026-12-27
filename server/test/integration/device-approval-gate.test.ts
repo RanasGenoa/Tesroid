@@ -73,6 +73,7 @@ async function setupWithPrimaryToken(
 async function enrollAdminAndEnableGate(
   app: ReturnType<typeof createHttpServer>,
   token: string,
+  pin = "1234",
 ): Promise<{ adminCookie: string; adminSetCookieRaw: string }> {
   const inviteRes = await app.inject({
     method: "POST",
@@ -92,13 +93,13 @@ async function enrollAdminAndEnableGate(
   const adminSetCookieRaw = String(enrollRes.headers["set-cookie"]);
   const adminCookie = extractCookiePair(enrollRes.headers["set-cookie"]);
 
-  const enableRes = await app.inject({
-    method: "PUT",
-    url: "/api/auth/device-gate",
+  const onboardRes = await app.inject({
+    method: "POST",
+    url: "/api/auth/device-gate/complete-onboarding",
     headers: { authorization: `Bearer ${token}` },
-    payload: { enabled: true },
+    payload: { pin, deviceName: "Initial Car", pinless: false },
   });
-  expect(enableRes.statusCode).toBe(200);
+  expect(onboardRes.statusCode).toBe(200);
   return { adminCookie, adminSetCookieRaw };
 }
 
@@ -156,6 +157,16 @@ describe("仕様 01 AC-22 端末承認ゲートの既定 OFF とオンデマン�
         payload: { invite: inviteToken },
       });
       expect(firstEnroll.statusCode).toBe(201);
+
+      // Admin registered but 0 cars registered -> still rejected with 400 CAR_DEVICE_REQUIRED.
+      const enableWithoutCar = await app.inject({
+        method: "PUT",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { enabled: true },
+      });
+      expect(enableWithoutCar.statusCode).toBe(400);
+      expect((enableWithoutCar.json() as { code?: string }).code).toBe("CAR_DEVICE_REQUIRED");
 
       const secondEnroll = await app.inject({
         method: "POST",
@@ -477,6 +488,117 @@ describe("仕様 08 AC-12 セキュリティ系構造化イベントの機密・
       expect(serialized).not.toContain(token);
       expect(serialized).not.toContain(inviteToken);
       expect(serialized).not.toContain("198.51.100.55");
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマホ登録検知と PIN 認証による車両登録・同時有効化", () => {
+  it("tracks invite status pending -> consumed, keeps gate OFF on wrong PIN, and atomically registers car + enables gate on valid PIN", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac28-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app, "2468");
+
+      const inviteRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const invite = inviteRes.json() as AdminInviteResponse;
+      expect(invite.inviteId).toBeTruthy();
+
+      const pendingStatus = await app.inject({
+        method: "GET",
+        url: `/api/auth/admin-invite/${invite.inviteId}/status`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(pendingStatus.statusCode).toBe(200);
+      expect(pendingStatus.json()).toEqual({ state: "pending" });
+
+      const inviteToken = new URL(invite.inviteUrl).searchParams.get("invite") ?? "";
+      const enrollRes = await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: inviteToken },
+      });
+      expect(enrollRes.statusCode).toBe(201);
+
+      const consumedStatus = await app.inject({
+        method: "GET",
+        url: `/api/auth/admin-invite/${invite.inviteId}/status`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(consumedStatus.statusCode).toBe(200);
+      expect(consumedStatus.json()).toEqual({ state: "consumed" });
+
+      const wrongPin = await app.inject({
+        method: "POST",
+        url: "/api/auth/device-gate/complete-onboarding",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { pin: "9999", deviceName: "Model Y", pinless: true },
+      });
+      expect(wrongPin.statusCode).toBe(401);
+      expect(container.deviceAuth.isGateEnabled()).toBe(false);
+      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(1);
+
+      const okOnboard = await app.inject({
+        method: "POST",
+        url: "/api/auth/device-gate/complete-onboarding",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { pin: "2468", deviceName: "Model Y Front", pinless: true },
+      });
+      expect(okOnboard.statusCode).toBe(200);
+      const setCookies = Array.isArray(okOnboard.headers["set-cookie"])
+        ? okOnboard.headers["set-cookie"].map(String)
+        : [String(okOnboard.headers["set-cookie"])];
+      expect(
+        setCookies.some((c) => c.startsWith("tesroid_device=") && c.includes("HttpOnly")),
+      ).toBe(true);
+      expect(setCookies.some((c) => c.startsWith("tesroid_trust=") && c.includes("HttpOnly"))).toBe(
+        true,
+      );
+      expect(container.deviceAuth.isGateEnabled()).toBe(true);
+      expect(container.deviceAuth.getGateStatus()).toEqual({
+        enabled: true,
+        adminCount: 1,
+        carCount: 1,
+      });
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共有・ON 確認パネル", () => {
+  it("renders bookmark copy/share controls, notices, and inline ON confirmation panel on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac26-ui-");
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock: new FakeClock(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const carRes = await app.inject({ method: "GET", url: "/pair/" });
+      expect(carRes.body).toContain("デバイス認証");
+      expect(carRes.body).toContain("/pair/admin/");
+
+      const adminRes = await app.inject({ method: "GET", url: "/pair/admin/" });
+      expect(adminRes.body).toContain("管理 URL をコピー");
+      expect(adminRes.body).toContain("共有 / ブックマーク");
+      expect(adminRes.body).toContain("固定ドメイン");
+      expect(adminRes.body).toContain("device-auth.json");
+      expect(adminRes.body).toContain("gate-on-confirm");
+      expect(adminRes.body).not.toMatch(/\bconfirm\s*\(/);
+      expect(adminRes.body).not.toMatch(/\blocalStorage\b/);
     } finally {
       await app.close();
       await container.dispose();

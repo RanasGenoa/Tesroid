@@ -1,5 +1,7 @@
-// Spec: docs/specs/07-ui-hud-settings.md#2.6 / AC-25 (タッチ専用・localStorage 不使用・<video> 不使用)
-const PAIR_BASE_STYLE = `
+export { renderAdminPairingHtml } from "./pair-admin-page.js";
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.6 / AC-25・AC-26 (タッチ専用・localStorage 不使用・<video> 不使用)
+export const PAIR_BASE_STYLE = `
   :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body { margin: 0; min-height: 100vh; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; padding: 20px; }
@@ -7,8 +9,15 @@ const PAIR_BASE_STYLE = `
   h1 { margin: 0 0 8px; font-size: 22px; }
   h2 { margin: 20px 0 10px; font-size: 16px; color: #cbd5e1; }
   p { margin: 0 0 16px; color: #94a3b8; font-size: 14px; line-height: 1.5; }
+  code { font-family: ui-monospace, SFMono-Regular, monospace; background: #0f172a; padding: 1px 5px; border-radius: 4px; color: #e2e8f0; font-size: 12px; }
   .code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 52px; font-weight: 700; letter-spacing: 0.16em; text-align: center; padding: 20px 12px; margin: 16px 0; background: #0f172a; border: 1px solid #38bdf8; border-radius: 12px; color: #38bdf8; }
   .meta { text-align: center; color: #cbd5e1; font-size: 14px; margin-bottom: 16px; }
+  .url-chip { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; padding: 8px 10px; margin: 8px 0 10px; border-radius: 8px; background: #1e293b; border: 1px solid #475569; color: #7dd3fc; word-break: break-all; user-select: text; -webkit-user-select: text; }
+  .guide-box { border-color: #38bdf8; }
+  .notice-list { margin: 10px 0 0; padding-left: 18px; color: #cbd5e1; font-size: 13px; line-height: 1.55; display: flex; flex-direction: column; gap: 4px; }
+  div.notice-list { padding-left: 0; }
+  .confirm-panel { margin-top: 12px; padding: 12px; border-radius: 10px; background: #172033; border: 1px solid #f59e0b; display: flex; flex-direction: column; gap: 10px; }
+  .confirm-title { margin: 0; font-size: 14px; font-weight: 700; color: #fcd34d; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid transparent; font-size: 15px; font-weight: 600; cursor: pointer; background: #0ea5e9; color: #082f49; }
   .btn:active { transform: scale(0.98); }
   .btn-secondary { background: #334155; color: #f8fafc; }
@@ -34,13 +43,14 @@ export function renderCarPairingHtml(): string {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>Tesroid 端末承認</title>
+  <title>Tesroid デバイス認証</title>
   <style>${PAIR_BASE_STYLE}</style>
 </head>
 <body>
   <main class="card">
-    <h1>端末の承認が必要です</h1>
-    <p id="status">管理用スマホで下の 6 桁コードを確認し、「承認する」をタップしてください。</p>
+    <h1>デバイス認証が必要です</h1>
+    <p id="status">管理用スマホで下の URL を開き、6 桁コードを確認して「承認する」をタップしてください。</p>
+    <div id="admin-url" class="url-chip"></div>
     <div id="code" class="code">------</div>
     <div id="meta" class="meta">コード発行中...</div>
     <div class="center">
@@ -52,11 +62,14 @@ export function renderCarPairingHtml(): string {
     var codeEl = document.getElementById("code");
     var statusEl = document.getElementById("status");
     var metaEl = document.getElementById("meta");
+    var adminUrlEl = document.getElementById("admin-url");
     var retryBtn = document.getElementById("retry");
     var pollTimer = null;
     var countTimer = null;
     var currentId = null;
     var expiresAtMs = 0;
+
+    adminUrlEl.textContent = location.origin + "/pair/admin/";
 
     function clearTimers() {
       if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
@@ -77,7 +90,7 @@ export function renderCarPairingHtml(): string {
       clearTimers();
       retryBtn.hidden = true;
       codeEl.textContent = "------";
-      statusEl.textContent = "管理用スマホで下の 6 桁コードを確認し、「承認する」をタップしてください。";
+      statusEl.textContent = "管理用スマホで下の URL を開き、6 桁コードを確認して「承認する」をタップしてください。";
       fetch("/pair/api/start", { method: "POST", credentials: "same-origin" })
         .then(function (r) { if (!r.ok) throw new Error("start_failed"); return r.json(); })
         .then(function (data) {
@@ -121,272 +134,6 @@ export function renderCarPairingHtml(): string {
 
     retryBtn.addEventListener("click", startPairing);
     startPairing();
-  })();
-  </script>
-</body>
-</html>`;
-}
-
-export function renderAdminPairingHtml(): string {
-  return `<!doctype html>
-<html lang="ja">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-  <title>Tesroid 端末管理</title>
-  <style>${PAIR_BASE_STYLE}</style>
-</head>
-<body>
-  <main class="card">
-    <h1>Tesroid 端末管理</h1>
-    <p>車の承認申請と登録済み端末を管理します。</p>
-    <div id="banner"></div>
-    <section id="gate-box" class="item" hidden>
-      <div class="item-head">
-        <strong>端末承認ゲート</strong>
-        <span id="gate-badge" class="badge">OFF</span>
-      </div>
-      <div class="row">
-        <button id="gate-toggle" class="btn btn-sm" type="button">切り替え</button>
-        <button id="refresh-btn" class="btn btn-secondary btn-sm" type="button">更新</button>
-      </div>
-    </section>
-    <h2>承認待ちの申請</h2>
-    <div id="pending-list"><div class="empty">読み込み中...</div></div>
-    <h2>登録済み端末</h2>
-    <div id="device-list"><div class="empty">読み込み中...</div></div>
-  </main>
-  <script>
-  (function () {
-    var bannerEl = document.getElementById("banner");
-    var gateBox = document.getElementById("gate-box");
-    var gateBadge = document.getElementById("gate-badge");
-    var gateToggle = document.getElementById("gate-toggle");
-    var refreshBtn = document.getElementById("refresh-btn");
-    var pendingEl = document.getElementById("pending-list");
-    var deviceEl = document.getElementById("device-list");
-    var gateEnabled = false;
-    var revokeArmedId = null;
-    var revokeTimer = null;
-
-    function showBanner(text, ok) {
-      bannerEl.textContent = "";
-      if (!text) return;
-      var div = document.createElement("div");
-      div.className = ok ? "banner banner-ok" : "banner";
-      div.textContent = text;
-      bannerEl.appendChild(div);
-    }
-
-    function el(tag, className, text) {
-      var node = document.createElement(tag);
-      if (className) node.className = className;
-      if (text !== undefined) node.textContent = text;
-      return node;
-    }
-
-    function formatTime(ms) {
-      var d = new Date(ms);
-      return d.toLocaleString("ja-JP");
-    }
-
-    function renderPending(pending) {
-      pendingEl.textContent = "";
-      if (!pending || pending.length === 0) {
-        pendingEl.appendChild(el("div", "empty", "承認待ちの申請はありません。"));
-        return;
-      }
-      pending.forEach(function (item) {
-        var box = el("div", "item");
-        var head = el("div", "item-head");
-        head.appendChild(el("strong", "", "コード: " + item.code));
-        head.appendChild(el("span", "badge badge-car", item.deviceLabel));
-        box.appendChild(head);
-        box.appendChild(el("p", "", "ブラウザ: " + item.browserSummary + " / 経路: " + item.networkHint + " / 申請: " + formatTime(item.createdAtMs)));
-        var nameInput = el("input", "input");
-        nameInput.type = "text";
-        nameInput.placeholder = "端末名（例: Model Y 前席）";
-        var row = el("div", "row");
-        row.appendChild(nameInput);
-        var approveBtn = el("button", "btn btn-sm", "承認する");
-        approveBtn.type = "button";
-        approveBtn.addEventListener("click", function () {
-          fetch("/pair/api/admin/pairings/" + encodeURIComponent(item.id) + "/approve", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name: nameInput.value, pinless: false }),
-          }).then(function (r) {
-            if (!r.ok) { showBanner("承認に失敗しました。", false); return; }
-            showBanner("端末を承認しました。", true);
-            loadState(false);
-          });
-        });
-        var rejectBtn = el("button", "btn btn-secondary btn-sm", "拒否");
-        rejectBtn.type = "button";
-        rejectBtn.addEventListener("click", function () {
-          fetch("/pair/api/admin/pairings/" + encodeURIComponent(item.id) + "/reject", {
-            method: "POST",
-            credentials: "same-origin",
-          }).then(function () { loadState(false); });
-        });
-        row.appendChild(approveBtn);
-        row.appendChild(rejectBtn);
-        box.appendChild(row);
-        pendingEl.appendChild(box);
-      });
-    }
-
-    function renderDevices(devices) {
-      deviceEl.textContent = "";
-      if (!devices || devices.length === 0) {
-        deviceEl.appendChild(el("div", "empty", "登録済み端末はありません。"));
-        return;
-      }
-      devices.forEach(function (dev) {
-        var box = el("div", "item");
-        var head = el("div", "item-head");
-        head.appendChild(el("strong", "", dev.name || (dev.kind === "admin" ? "管理用スマホ" : "車載端末")));
-        head.appendChild(el("span", dev.kind === "admin" ? "badge" : "badge badge-car", dev.kind === "admin" ? "管理" : "車載"));
-        box.appendChild(head);
-        box.appendChild(el("p", "", "最終利用: " + formatTime(dev.lastSeenMs)));
-
-        var row = el("div", "row");
-        var nameInput = el("input", "input");
-        nameInput.type = "text";
-        nameInput.value = dev.name;
-        nameInput.placeholder = "端末名";
-        var saveBtn = el("button", "btn btn-secondary btn-sm", "名前保存");
-        saveBtn.type = "button";
-        saveBtn.addEventListener("click", function () {
-          fetch("/pair/api/admin/devices/" + encodeURIComponent(dev.id), {
-            method: "PATCH",
-            credentials: "same-origin",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name: nameInput.value }),
-          }).then(function (r) {
-            if (!r.ok) { showBanner("名前の更新に失敗しました。", false); return; }
-            showBanner("名前を更新しました。", true);
-            loadState(false);
-          });
-        });
-        row.appendChild(nameInput);
-        row.appendChild(saveBtn);
-
-        if (dev.kind === "car") {
-          var pinlessBtn = el("button", dev.pinless ? "btn btn-sm" : "btn btn-secondary btn-sm", dev.pinless ? "PIN 省略: ON" : "PIN 省略: OFF");
-          pinlessBtn.type = "button";
-          pinlessBtn.addEventListener("click", function () {
-            fetch("/pair/api/admin/devices/" + encodeURIComponent(dev.id), {
-              method: "PATCH",
-              credentials: "same-origin",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ pinless: !dev.pinless }),
-            }).then(function () { loadState(false); });
-          });
-          row.appendChild(pinlessBtn);
-        }
-
-        var isArmed = revokeArmedId === dev.id;
-        var revokeBtn = el("button", "btn btn-danger btn-sm", isArmed ? "もう一度押して解除" : "解除");
-        revokeBtn.type = "button";
-        revokeBtn.addEventListener("click", function () {
-          if (revokeArmedId !== dev.id) {
-            revokeArmedId = dev.id;
-            if (revokeTimer !== null) clearTimeout(revokeTimer);
-            revokeTimer = setTimeout(function () {
-              revokeArmedId = null;
-              if (!isEditingInput()) loadState(false);
-            }, 5000);
-            revokeBtn.textContent = "もう一度押して解除";
-            return;
-          }
-          revokeArmedId = null;
-          fetch("/pair/api/admin/devices/" + encodeURIComponent(dev.id), {
-            method: "DELETE",
-            credentials: "same-origin",
-          }).then(function (r) {
-            if (!r.ok) { showBanner("解除できませんでした（ゲート有効中の最後の管理端末は解除不可）。", false); return; }
-            showBanner("端末を解除しました。", true);
-            loadState(false);
-          });
-        });
-        row.appendChild(revokeBtn);
-        box.appendChild(row);
-        deviceEl.appendChild(box);
-      });
-    }
-
-    function isEditingInput() {
-      var active = document.activeElement;
-      if (!active || active.tagName !== "INPUT") return false;
-      return pendingEl.contains(active) || deviceEl.contains(active);
-    }
-
-    function loadState(skipIfEditing) {
-      if (skipIfEditing && isEditingInput()) return;
-      fetch("/pair/api/admin/state", { credentials: "same-origin" })
-        .then(function (r) {
-          if (r.status === 401) {
-            gateBox.hidden = true;
-            pendingEl.textContent = "";
-            deviceEl.textContent = "";
-            showBanner("管理用スマホとして登録されていません。Tesroid 設定画面から招待 QR を発行して読み取ってください。", false);
-            return null;
-          }
-          if (!r.ok) throw new Error("state_failed");
-          return r.json();
-        })
-        .then(function (data) {
-          if (!data) return;
-          if (skipIfEditing && isEditingInput()) return;
-          gateBox.hidden = false;
-          gateEnabled = Boolean(data.enabled);
-          gateBadge.textContent = gateEnabled ? "ON（有効）" : "OFF（無効）";
-          gateBadge.className = gateEnabled ? "badge badge-on" : "badge";
-          gateToggle.textContent = gateEnabled ? "ゲートを OFF" : "ゲートを ON";
-          renderPending(data.pending);
-          renderDevices(data.devices);
-        })
-        .catch(function () {
-          showBanner("状態の取得に失敗しました。", false);
-        });
-    }
-
-    gateToggle.addEventListener("click", function () {
-      fetch("/pair/api/admin/gate", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled: !gateEnabled }),
-      }).then(function (r) {
-        if (!r.ok) { showBanner("ゲートの切替に失敗しました。", false); return; }
-        loadState(false);
-      });
-    });
-
-    refreshBtn.addEventListener("click", function () { loadState(false); });
-
-    var params = new URLSearchParams(location.search);
-    var invite = params.get("invite");
-    if (invite) {
-      history.replaceState(null, "", location.pathname);
-      fetch("/pair/api/admin/enroll", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ invite: invite }),
-      }).then(function (r) {
-        if (r.ok) showBanner("このスマホを管理端末として登録しました。", true);
-        else showBanner("招待コードが無効または期限切れです。", false);
-        loadState(false);
-      }).catch(function () {
-        showBanner("登録処理に失敗しました。", false);
-      });
-    } else {
-      loadState(false);
-    }
-    setInterval(function () { loadState(true); }, 5000);
   })();
   </script>
 </body>

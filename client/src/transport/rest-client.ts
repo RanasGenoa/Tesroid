@@ -1,7 +1,10 @@
 import type {
   AdminInviteResponse,
+  AdminInviteStatusResponse,
   ClientMetricsSample,
   DeviceGateStatusResponse,
+  DeviceOnboardingCompleteRequest,
+  DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
   PowerActionResult,
@@ -170,6 +173,26 @@ export class FetchRestApiClient implements RestApiClientPort {
       body: {},
       includeAuth: true,
     });
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-28)
+  getAdminInviteStatus(inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>> {
+    return this.request<AdminInviteStatusResponse>(
+      "GET",
+      `/api/auth/admin-invite/${encodeURIComponent(inviteId)}/status`,
+      { includeAuth: true },
+    );
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-28)
+  completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
+    return this.request<DeviceOnboardingCompleteResponse>(
+      "POST",
+      "/api/auth/device-gate/complete-onboarding",
+      { body: input, includeAuth: true },
+    );
   }
 
   // Spec: docs/specs/01-auth-security.md#2.5 (AC-26)

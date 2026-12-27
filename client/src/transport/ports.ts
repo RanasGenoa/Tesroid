@@ -1,7 +1,10 @@
 import type {
   AdminInviteResponse,
+  AdminInviteStatusResponse,
   ClientMetricsSample,
   DeviceGateStatusResponse,
+  DeviceOnboardingCompleteRequest,
+  DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
   PowerActionResult,
@@ -135,5 +138,9 @@ export interface RestApiClientPort {
   getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;
   setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>>;
   createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>>;
+  getAdminInviteStatus(inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>>;
+  completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>>;
   issueDeviceTrust(): Promise<RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>>;
 }
