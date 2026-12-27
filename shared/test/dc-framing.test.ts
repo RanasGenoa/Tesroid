@@ -88,6 +88,32 @@ describe("仕様 03 AC-32 DataChannel 16 KiB チャンク分割・再構成と�
     const msg1Chunks = encodeDataChannelFrames(new Uint8Array(20_000), 1);
     expect(reassembler.push(msg1Chunks[1] as Uint8Array)).toEqual({ kind: "incomplete" });
   });
+
+  it("isolates buffered multi-chunk slices from caller buffer mutation and handles sparse totalChunks=65535 safely", () => {
+    const payload = new Uint8Array(20_000);
+    payload.fill(0x5a);
+    const chunks = encodeDataChannelFrames(payload, 12);
+    const backing = new Uint8Array(chunks[0]?.byteLength ?? 0);
+    backing.set(chunks[0] as Uint8Array);
+
+    const reassembler = new DataChannelReassembler();
+    expect(reassembler.push(backing)).toEqual({ kind: "incomplete" });
+    backing.fill(0x00, DC_HEADER_BYTES);
+    const done = reassembler.push(chunks[1] as Uint8Array);
+    expect(done.kind).toBe("data");
+    if (done.kind !== "data") return;
+    expect(done.payload[0]).toBe(0x5a);
+
+    const sparse = new Uint8Array(DC_HEADER_BYTES + 1);
+    const view = new DataView(sparse.buffer);
+    view.setUint8(0, DC_FRAME_MAGIC);
+    view.setUint8(1, DC_FRAME_FLAG_DATA);
+    view.setUint16(2, 55, false);
+    view.setUint16(4, 0, false);
+    view.setUint16(6, 0xffff, false);
+    sparse[DC_HEADER_BYTES] = 0x42;
+    expect(reassembler.push(sparse)).toEqual({ kind: "incomplete" });
+  });
 });
 
 describe("仕様 03 AC-33 DataChannel クローズコード封筒による 1000 / 1008 / 4009 / 4401 の厳密伝搬", () => {
@@ -110,5 +136,13 @@ describe("仕様 03 AC-33 DataChannel クローズコード封筒による 1000 
       });
     }
     expect(decodeTransportCloseFrame(new Uint8Array(4))).toBeNull();
+    const oversizedReason = "x".repeat(DC_DEFAULT_MAX_CHUNK_PAYLOAD);
+    expect(() => encodeTransportCloseFrame(WS_CLOSE_CODE.NORMAL, oversizedReason)).toThrow(
+      RangeError,
+    );
+    const oversizedFrame = new Uint8Array(DC_HEADER_BYTES + DC_DEFAULT_MAX_CHUNK_PAYLOAD + 1);
+    oversizedFrame[0] = DC_FRAME_MAGIC;
+    oversizedFrame[1] = 0x02;
+    expect(decodeTransportCloseFrame(oversizedFrame)).toBeNull();
   });
 });

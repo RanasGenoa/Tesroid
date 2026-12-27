@@ -6,6 +6,7 @@ interface LocationLike {
   pathname?: string;
   search?: string;
   reload?: () => void;
+  replace?: (url: string) => void;
 }
 
 interface HistoryLike {
@@ -67,4 +68,13 @@ export function clearPausedLocationHash(): void {
 
 export function triggerLocationReload(): void {
   getLocation()?.reload?.();
+}
+
+export function navigateToPairingPage(): boolean {
+  const loc = getLocation();
+  if (typeof loc?.replace === "function") {
+    loc.replace("/pair/");
+    return true;
+  }
+  return false;
 }

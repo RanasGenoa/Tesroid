@@ -29,6 +29,9 @@ export class NullRestClient implements RestApiClientPort {
   verifyPin(): Promise<never> {
     return unusedAsync();
   }
+  verifyDevice(): Promise<never> {
+    return unusedAsync();
+  }
   getSettings(): Promise<never> {
     return unusedAsync();
   }

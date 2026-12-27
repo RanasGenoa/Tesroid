@@ -48,7 +48,7 @@ Tesroid/
 │       ├── geometry/                # レイアウト/エンコード寸法アライメント, 水位ヒステリシス計算
 │       ├── state/                   # [Stub-First] ストリーミング状態機械 (判別ユニオン・単一遷移関数・純粋セレクタ)
 │       ├── transport/               # [Plan 010] DataChannel 16KiB 分割/再構成・クローズ封筒・シグナリング状態機械 (ランタイム依存ゼロ)
-│       ├── auth/                    # [Plan 009 Phase 2 予定] ペアリング状態機械・検証正典 (ランタイム依存ゼロ)
+│       ├── auth/                    # ペアリング状態機械・検証正典 (ランタイム依存ゼロ)
 │       └── types/                   # ライフサイクル状態, セッションロール, メトリクス, テレメトリ型
 ├── server/                          # [Workspace] バックエンド (Modular Monolith)
 │   └── src/
@@ -184,8 +184,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **`settings.json`** | `isSetupCompleted`, `pinHash` (bcrypt cost 10), `timezone` (既定 `Asia/Tokyo`), `stream` (`fps`, `videoBitrate`, `audioBitrate`, `maxSize`, `preset`, `x264Preset`, `clientProfile`, `displayScale`, `targetBufferMs`, `autoSleepMinutes`, `telemetryEnabled`), `favorites` (`id`, `title`, `url`, `isHome`, `userAgentPresetId?`, 最大 100 件), `userAgent` (`globalPresetId`, `customPresets` 最大 20 件) | `pinHash` 以外の平文 PIN は保持しない。URL 重複を全経路で拒否。カスタム UA プリセット削除時は参照先を自動フォールバック。JSON 破損起動時は初期未セットアップ規定値へ安全フォールバックする |
 | **`lockout.json`** | `consecutiveFailures` (`0..10`), `isLocked`, `lastFailureAt` | PIN 検証失敗ごとに即時永続化。`10` 回到達時は永続化 → 全 WS へコード `1008` 送出 → `200 ms` 後 `exit 1`。起動時 `isLocked \|\| consecutiveFailures >= 10` なら即時 `exit 1` |
-| **`device-auth.json`**（Plan 009 Phase 2〜3 予定） | `enabled`（既定 `false`）, `cookieSecret`, `devices[]`（`id`, `kind`, `name`, `pinless`, `trustTokenSha256`, `createdAtMs`, `lastSeenMs`） | 端末承認ゲートおよび PIN 省略記憶トークンの SHA-256 ハッシュのみ保持。`FACTORY_RESET_DATA_ENTRIES` 対象。管理スマホ紛失時は本ファイル削除＋再起動でゲート解除可能 |
-| **`<TESROID_LOG_DIR>/tesroid-YYYY-MM-DD.jsonl`**（Plan 009 Phase 1 予定） | 構造化遷移・認証イベント（1 行 JSON、機密・IP 非出力） | 環境変数 `TESROID_LOG_DIR` 指定時のみ出力（未指定時は I/O ゼロ）。UTC 日付ローテーション、14 日超自動削除、書込失敗時 fail-open |
+| **`device-auth.json`** | `enabled`（既定 `false`）, `cookieSecret`, `devices[]`（`id`, `kind`, `name`, `pinless`, `trustTokenSha256`, `createdAtMs`, `lastSeenMs`） | 端末承認ゲートおよび PIN 省略記憶トークンの SHA-256 ハッシュのみ保持。`FACTORY_RESET_DATA_ENTRIES` 対象。管理スマホ紛失時は本ファイル削除＋再起動でゲート解除可能 |
+| **`<TESROID_LOG_DIR>/tesroid-YYYY-MM-DD.jsonl`** | 構造化遷移・認証イベント（1 行 JSON、機密・IP 非出力） | 環境変数 `TESROID_LOG_DIR` 指定時のみ出力（未指定時は I/O ゼロ）。UTC 日付ローテーション、14 日超自動削除、書込失敗時 fail-open |
 | **`telemetry/*.jsonl`** | 許可種別 (`av_sync`, `buffering`, `decoder`, `pacer`, `audio`, `network`, `log`) のイベント行 | `telemetryEnabled === false` 時は I/O ゼロ。最初の有効イベント到着時に遅延作成（`session-YYYYMMDD-HHMMSS-<rand>`）。1 ファイル上限 `10 MiB`、最大 `15` セッションローテーション、直列書き込みキュー、ID サニタイズ |
 
 ### 3.2 サーバー揮発状態（インメモリ）

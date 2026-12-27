@@ -114,15 +114,16 @@ export class PinAndStatusViews {
       menuBtn,
     ]);
 
+    const pinlessActive = state.systemStatus?.devicePinlessEligible === true;
     if (this.menuOpen) {
       const backdrop = el(doc, "div", { className: "pin-menu-backdrop" });
       backdrop.addEventListener("click", () => {
-        this.menuOpen = false;
-        this.render(this.store.getState());
+        this.closeMenu();
       });
       shell.appendChild(backdrop);
 
       const pinReady = isValidPin(this.pinBuffer);
+      const settingsEnabled = pinlessActive || pinReady;
       const popover = el(
         doc,
         "div",
@@ -136,26 +137,37 @@ export class PinAndStatusViews {
             "前席の接続開始と同時に自動で視聴開始",
             "connect-rear-standby",
             () => {
-              this.menuOpen = false;
+              this.closeMenu();
+              if (pinlessActive) {
+                void this.store.loginSecondaryDevice();
+                return;
+              }
               this.submitPin("SECONDARY");
             },
           ),
-          // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) — 規定桁数未満の入口は視覚的に無効化しトーストで理由を表示する。
+          // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-08) / #2.6 (AC-30)
           this.buildMenuItem(
             doc,
-            pinReady
+            settingsEnabled
               ? "pin-menu-item pin-menu-item--settings"
               : "pin-menu-item pin-menu-item--settings btn--disabled-look",
             ICONS.settings,
             "設定・管理コンソール",
-            "PIN 入力後に設定・ログ画面を開く",
+            pinlessActive
+              ? "PIN 入力なしで設定・ログ画面を開く"
+              : "PIN 入力後に設定・ログ画面を開く",
             "open-settings-from-pin",
             () => {
+              if (pinlessActive) {
+                this.closeMenu();
+                void this.store.openSettingsWithDeviceAuth();
+                return;
+              }
               if (!isValidPin(this.pinBuffer)) {
                 showToast(doc, "設定コンソールは PIN を 4 桁以上入力してから開けます", "info");
                 return;
               }
-              this.menuOpen = false;
+              this.closeMenu();
               this.store.openSettingsWithAuthCheck(this.pinBuffer);
             },
           ),
@@ -167,7 +179,7 @@ export class PinAndStatusViews {
             "初期設定や基本操作・HUD の見方を確認",
             "open-guide-from-pin",
             () => {
-              this.menuOpen = false;
+              this.closeMenu();
               this.store.openModal({ kind: "onboarding_guide" });
             },
           ),
@@ -181,21 +193,34 @@ export class PinAndStatusViews {
     // PIN 表示・残回数・エラー領域
     const isWarning =
       state.remainingPinAttempts < AUTH_SECURITY_CONSTANTS.warningRemainingThreshold;
-    const statusArea = el(doc, "div", { className: "pin-status-area" }, [
+    const statusChildren: HTMLElement[] = [
       el(doc, "div", {
-        className: this.pinBuffer.length > 0 ? "pin-display" : "pin-display pin-display--empty",
-        text: this.pinBuffer.length > 0 ? "●".repeat(this.pinBuffer.length) : "PINを入力",
+        className: pinlessActive
+          ? "pin-display pin-display--pinless"
+          : this.pinBuffer.length > 0
+            ? "pin-display"
+            : "pin-display pin-display--empty",
+        text: pinlessActive
+          ? "PIN 省略中（承認済み端末）"
+          : this.pinBuffer.length > 0
+            ? "●".repeat(this.pinBuffer.length)
+            : "PINを入力",
         attrs: { "data-testid": "pin-display" },
       }),
-      el(doc, "div", { className: "pin-attempts-row" }, [
-        el(doc, "span", { text: "残り試行可能回数:" }),
-        el(doc, "span", {
-          className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
-          text: `${state.remainingPinAttempts} / ${AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures}`,
-          attrs: { "data-testid": "pin-attempts" },
-        }),
-      ]),
-    ]);
+    ];
+    if (!pinlessActive) {
+      statusChildren.push(
+        el(doc, "div", { className: "pin-attempts-row" }, [
+          el(doc, "span", { text: "残り試行可能回数:" }),
+          el(doc, "span", {
+            className: isWarning ? "attempts-badge attempts-badge--warn" : "attempts-badge",
+            text: `${state.remainingPinAttempts} / ${AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures}`,
+            attrs: { "data-testid": "pin-attempts" },
+          }),
+        ]),
+      );
+    }
+    const statusArea = el(doc, "div", { className: "pin-status-area" }, statusChildren);
 
     const err = this.localError ?? state.errorBanner;
     if (err !== null) {
@@ -211,8 +236,11 @@ export class PinAndStatusViews {
 
     // 3x4 タッチテンキー
     const keypad = el(doc, "div", {
-      className: "keypad-grid",
-      attrs: { "data-testid": "pin-keypad" },
+      className: pinlessActive ? "keypad-grid keypad-grid--disabled" : "keypad-grid",
+      attrs: {
+        "data-testid": "pin-keypad",
+        ...(pinlessActive ? { "aria-disabled": "true" } : {}),
+      },
     });
     const keys: readonly {
       readonly value: string;
@@ -240,13 +268,17 @@ export class PinAndStatusViews {
           () => {
             this.handleKeypadPress(item.value);
           },
-          { className: item.cls, attrs: { "data-pin-key": item.value } },
+          {
+            className: item.cls,
+            disabled: pinlessActive,
+            attrs: { "data-pin-key": item.value },
+          },
         ),
       );
     }
     shell.appendChild(keypad);
 
-    // 接続開始ボタン
+    // 接続開始ボタン（PIN 省略時はそのまま DEVICE / SECONDARY_DEVICE で接続する — 仕様 07 AC-30）
     const hasActiveSession = state.systemStatus?.hasActiveSession === true;
     const actions = el(doc, "div", {
       className: hasActiveSession ? "pin-submit-area pin-submit-area--dual" : "pin-submit-area",
@@ -257,6 +289,10 @@ export class PinAndStatusViews {
           doc,
           "メインとして接続",
           () => {
+            if (pinlessActive) {
+              void this.store.loginPrimaryDevice();
+              return;
+            }
             this.submitPin("PRIMARY");
           },
           { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
@@ -267,6 +303,10 @@ export class PinAndStatusViews {
           doc,
           "セカンドディスプレイとして接続",
           () => {
+            if (pinlessActive) {
+              void this.store.loginSecondaryDevice();
+              return;
+            }
             this.submitPin("SECONDARY");
           },
           { className: "pin-submit-secondary", attrs: { "data-action": "login-secondary" } },
@@ -278,6 +318,10 @@ export class PinAndStatusViews {
           doc,
           "ストリーミング接続開始 ➔",
           () => {
+            if (pinlessActive) {
+              void this.store.loginPrimaryDevice();
+              return;
+            }
             this.submitPin("PRIMARY");
           },
           { className: "pin-submit-btn", attrs: { "data-action": "login-primary" } },
@@ -285,22 +329,6 @@ export class PinAndStatusViews {
       );
     }
     shell.appendChild(actions);
-
-    // Spec: docs/specs/07-ui-hud-settings.md#2.5 (AC-25) — 記憶済み pinless 端末のワンタップ接続
-    if (state.systemStatus?.devicePinlessEligible === true) {
-      shell.appendChild(
-        el(doc, "div", { className: "pin-device-area" }, [
-          touchButton(
-            doc,
-            "PIN なしで接続",
-            () => {
-              void this.store.loginPrimaryDevice();
-            },
-            { className: "pin-device-btn", attrs: { "data-action": "login-device" } },
-          ),
-        ]),
-      );
-    }
 
     this.container?.replaceChildren(shell);
   }
@@ -333,7 +361,15 @@ export class PinAndStatusViews {
     return btn;
   }
 
+  private closeMenu(): void {
+    this.menuOpen = false;
+    this.render(this.store.getState());
+  }
+
   private handleKeypadPress(key: string): void {
+    if (this.store.getState().systemStatus?.devicePinlessEligible === true) {
+      return;
+    }
     this.localError = null;
     if (key === "クリア") {
       this.pinBuffer = "";

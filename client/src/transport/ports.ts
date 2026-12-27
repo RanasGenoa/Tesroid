@@ -137,6 +137,7 @@ export interface RestApiClientPort {
   getHealth(): Promise<RestApiResult<HealthResponse>>;
   completeSetup(input: SetupRequestInput): Promise<RestApiResult<PublicAppSettings>>;
   verifyPin(pin: string): Promise<RestApiResult<PinVerifyApiResponse>>;
+  verifyDevice(): Promise<RestApiResult<PinVerifyApiResponse>>;
   getSettings(): Promise<RestApiResult<PublicAppSettings>>;
   updateSettings(patch: SettingsUpdateInput): Promise<RestApiResult<PublicAppSettings>>;
   getPowerStatus(): Promise<RestApiResult<PowerStatusSnapshot>>;

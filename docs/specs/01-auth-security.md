@@ -88,7 +88,7 @@
 - **V0.X 残留リセット API（`POST /api/system/reset-legacy`）**:
   - `legacyDataDetected === false` の場合は **HTTP `409`** で拒否する。
   - `legacyPinRequired === true` の場合はリクエスト本文の `pin` を旧 `config.json` の bcrypt `pinHash` と照合する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き、10 回到達でロックアウト停止）。
-  - 承認後、ホワイトリスト（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）のみを `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）を返却した **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）してコンテナ再起動を促す。
+  - 承認後、ホワイトリスト（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `device-auth.json`, `telemetry`）のみを `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）を返却した **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）してコンテナ再起動を促す。
 - **稼働中の保存データ完全リセット API（`POST /api/system/factory-reset`）**:
   - プライマリ権威（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）を必須とし、リクエスト本文の `pin` による現在の PIN 再検証を要求する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き）。
   - 検証成功後、アクティブな全 WebSocket セッションを切断し、エンコーダおよびブラウザを停止した上で上記ホワイトリスト項目を `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）返却の **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）する。
@@ -103,15 +103,15 @@
   - デバイス認証の有効化（`enabled: true`）は **管理用スマホ 1 台以上 かつ 承認済み車載端末 1 台以上** が登録されている場合のみ許可し、どちらか欠けている場合は HTTP `400` で拒否する（`ADMIN_DEVICE_REQUIRED` / `CAR_DEVICE_REQUIRED`）。
   - `POST /api/auth/device-gate/complete-onboarding`（IP レート制限＋プライマリ権威必須）は、既に PIN 認証済みのプライマリセッション上で管理用スマホ 1 台以上を確認した上で、**PIN 再入力なしで** 現在の車載ブラウザの承認登録（既存 `tesroid_device` がある場合は再利用、既定端末名 `車載ブラウザ`、任意で `deviceName` / `pinless`）、`tesroid_device`（および `pinless: true` 時は `tesroid_trust`）の `HttpOnly; Secure; SameSite=Strict` Cookie 発行、および `enabled: true` 永続化を原子的に実行する（端末名はあとから `/pair/admin/` で変更可能）。
 - **ゲート境界（`enabled: true` 時）**:
-  - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /` を **`302 /pair/`** へ転送し、`/ws`・`POST /api/auth/verify` を **PIN 照合・`lockout.json` 更新なしで即 HTTP `401`** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。
+  - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /`（および `GET /index.html`）を **`302 /pair/`** へ転送し、`GET /api/status`・`POST /api/setup`・`POST /api/system/reset-legacy`・`POST /api/auth/verify`・`/ws` を **PIN 照合・`lockout.json` 更新なしで即 HTTP `401`** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。
 - **6 桁確認コード承認フロー**:
   - 未承認端末が `/pair/` を開くと、**6 桁確認コード**（TTL **5 分**、最大 20 件、状態遷移は `shared/src/auth/pairing-fsm.ts` に集約）を発行して大きく表示する。
   - 管理用スマホの `/pair/admin/` には申請コード・有効期限・申請時刻・ブラウザ/OS 概要ヒント・概算接続元ヒントを表示する。承認時は対象端末へ `tesroid_device` Cookie を発行し、車側が自動で `/` へ遷移する（端末名変更・遠隔解除も管理画面で実行可）。
 - **遠隔解除・完全リセット・緊急復旧**:
   - デバイス認証の ON / OFF 操作は車載ブラウザの設定画面（`PUT /api/auth/device-gate`・`POST /api/auth/device-gate/complete-onboarding`）に一元化する。管理用スマホ画面（`/pair/admin/`）には ON / OFF 切替を持たせず、`PUT /pair/api/admin/gate` は提供しない。
-  - 管理画面で端末を解除（`revoke`）すると即座に無効化し、当該 `deviceId` に紐づくアクティブ WS 接続のみコード `4401` で切断する（他ディスプレイは維持）。
+  - 管理画面で端末を解除（`revoke`）すると即座に無効化し、当該 `deviceId` の Cookie に加え**当該端末へ発行済みの全セッショントークン（一時切断中を含む）および未認証保留中の `/ws` 接続も即座に失効・コード `4401` で切断**する（他ディスプレイは維持）。
   - デバイス認証を OFF にすると（`PUT /api/auth/device-gate { enabled: false }`）、`enabled: false` への変更と同時に登録済み管理用スマホ・承認済み車載端末・保留中ペアリング申請・未使用招待をすべて破棄し、`cookieSecret` を再生成して既存 Cookie を無効化する。さらに応答で `tesroid_device`・`tesroid_trust` を `Max-Age=0` で失効させる。
-  - 初期セットアップの Step 2（QR 待機中）または Step 3（車載 PIN 入力中）でキャンセルしたとき、およびウィザード途中で設定モーダルを閉じたときは、`PUT /api/auth/device-gate { enabled: false }` を呼び出して半端に登録された管理用スマホ・未使用の招待 QR・`cookieSecret`（`tesroid_admin`）を即時破棄する。
+  - 初期セットアップの Step 2（QR 待機中）または Step 3（車両登録確認中）でキャンセルしたとき、およびウィザード途中で設定モーダルを閉じたときは、`PUT /api/auth/device-gate { enabled: false }` を呼び出して半端に登録された管理用スマホ・未使用の招待 QR・`cookieSecret`（`tesroid_admin`）を即時破棄する。
   - `FACTORY_RESET_DATA_ENTRIES` に `device-auth.json` を含める。管理用スマホ紛失時は `/data/device-auth.json` を削除してコンテナ再起動することでデバイス認証のみを安全解除できる（`settings.json` と Chrome プロファイルは保持）。
 
 ### 2.6 承認済み端末の PIN 省略ログイン（2 鍵 HttpOnly Cookie / Plan 009 Phase 3）
@@ -119,8 +119,9 @@
 - **端末別 `pinless` 設定**: 管理用スマホの `/pair/admin/` で承認済み車載端末ごとに `pinless`（ON / OFF）を切り替えられる（点検・修理預け時に一時的に `false` へ戻す運用を想定）。
 - **二重鍵発行と認証**:
   - `pinless: true` の承認済み端末が初回 PIN 認証に成功すると、32 バイトランダム記憶トークンを発行し `tesroid_trust` Cookie（`HttpOnly; Secure; SameSite=Strict; Path=/`）として保存する。サーバーは SHA-256 ハッシュのみ `/data/device-auth.json` に永続化する。
-  - 次回接続時は WS ハンドシェイクヘッダーの 2 つの `HttpOnly` Cookie（`tesroid_device` + `tesroid_trust`）と `DEVICE` 認証フレームでプライマリ認証する（JS から秘密値は読めない）。
-  - 未信頼・無効・`pinless: false` の場合は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）を返し、`lockout.json` の失敗回数を消費せず PIN 画面へフォールバックする。
+  - 次回接続時は WS ハンドシェイクヘッダーの 2 つの `HttpOnly` Cookie（`tesroid_device` + `tesroid_trust`）と `DEVICE`（プライマリ接続）または `SECONDARY_DEVICE`（セカンダリ接続、`ACTING_PRIMARY` 稼働時は `4009` 拒否）認証フレームで認証する（JS から秘密値は読めない）。
+  - 設定画面を PIN 画面から直接開く場合は、`POST /api/auth/verify-device` で同じ 2 鍵 Cookie を検証し、セットアップ完了済みかつ未ロック状態に限り当該 `deviceId` に紐づく `PRIMARY` Bearer トークンを `Cache-Control: no-store` 付きで発行する。
+  - 未信頼・無効・`pinless: false` の場合は WS で `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）、HTTP で `401 DEVICE_NOT_TRUSTED` を返し、`lockout.json` の失敗回数を消費せず PIN 画面へフォールバックする。
 - **失効と明示停止時の抑止**:
   - PIN 変更時（`PUT /api/settings`）は全端末の記憶トークンを同期クリアして永続化する。端末解除時は当該端末の記憶トークンを即時削除する。
   - HUD「停止」による明示切断時はタブ内フラグ（`#paused=1`）で自動ログインを抑止し、PIN 画面の「PIN なしで接続」ボタンで手動再開できるようにする。
@@ -238,8 +239,8 @@
   - **Then** いずれか 0 台での有効化は HTTP `400` で拒否され、既定で QR 招待は発行されず、明示発行した招待は 10 分 TTL かつ `inviteId` を返し 1 回目の消費のみ成功（2 回目は `404`）する。
 - **AC-23 (デバイス認証有効時の未承認遮断とロックアウト DoS 防止)**:
   - **Given** `enabled: true` で稼働中のサーバーと署名済み `tesroid_device` Cookie を持たない端末
-  - **When** `GET /`・`/ws`・`POST /api/auth/verify` へアクセスする
-  - **Then** `GET /` は `302 /pair/` へ転送され、`/ws`・`POST /api/auth/verify` は HTTP `401` で拒否され、`lockout.json` の失敗回数は変化しない。
+  - **When** `GET /`・`GET /api/status`・`/ws`・`POST /api/auth/verify` へアクセスする
+  - **Then** `GET /` は `302 /pair/` へ転送され、`GET /api/status`・`/ws`・`POST /api/auth/verify` は HTTP `401` で拒否され、`lockout.json` の失敗回数は変化しない。
 - **AC-24 (6 桁確認コード発行と管理用スマホ承認)**:
   - **Given** `/pair/` で発行した有効期限 5 分以内の 6 桁確認コードと `tesroid_admin` Cookie を持つ管理端末
   - **When** 管理端末で申請情報（コード・期限・時刻・ブラウザ/OS 概要ヒント）を確認して承認する
@@ -247,7 +248,7 @@
 - **AC-25 (端末遠隔解除・Factory Reset 連携・緊急復旧)**:
   - **Given** デバイス認証有効中の承認済み端末と永続化済み `device-auth.json`
   - **When** 管理端末で解除する／Factory Reset を実行する／`device-auth.json` 削除後に再起動する
-  - **Then** 解除端末の Cookie は即時拒否され、Factory Reset ホワイトリストに `device-auth.json` が含まれ、ファイル削除後の再起動ではデバイス認証が OFF で復帰する。
+  - **Then** 解除端末の Cookie・発行済み Bearer トークン・保留中 WS は即時拒否または `4401` 切断され、Factory Reset ホワイトリストに `device-auth.json` が含まれ、ファイル削除後の再起動ではデバイス認証が OFF で復帰する。
 - **AC-26 (2 鍵 HttpOnly Cookie による PIN 省略ログインと PIN 変更時全失効)**:
   - **Given** `pinless: true` の承認済み端末（初回 PIN 成功で `tesroid_trust` Cookie 発行済み）
   - **When** 次回 `DEVICE` フレームで認証する／PIN を変更後に再度 `DEVICE` フレームで認証する
@@ -268,9 +269,17 @@
   - **Given** デバイス認証が `enabled: false` の状態で Step 2 の招待 QR を発行したサーバー（管理スマホが `/pair/api/admin/enroll` で仮登録済み、または未消費の状態）
   - **When** `PUT /api/auth/device-gate { enabled: false }` を実行する
   - **Then** `adminCount` は `0` に戻り、`cookieSecret` 再生成により仮登録スマホの `tesroid_admin` Cookie は `/pair/api/admin/state` で即座に HTTP `401` となり、未使用の招待トークンは `/pair/api/admin/enroll` で HTTP `404` となる。
+- **AC-31 (`POST /api/auth/verify-device` による記憶済み端末の無 PIN トークン発行と未信頼時の非消費フォールバック)**:
+  - **Given** セットアップ完了済み・未ロック状態で、`pinless: true` の記憶済み 2 鍵 Cookie を持つ端末および未信頼（または `pinless: false`）端末
+  - **When** `POST /api/auth/verify-device` を呼び出す
+  - **Then** 記憶済み端末には `Cache-Control: no-store` 付きで `deviceId` 束縛の `PRIMARY` Bearer トークンが HTTP `200` で発行され（`GET /api/settings` で受理）、未信頼端末には HTTP `401`（`code: "DEVICE_NOT_TRUSTED"`）が返り `lockout.json` の失敗回数は加算されない。
+- **AC-32 (WS `SECONDARY_DEVICE` による記憶済み端末の無 PIN セカンダリ接続と未信頼時フォールバック)**:
+  - **Given** セットアップ完了済み・未ロック状態で、`pinless: true` の記憶済み 2 鍵 Cookie を持つ端末（プライマリ不在時および稼働時）および未信頼端末
+  - **When** WS へ `SECONDARY_DEVICE:` 認証フレームを送信する
+  - **Then** 記憶済み端末はプライマリ不在時に `SECONDARY_STANDBY`・稼働時に `SECONDARY_STREAMING` で認証され（`ACTING_PRIMARY` 稼働時は `4009` 拒否）、未信頼端末は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）となり失敗回数を消費しない。
 
 ---
 
 ## 6. 要確認事項
 
-本仕様書に関する未解決の確認事項はありません（すべて方針確定済み。Plan 009 の Phase 1〜3 で段階実装予定）。
+本仕様書に関する未解決の確認事項はありません（すべて方針確定済み）。

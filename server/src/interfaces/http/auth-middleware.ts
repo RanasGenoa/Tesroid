@@ -159,15 +159,27 @@ function readHeaderString(value: string | string[] | undefined): string | null {
 }
 
 // Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/09-deploy-infra.md#2.4
+export function shouldTrustForwardingHeaders(
+  request: Pick<FastifyRequest, "ip" | "socket">,
+  trustProxy: TrustProxyMode,
+): boolean {
+  if (trustProxy === "false") {
+    return false;
+  }
+  if (trustProxy === "true") {
+    return true;
+  }
+  const socketIp = normalizeClientIp(request.socket?.remoteAddress ?? request.ip);
+  return isLoopbackAddress(socketIp);
+}
+
+// Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/09-deploy-infra.md#2.4
 export function resolveRateLimitClientIp(
   request: Pick<FastifyRequest, "headers" | "ip" | "socket">,
   trustProxy: TrustProxyMode,
 ): string {
   const socketIp = normalizeClientIp(request.socket?.remoteAddress ?? request.ip);
-  if (trustProxy === "false") {
-    return socketIp;
-  }
-  if (trustProxy === "loopback" && !isLoopbackAddress(socketIp)) {
+  if (!shouldTrustForwardingHeaders(request, trustProxy)) {
     return socketIp;
   }
 

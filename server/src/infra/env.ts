@@ -161,6 +161,31 @@ function parseSignalingUrl(value: string | undefined): string | null {
   }
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isValidIceServerEntry(entry: unknown): boolean {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return false;
+  }
+  const record = entry as Record<string, unknown>;
+  const urls = record.urls;
+  const urlsValid =
+    isNonEmptyString(urls) ||
+    (Array.isArray(urls) && urls.length > 0 && urls.every((u) => isNonEmptyString(u)));
+  if (!urlsValid) {
+    return false;
+  }
+  if (record.username !== undefined && typeof record.username !== "string") {
+    return false;
+  }
+  if (record.credential !== undefined && typeof record.credential !== "string") {
+    return false;
+  }
+  return true;
+}
+
 function parseIceServersJson(value: string | undefined): string | null {
   const trimmed = readTrimmedString(value);
   if (trimmed === null) {
@@ -168,7 +193,10 @@ function parseIceServersJson(value: string | undefined): string | null {
   }
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? JSON.stringify(parsed) : null;
+    if (!Array.isArray(parsed) || !parsed.every((entry) => isValidIceServerEntry(entry))) {
+      return null;
+    }
+    return JSON.stringify(parsed);
   } catch {
     return null;
   }

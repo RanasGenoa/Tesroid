@@ -43,6 +43,8 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
    - `ENCODER_MODE`: `auto`（既定）/ `nvenc` / `vaapi` / `software`
    - `VAAPI_DEVICE` / `LIBVA_DRIVER_NAME`: 空欄または `auto` で自動判定
    - `TUNNEL_TOKEN`: Cloudflare Tunnel トークン（非推奨・検証/互換用。詳細は [docs/NETWORK.md](NETWORK.md)）
+   - `TESROID_LOG_DIR`: 構造化イベントログの日次 JSONL 保存先ディレクトリ（例: `/data/logs`、未指定・空欄時は無効、14 日保持）
+   - `TRUST_PROXY`: 認証 IP レート制限用の実クライアント IP 解決モード（`false` [既定] / `loopback` / `true`。詳細は [docs/NETWORK.md](NETWORK.md)）
    - `ALLOW_FILE_URL`: マウントしたローカルメディア等の `file://` URL 許可（`true` / `false`、既定 `false`）
    - `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・既定 `10`）
 3. **ローカルイメージのビルドと起動**:
@@ -97,6 +99,8 @@ services:
       TZ: "Asia/Tokyo"
       ENCODER_MODE: "auto"
       # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
+      # TESROID_LOG_DIR: "" # 例: "/data/logs"（UTC 日次 JSONL・14 日保持）
+      # TRUST_PROXY: "false" # Caddy/Nginx 配下では loopback または true（docs/NETWORK.md 参照）
       ALLOW_FILE_URL: "false"
       TINI_KILL_PROCESS_GROUP: "1"
 
@@ -212,7 +216,7 @@ V2 では永続データ構造が変更されています（旧 `/data/config.js
 1. 既存ボリューム（`/data`）をマウントしたまま V2 コンテナへ更新・起動すると、Tesroid が V0.X データの残留を自動検知して軽量待機モード（Chrome / エンコーダ未起動）で立ち上がります。
 2. ブラウザでアクセスすると **「旧バージョン (V0.X) の保存データを検出しました」** 画面が表示されます。
 3. セキュリティ保護のため、旧 V0.X で設定していた PIN を入力して **「データを初期化して再起動」** をタップします（`config.json` が未設定または破損している場合は同意トグルで承認）。
-4. Tesroid 管理データ（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `telemetry`）のみが安全に削除され（ユーザーが独自に置いた他ファイルは保持）、コンテナが自動再起動して初回オンボードガイドへ自動遷移します。
+4. Tesroid 管理データ（`config.json`, `browser-profile`, `settings.json`, `chrome-profile`, `lockout.json`, `device-auth.json`, `telemetry`）のみが安全に削除され（ユーザーが独自に置いた他ファイルは保持）、コンテナが自動再起動して初回オンボードガイドへ自動遷移します。
 5. オンボードガイドから新しい PIN・プリセットを設定し、必要に応じて YouTube 等へ再ログインしてください。
 
 ### 初期セットアップの再検証（永続化データの初期化）
@@ -261,8 +265,13 @@ docker run --rm -v <プロジェクト名>_tesroid-data:/data alpine rm -f /data
 docker compose restart
 ```
 
-### 1-2. デバイス認証有効時の管理用スマホ紛失・緊急復旧
-デバイス認証（既定 OFF）を有効化した状態で管理用スマホを紛失したり Cookie が消失した場合は、永続ボリューム内の `device-auth.json` のみを削除してコンテナを再起動することで、`settings.json` や Chrome ログイン状態を保持したままデバイス認証のみを安全に解除できます：
+### 1-2. デバイス認証の運用前提・管理用スマホ紛失時の緊急復旧
+デバイス認証（既定 OFF）を有効化して運用する際は、次の前提にご注意ください。
+- **固定ドメインの HTTPS URL が必須**です（URL が動的に変わる環境では Cookie が引き継がれません）。
+- 端末識別は **Cookie** ベースのため、別ブラウザ・シークレットモード・Cookie 削除・機種変更では未承認扱いとなります。
+- 管理用スマホで登録した `/pair/admin/` は**標準ブラウザのブックマークへ必ず保存**してください（「ホーム画面に追加」によるアプリ化は OS 仕様で Cookie 領域が分離され未登録扱いになるため非対応です）。
+
+管理用スマホを紛失したり Cookie が消失した場合は、永続ボリューム内の `device-auth.json` のみを削除してコンテナを再起動することで、`settings.json` や Chrome ログイン状態を保持したままデバイス認証のみを安全に解除できます：
 
 ```bash
 # ホストパス (./data:/data) マウントの場合
@@ -317,9 +326,11 @@ docker exec tesroid ffmpeg -hide_banner -loglevel error \
 - 設定画面で保存したプリセット（`high` / `balanced` / `low_power` / `cpu_balanced` / `cpu_low_power` / `custom`）は `/data/settings.json` に永続化され、コンテナ再起動後は保存値がそのまま起動時設定として継承されます（CPUプリセットの libx264 `-preset` 内部既定値も含みます。`/api/health` の `encoder.x264Preset` で確認できます）。
 - GPU 非対応環境で最初から、または稼働中の段階降格により `software` バックエンドで動作する場合、エンコーダは安全側の既定値（保存済みの `x264Preset`［既定 `veryfast`］+ 保存済みの解像度上限）で稼働し、**保存済みのパフォーマンスプリセットが CPU プリセットへ自動的に書き換えられることはありません**。CPU 専用環境で明示的な負荷低減を望む場合は、設定画面で `標準 CPU` / `省電力 CPU` を選択してください（CPU 稼働中は詳細設定の VAAPI 依存項目はグレーアウトされ、設定画面の状態パネルに使用中のエンコーダ情報が併記されます）。
 
-### 4. コンテナログのリアルタイム確認
+### 4. コンテナログのリアルタイム確認・構造化ログ永続化
 ```bash
 docker compose logs -f --tail 50
 # またはコンテナ名を指定して確認
 docker logs -f --tail 50 <コンテナ名>
 ```
+
+コンテナ再作成後も認証・状態遷移ログを保持したい場合は、`.env` に `TESROID_LOG_DIR=/data/logs` のように保存先を指定してください。指定時のみ `<TESROID_LOG_DIR>/tesroid-YYYY-MM-DD.jsonl`（UTC 日付）へ 1 行 JSON 形式で追記され、14 日を超えたファイルは自動削除されます（生 PIN・トークン・Cookie・セッション ID・IP アドレスは出力されず、書き込み失敗時も配信を継続する fail-open 設計です）。

@@ -196,6 +196,68 @@ describe("仕様 01 AC-22 端末承認ゲートの既定 OFF とオンデマン�
       await container.dispose();
     }
   });
+
+  it("ignores spoofed forwarding headers on admin-invite when TRUST_PROXY=false and applies Cache-Control: no-store", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac22-host-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const spoofedRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        remoteAddress: "198.51.100.12",
+        headers: {
+          authorization: `Bearer ${token}`,
+          host: "tesroid.example.com",
+          "x-forwarded-host": "evil.example.com",
+          "x-forwarded-proto": "http.bad",
+        },
+      });
+      expect(spoofedRes.statusCode).toBe(200);
+      expect(spoofedRes.headers["cache-control"]).toBe("no-store");
+      const invite = spoofedRes.json() as AdminInviteResponse;
+      expect(invite.inviteUrl.startsWith("http://tesroid.example.com/pair/admin/?invite=")).toBe(
+        true,
+      );
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+
+    const trustedDir = await makeTempDir("tesroid-gate-ac22-trusted-");
+    const trustedEnv: ServerEnvConfig = {
+      ...makeEnv(trustedDir, path.join(trustedDir, "dist")),
+      trustProxy: "loopback",
+    };
+    const trustedContainer = createAppContainer(trustedEnv, { clock });
+    await trustedContainer.coordinator.initialize();
+    const trustedApp = createHttpServer(trustedContainer);
+
+    try {
+      const token = await setupWithPrimaryToken(trustedApp);
+      const proxiedRes = await trustedApp.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        remoteAddress: "127.0.0.1",
+        headers: {
+          authorization: `Bearer ${token}`,
+          host: "127.0.0.1:9001",
+          "x-forwarded-host": "evil.example.com, car.example.com",
+          "x-forwarded-proto": "http, https",
+        },
+      });
+      expect(proxiedRes.statusCode).toBe(200);
+      const invite = proxiedRes.json() as AdminInviteResponse;
+      expect(invite.inviteUrl.startsWith("https://car.example.com/pair/admin/?invite=")).toBe(true);
+    } finally {
+      await trustedApp.close();
+      await trustedContainer.dispose();
+    }
+  });
 });
 
 describe("仕様 01 AC-23 端末承認ゲート有効時の未承認遮断とロックアウト DoS 防止", () => {
@@ -215,6 +277,18 @@ describe("仕様 01 AC-23 端末承認ゲート有効時の未承認遮断とロ
       const rootRes = await app.inject({ method: "GET", url: "/" });
       expect(rootRes.statusCode).toBe(302);
       expect(rootRes.headers.location).toBe("/pair/");
+
+      const doubleSlashRes = await app.inject({ method: "GET", url: "//index.html" });
+      expect(doubleSlashRes.statusCode).toBe(302);
+      expect(doubleSlashRes.headers.location).toBe("/pair/");
+
+      const encodedPathRes = await app.inject({ method: "GET", url: "/%69ndex.html" });
+      expect(encodedPathRes.statusCode).toBe(302);
+      expect(encodedPathRes.headers.location).toBe("/pair/");
+
+      const statusRes = await app.inject({ method: "GET", url: "/api/status" });
+      expect(statusRes.statusCode).toBe(401);
+      expect((statusRes.json() as { code: string }).code).toBe("DEVICE_UNAPPROVED");
 
       const healthRes = await app.inject({ method: "GET", url: "/api/health" });
       expect(healthRes.statusCode).toBe(200);
@@ -302,12 +376,39 @@ describe("仕様 01 AC-24 6 桁確認コード発行と管理用スマホ承認"
       expect(rawSetCookie).toContain("SameSite=Strict");
 
       const carCookie = extractCookiePair(statusRes.headers["set-cookie"]);
+      // Retry without cookie still receives Set-Cookie so packet loss does not lock the car out.
+      const retryWithoutCookie = await app.inject({
+        method: "GET",
+        url: `/pair/api/status/${started.id}`,
+      });
+      expect(retryWithoutCookie.statusCode).toBe(200);
+      expect(String(retryWithoutCookie.headers["set-cookie"])).toContain("tesroid_device=");
+
       const appRes = await app.inject({
         method: "GET",
         url: "/",
         headers: { cookie: carCookie },
       });
       expect(appRes.statusCode).toBe(200);
+
+      // Unclaimed approved pairing expires after pairingCodeTtlMs and stops issuing Set-Cookie.
+      const unclaimed = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+        id: string;
+      };
+      const unclaimedApprove = await app.inject({
+        method: "POST",
+        url: `/pair/api/admin/pairings/${unclaimed.id}/approve`,
+        headers: { cookie: adminCookie },
+        payload: { name: "Delayed Car" },
+      });
+      expect(unclaimedApprove.statusCode).toBe(200);
+      clock.advanceByMs(DEVICE_AUTH_CONSTANTS.pairingCodeTtlMs);
+      const unclaimedStatus = await app.inject({
+        method: "GET",
+        url: `/pair/api/status/${unclaimed.id}`,
+      });
+      expect(unclaimedStatus.json()).toEqual({ state: "expired" });
+      expect(unclaimedStatus.headers["set-cookie"]).toBeUndefined();
 
       // Expired pairing cannot be approved.
       const start2 = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
@@ -387,6 +488,104 @@ describe("仕様 01 AC-25 端末遠隔解除・Factory Reset 連携・緊急復�
       await recovered.dispose();
     }
   });
+
+  it("revokes issued Bearer tokens and closes pending unauthenticated WS immediately on device revocation without mutating lockout count", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac25-tokens-");
+    const distDir = await makeTempDir("tesroid-dist-ac25-tokens-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, distDir), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    const pendingClosed: Array<{ code: number; reason?: string }> = [];
+    const pendingTransport: SessionTransportPort = {
+      id: "ws-pending-revoked",
+      deviceId: "",
+      sendBinary: () => {},
+      getBufferedAmount: () => 0,
+      close: (code, reason) => pendingClosed.push({ code, reason }),
+    };
+
+    try {
+      const token = await setupWithPrimaryToken(app, "1234");
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token, "1234");
+
+      const started = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+        id: string;
+      };
+      const approved = await app.inject({
+        method: "POST",
+        url: `/pair/api/admin/pairings/${started.id}/approve`,
+        headers: { cookie: adminCookie },
+        payload: { name: "Revokable Car" },
+      });
+      const deviceId = (approved.json() as { device: { id: string } }).device.id;
+      const carCookie = extractCookiePair(
+        (await app.inject({ method: "GET", url: `/pair/api/status/${started.id}` })).headers[
+          "set-cookie"
+        ],
+      );
+
+      const verifyRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        headers: { cookie: carCookie },
+        payload: { pin: "1234" },
+      });
+      expect(verifyRes.statusCode).toBe(200);
+      expect(verifyRes.headers["cache-control"]).toBe("no-store");
+      const deviceBearer = (verifyRes.json() as { token: string }).token;
+
+      const mutablePending = { ...pendingTransport, deviceId };
+      container.coordinator.handleWsOpen(mutablePending);
+
+      const revokeRes = await app.inject({
+        method: "DELETE",
+        url: `/pair/api/admin/devices/${deviceId}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(revokeRes.statusCode).toBe(200);
+      expect(pendingClosed).toEqual([
+        { code: WS_CLOSE_CODE.DEVICE_REVOKED, reason: "Device revoked" },
+      ]);
+
+      // Old Bearer token from revoked device must be rejected across privileged REST endpoints.
+      const gateOffAttempt = await app.inject({
+        method: "PUT",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${deviceBearer}` },
+        payload: { enabled: false },
+      });
+      expect(gateOffAttempt.statusCode).toBe(401);
+
+      const settingsAttempt = await app.inject({
+        method: "PUT",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${deviceBearer}` },
+        payload: { pin: "9999" },
+      });
+      expect(settingsAttempt.statusCode).toBe(401);
+
+      const resetAttempt = await app.inject({
+        method: "POST",
+        url: "/api/system/factory-reset",
+        headers: { authorization: `Bearer ${deviceBearer}` },
+        payload: { pin: "9999" },
+      });
+      expect(resetAttempt.statusCode).toBe(401);
+
+      // Even if a stale WS socket sends wrong PIN after revocation, lockout count must stay 0.
+      const { encodeAuthFrame } = await import("@tesroid/shared");
+      await container.coordinator.handleWsBinaryMessage(
+        mutablePending.id,
+        encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "9999" }),
+      );
+      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(0);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
 });
 
 describe("仕様 02 AC-15 複数承認済みディスプレイ共存時の対象 deviceId 限定切断", () => {
@@ -449,9 +648,69 @@ describe("仕様 02 AC-15 複数承認済みディスプレイ共存時の対象
       await container.dispose();
     }
   });
+
+  it("promotes the remaining SECONDARY_STREAMING display to ACTING_PRIMARY when the PRIMARY deviceId is revoked", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac15-promote-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    const closedA: Array<{ code: number; reason?: string }> = [];
+    const closedB: Array<{ code: number; reason?: string }> = [];
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token);
+
+      const pair = async (name: string) => {
+        const s = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+          id: string;
+        };
+        const a = await app.inject({
+          method: "POST",
+          url: `/pair/api/admin/pairings/${s.id}/approve`,
+          headers: { cookie: adminCookie },
+          payload: { name },
+        });
+        return (a.json() as { device: { id: string } }).device.id;
+      };
+
+      const deviceA = await pair("Front");
+      const deviceB = await pair("Rear");
+
+      const transportA: SessionTransportPort = {
+        id: "ws-front",
+        deviceId: deviceA,
+        sendBinary: () => {},
+        getBufferedAmount: () => 0,
+        close: (code, reason) => closedA.push({ code, reason }),
+      };
+      const transportB: SessionTransportPort = {
+        id: "ws-rear",
+        deviceId: deviceB,
+        sendBinary: () => {},
+        getBufferedAmount: () => 0,
+        close: (code, reason) => closedB.push({ code, reason }),
+      };
+
+      expect((await container.session.authenticatePrimaryPin(transportA, "1234")).ok).toBe(true);
+      expect((await container.session.authenticateSecondaryPin(transportB, "1234")).ok).toBe(true);
+
+      const revoked = await container.coordinator.revokeApprovedDevice(deviceA);
+      expect(revoked).toBe(true);
+      expect(closedA).toEqual([{ code: WS_CLOSE_CODE.DEVICE_REVOKED, reason: "Device revoked" }]);
+      expect(closedB).toEqual([]);
+      expect(container.session.getSession("ws-front")).toBeNull();
+      expect(container.session.getSession("ws-rear")?.role).toBe("ACTING_PRIMARY");
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
 });
 
-describe("仕様 08 AC-12 セキュリティ系構造化イベントの機密・IP 非出力", () => {
+describe("仕様 08 AC-12 device_pairing_lifecycle の機密・IP 非出力", () => {
   it("emits device_pairing_lifecycle events without leaking PIN, cookies, invite tokens, or IP addresses", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac12-");
     const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
@@ -578,7 +837,7 @@ describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマ�
 });
 
 describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共有・ON/OFF 操作の車載画面一元化", () => {
-  it("renders bookmark copy/share controls, notices, and Settings guidance without ON/OFF controls on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
+  it("renders bookmark copy/share controls and notices without ON/OFF controls on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac26-ui-");
     const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
       clock: new FakeClock(),
@@ -596,12 +855,37 @@ describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共
       expect(adminRes.body).toContain("共有 / ブックマーク");
       expect(adminRes.body).toContain("固定ドメイン");
       expect(adminRes.body).toContain("device-auth.json");
-      expect(adminRes.body).toContain("設定画面");
       expect(adminRes.body).not.toContain("gate-toggle");
       expect(adminRes.body).not.toContain("gate-on-confirm");
       expect(adminRes.body).not.toContain("gate-off-confirm");
       expect(adminRes.body).not.toMatch(/\bconfirm\s*\(/);
       expect(adminRes.body).not.toMatch(/\blocalStorage\b/);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 07 AC-29 /pair/admin/ の初回限定ブックマーク案内・ホーム画面非対応明記・状態カード廃止", () => {
+  it("hides bookmark guide by default, removes Home Screen add guidance and gate-box, and keeps refresh button near heading", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac29-ui-");
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock: new FakeClock(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const adminRes = await app.inject({ method: "GET", url: "/pair/admin/" });
+      expect(adminRes.body).toMatch(/<section id="bookmark-guide"[^>]*\bhidden\b/);
+      expect(adminRes.body).not.toContain("ホーム画面に追加」");
+      expect(adminRes.body).toContain("非対応");
+      expect(adminRes.body).toContain("Cookie 領域が標準ブラウザと分離");
+      expect(adminRes.body).not.toContain('id="gate-box"');
+      expect(adminRes.body).not.toContain('id="gate-badge"');
+      expect(adminRes.body).toContain('id="refresh-btn"');
+      expect(adminRes.body).toContain("bookmarkGuideEl.hidden = false");
     } finally {
       await app.close();
       await container.dispose();

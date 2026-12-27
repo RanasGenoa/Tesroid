@@ -57,7 +57,10 @@ export class FileTeeStructuredLogger implements StructuredLogger {
     if (this.stream !== null && this.day === day) {
       return this.stream;
     }
-    this.stream?.end();
+    const prev = this.stream;
+    this.stream = null;
+    this.day = null;
+    prev?.end();
     fs.mkdirSync(this.dir, { recursive: true });
     this.day = day;
     const filePath = path.join(this.dir, `tesroid-${day}.jsonl`);
@@ -69,7 +72,11 @@ export class FileTeeStructuredLogger implements StructuredLogger {
       }
     });
     this.stream = nextStream;
-    this.pruneOldFiles(at);
+    try {
+      this.pruneOldFiles(at);
+    } catch {
+      // fail-open: 旧ファイル削除失敗で新規日次ファイルへの追記を失わせない。
+    }
     return nextStream;
   }
 

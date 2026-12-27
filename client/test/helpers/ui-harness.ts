@@ -421,6 +421,11 @@ export class FakeRestClient implements RestApiClientPort {
     status: 200,
     data: { ok: true, token: "reauth-token", role: "PRIMARY" },
   };
+  verifyDeviceResult: RestApiResult<PinVerifyApiResponse> = {
+    ok: true,
+    status: 200,
+    data: { ok: true, token: "device-reauth-token", role: "PRIMARY" },
+  };
   metricsSummaryResult: RestApiResult<MetricsSummary> = {
     ok: true,
     status: 200,
@@ -521,6 +526,10 @@ export class FakeRestClient implements RestApiClientPort {
   async verifyPin(_pin: string): Promise<RestApiResult<PinVerifyApiResponse>> {
     this.calls.push("POST /api/auth/verify");
     return this.verifyPinResult;
+  }
+  async verifyDevice(): Promise<RestApiResult<PinVerifyApiResponse>> {
+    this.calls.push("POST /api/auth/verify-device");
+    return this.verifyDeviceResult;
   }
   async getSettings(): Promise<RestApiResult<PublicAppSettings>> {
     this.calls.push("GET /api/settings");

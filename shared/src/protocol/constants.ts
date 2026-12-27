@@ -87,6 +87,7 @@ export const AUTH_PREFIX = {
   TOKEN: "TOKEN:",
   SECONDARY: "SECONDARY:",
   DEVICE: "DEVICE:",
+  SECONDARY_DEVICE: "SECONDARY_DEVICE:",
 } as const;
 
 export const SPECIAL_KEYS = [

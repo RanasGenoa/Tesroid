@@ -136,6 +136,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 
 > [!NOTE]
 > 公的 CA 証明書は公開ログ（Certificate Transparency）に記録されるため、サブドメインには `tesroid` のようなサービス名そのものではなく、他者から推測されにくい名称を選ぶことを推奨します。
+> また、Caddy / Nginx / SSH トンネル等のリバースプロキシ経由で公開する場合は、クライアント単位の認証 IP レート制限を有効にするため `.env` に `TRUST_PROXY=loopback`（別 Docker ネットワークや WireGuard 中継時は `TRUST_PROXY=true`、詳細は [docs/NETWORK.md](NETWORK.md)）を追加することを推奨します。
 
 ---
 
@@ -144,6 +145,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 1. Step 3 で設定した URL（例: `https://<your-subdomain>.your-domain.com`）をブラウザで開き、鍵マーク（SSL 証明書が有効）が表示されることを確認します。
 2. 初回セットアップ画面（オンボードガイド Step 1 → 初期設定 Step 2）が表示されるので、**半角数字 4〜8 桁の PIN コード（0〜9 の数字のみ）**、タイムゾーン、サーバー負荷プリセット、およびクライアント負荷プロファイル（MCU3 向け標準 / MCU2 向け軽量）を設定します。
 3. テスラ車載ブラウザで同じ URL を開き、PIN を入力して接続します。接続方法として **メインとして接続**（操作権を取得）／ **セカンダリとして接続**（2 台目）／ **後席待機モードで接続** から選べます。車載ディスプレイ単体での利用では「メインとして接続」で問題ありません。
+4. （任意）固定ドメイン HTTPS 環境では、接続後の設定モーダル「一般・配信」タブから **デバイス認証（既定 OFF）** を有効化できます。未承認端末を PIN 検証前に遮断してロックアウト DoS を防ぎつつ、承認済み車載ブラウザの PIN 省略ログインを利用できます（運用上の注意事項や管理スマホ紛失時の `device-auth.json` 削除復旧は [docs/DEPLOYMENT.md](DEPLOYMENT.md) を参照）。
 
 ---
 

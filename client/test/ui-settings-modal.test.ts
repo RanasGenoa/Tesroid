@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_APP_SETTINGS, type HealthResponse, toPublicSettings } from "@tesroid/shared";
 import { describe, expect, it } from "vitest";
-import { SETTINGS_UPDATED_EVENT_NAME } from "../src/state/index.js";
+import {
+  dispatchSettingsUpdatedDomEvent,
+  SETTINGS_UPDATED_EVENT_NAME,
+} from "../src/state/index.js";
 import { clientDir, createHarness, type MockElement, MockEvent } from "./helpers/ui-harness.js";
 
 describe("client/ui & client/state (Spec 01, 02, 07)", () => {
@@ -716,5 +719,59 @@ describe("仕様 07 AC-21 セカンダリ端末での設定モーダル閲覧専
         ?.disabled,
     ).toBe(false);
     reauthHarness.dispose();
+  });
+
+  it("dispatches SETTINGS_UPDATED_EVENT_NAME when dispatchEvent is inherited from a prototype with receiver binding", () => {
+    const proto = Object.getPrototypeOf(globalThis) as Record<string, unknown>;
+    const originalCustomEvent = Object.getOwnPropertyDescriptor(globalThis, "CustomEvent");
+    const originalDispatchEvent = Object.getOwnPropertyDescriptor(proto, "dispatchEvent");
+    const captured: Array<{ type: string; detail: unknown; receiverIsGlobal: boolean }> = [];
+
+    class FakeCustomEvent {
+      readonly type: string;
+      readonly detail: unknown;
+      constructor(type: string, init?: { detail?: unknown }) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    }
+
+    Object.defineProperty(globalThis, "CustomEvent", {
+      value: FakeCustomEvent,
+      configurable: true,
+    });
+    Object.defineProperty(proto, "dispatchEvent", {
+      value: function (this: unknown, event: FakeCustomEvent) {
+        captured.push({
+          type: event.type,
+          detail: event.detail,
+          receiverIsGlobal: this === globalThis,
+        });
+        return true;
+      },
+      configurable: true,
+    });
+
+    try {
+      const sample = toPublicSettings(DEFAULT_APP_SETTINGS);
+      dispatchSettingsUpdatedDomEvent(sample);
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toEqual({
+        type: SETTINGS_UPDATED_EVENT_NAME,
+        detail: sample,
+        receiverIsGlobal: true,
+      });
+    } finally {
+      if (originalCustomEvent !== undefined) {
+        Object.defineProperty(globalThis, "CustomEvent", originalCustomEvent);
+      } else {
+        delete (globalThis as Record<string, unknown>).CustomEvent;
+      }
+      if (originalDispatchEvent !== undefined) {
+        Object.defineProperty(proto, "dispatchEvent", originalDispatchEvent);
+      } else {
+        delete proto.dispatchEvent;
+      }
+    }
   });
 });
