@@ -169,6 +169,7 @@ function createBoundarySessionFake(): {
       authenticatePrimaryPin: notUsed,
       authenticateSecondaryPin: notUsed,
       authenticatePrimaryDevice: notUsed,
+      authenticateSecondaryDevice: notUsed,
       authenticateToken: notUsed,
       handleDisconnect: notUsed,
       getSession: () => null,

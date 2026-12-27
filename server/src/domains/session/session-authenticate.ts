@@ -94,25 +94,32 @@ function finalizePrimarySession(
   };
 }
 
-// Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
-export async function authenticatePrimaryDevice(
+function verifyDeviceTrustGate(
   k: SessionAuthKernel,
   transport: SessionTransportPort,
-): Promise<SessionAuthOutcome> {
+):
+  | { readonly ok: true; readonly deviceId: string }
+  | { readonly ok: false; readonly outcome: SessionAuthOutcome } {
   if (!k.deps.settings.getCurrent().isSetupCompleted) {
     return {
       ok: false,
-      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-      reason: "NOT_SETUP",
-      remainingAttempts: null,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "NOT_SETUP",
+        remainingAttempts: null,
+      },
     };
   }
   if (k.deps.auth.getLockoutStatus().isLocked) {
     return {
       ok: false,
-      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-      reason: "LOCKED",
-      remainingAttempts: 0,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "LOCKED",
+        remainingAttempts: 0,
+      },
     };
   }
   const deviceId = transport.deviceId ?? null;
@@ -124,13 +131,82 @@ export async function authenticatePrimaryDevice(
   ) {
     return {
       ok: false,
-      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-      reason: "DEVICE_NOT_TRUSTED",
-      remainingAttempts: null,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "DEVICE_NOT_TRUSTED",
+        remainingAttempts: null,
+      },
     };
   }
-  const token = k.deps.auth.issueToken("PRIMARY", deviceId).token;
+  return { ok: true, deviceId };
+}
+
+function finalizeSecondarySession(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  token: string,
+): SessionAuthOutcome {
+  const authority = k.deps.registry.getPrimaryAuthority();
+  if (authority?.role === "ACTING_PRIMARY") {
+    k.deps.auth.revokeToken(token);
+    transport.sendBinary(
+      encodeServerControlFrame({
+        type: "SESSION_CONFLICT",
+        reason: "Acting primary is currently active",
+      }),
+    );
+    transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Acting primary is currently active");
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.SESSION_CONFLICT,
+      reason: "ACTING_PRIMARY_ACTIVE",
+    };
+  }
+
+  const role: SessionRole =
+    authority?.role === "PRIMARY" ? "SECONDARY_STREAMING" : "SECONDARY_STANDBY";
+  const session: ClientSessionRecord = {
+    id: transport.id,
+    token,
+    role,
+    transport,
+    connectedAtMs: k.deps.clock.nowMs(),
+  };
+  k.deps.registry.register(session);
+  k.setTokenLastRole(token, role);
+
+  return {
+    ok: true,
+    session,
+    requiresDualEncoderReset: false,
+  };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+export async function authenticatePrimaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  const gate = verifyDeviceTrustGate(k, transport);
+  if (!gate.ok) {
+    return gate.outcome;
+  }
+  const token = k.deps.auth.issueToken("PRIMARY", gate.deviceId).token;
   return finalizePrimarySession(k, transport, token);
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+export async function authenticateSecondaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  const gate = verifyDeviceTrustGate(k, transport);
+  if (!gate.ok) {
+    return gate.outcome;
+  }
+  const token = k.deps.auth.issueToken("SECONDARY_STREAMING", gate.deviceId).token;
+  return finalizeSecondarySession(k, transport, token);
 }
 
 // Spec: docs/specs/02-session-multidisplay.md#2.2
@@ -202,40 +278,7 @@ export async function authenticateSecondaryPin(
     };
   }
 
-  const authority = k.deps.registry.getPrimaryAuthority();
-  if (authority?.role === "ACTING_PRIMARY") {
-    k.deps.auth.revokeToken(result.token);
-    transport.sendBinary(
-      encodeServerControlFrame({
-        type: "SESSION_CONFLICT",
-        reason: "Acting primary is currently active",
-      }),
-    );
-    transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Acting primary is currently active");
-    return {
-      ok: false,
-      closeCode: WS_CLOSE_CODE.SESSION_CONFLICT,
-      reason: "ACTING_PRIMARY_ACTIVE",
-    };
-  }
-
-  const role: SessionRole =
-    authority?.role === "PRIMARY" ? "SECONDARY_STREAMING" : "SECONDARY_STANDBY";
-  const session: ClientSessionRecord = {
-    id: transport.id,
-    token: result.token,
-    role,
-    transport,
-    connectedAtMs: k.deps.clock.nowMs(),
-  };
-  k.deps.registry.register(session);
-  k.setTokenLastRole(result.token, role);
-
-  return {
-    ok: true,
-    session,
-    requiresDualEncoderReset: false,
-  };
+  return finalizeSecondarySession(k, transport, result.token);
 }
 
 // Spec: docs/specs/02-session-multidisplay.md#2.2

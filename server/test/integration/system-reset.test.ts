@@ -163,6 +163,12 @@ function createTrackingSubsystems() {
       reason: "DEVICE_NOT_TRUSTED",
       remainingAttempts: null,
     }),
+    authenticateSecondaryDevice: async () => ({
+      ok: false,
+      closeCode: 1008,
+      reason: "DEVICE_NOT_TRUSTED",
+      remainingAttempts: null,
+    }),
     dispose: () => {},
   };
 

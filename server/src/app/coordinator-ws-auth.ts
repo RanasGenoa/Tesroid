@@ -82,6 +82,9 @@ export async function handleWsAuthMessage(
       case "DEVICE":
         outcome = await deps.session.authenticatePrimaryDevice(transport);
         break;
+      case "SECONDARY_DEVICE":
+        outcome = await deps.session.authenticateSecondaryDevice(transport);
+        break;
     }
 
     if (!outcome.ok) {

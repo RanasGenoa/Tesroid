@@ -67,16 +67,26 @@ export function appendSetCookieHeader(reply: FastifyReply, cookieHeader: string)
   reply.header("set-cookie", [...list, cookieHeader]);
 }
 
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-31)
+export function extractVerifiedPinlessDeviceId(
+  request: Pick<FastifyRequest, "headers">,
+  deviceAuth: DeviceAuthPort,
+): string | null {
+  const deviceId = extractVerifiedCarDeviceId(request, deviceAuth);
+  if (deviceId === null) {
+    return null;
+  }
+  return deviceAuth.isDeviceTrustEligible(deviceId, extractRawTrustCookie(request))
+    ? deviceId
+    : null;
+}
+
 // Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
 export function isRequestPinlessEligible(
   request: Pick<FastifyRequest, "headers">,
   deviceAuth: DeviceAuthPort,
 ): boolean {
-  const deviceId = extractVerifiedCarDeviceId(request, deviceAuth);
-  if (deviceId === null) {
-    return false;
-  }
-  return deviceAuth.isDeviceTrustEligible(deviceId, extractRawTrustCookie(request));
+  return extractVerifiedPinlessDeviceId(request, deviceAuth) !== null;
 }
 
 // Spec: docs/specs/01-auth-security.md#2.5 (AC-23: PIN 照合・lockout.json 更新前に未承認端末を 401 遮断)

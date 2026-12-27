@@ -52,6 +52,7 @@ export interface PrimaryDisconnectOutcome {
 export interface SessionServicePort extends PowerSessionPort {
   authenticatePrimaryPin(transport: SessionTransportPort, pin: string): Promise<SessionAuthOutcome>;
   authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
+  authenticateSecondaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,

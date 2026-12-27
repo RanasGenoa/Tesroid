@@ -837,7 +837,7 @@ describe("仕様 01 AC-28 初回ガイド付きオンボーディング: スマ�
 });
 
 describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共有・ON/OFF 操作の車載画面一元化", () => {
-  it("renders bookmark copy/share controls, notices, and Settings guidance without ON/OFF controls on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
+  it("renders bookmark copy/share controls and notices without ON/OFF controls on /pair/admin/, and shows /pair/admin/ URL on /pair/", async () => {
     const dataDir = await makeTempDir("tesroid-gate-ac26-ui-");
     const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
       clock: new FakeClock(),
@@ -855,12 +855,37 @@ describe("仕様 07 AC-26 /pair/・/pair/admin/ のガイド・URL コピー/共
       expect(adminRes.body).toContain("共有 / ブックマーク");
       expect(adminRes.body).toContain("固定ドメイン");
       expect(adminRes.body).toContain("device-auth.json");
-      expect(adminRes.body).toContain("設定画面");
       expect(adminRes.body).not.toContain("gate-toggle");
       expect(adminRes.body).not.toContain("gate-on-confirm");
       expect(adminRes.body).not.toContain("gate-off-confirm");
       expect(adminRes.body).not.toMatch(/\bconfirm\s*\(/);
       expect(adminRes.body).not.toMatch(/\blocalStorage\b/);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 07 AC-29 /pair/admin/ の初回限定ブックマーク案内・ホーム画面非対応明記・状態カード廃止", () => {
+  it("hides bookmark guide by default, removes Home Screen add guidance and gate-box, and keeps refresh button near heading", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac29-ui-");
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock: new FakeClock(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const adminRes = await app.inject({ method: "GET", url: "/pair/admin/" });
+      expect(adminRes.body).toMatch(/<section id="bookmark-guide"[^>]*\bhidden\b/);
+      expect(adminRes.body).not.toContain("ホーム画面に追加」");
+      expect(adminRes.body).toContain("非対応");
+      expect(adminRes.body).toContain("Cookie 領域が標準ブラウザと分離");
+      expect(adminRes.body).not.toContain('id="gate-box"');
+      expect(adminRes.body).not.toContain('id="gate-badge"');
+      expect(adminRes.body).toContain('id="refresh-btn"');
+      expect(adminRes.body).toContain("bookmarkGuideEl.hidden = false");
     } finally {
       await app.close();
       await container.dispose();
