@@ -31,6 +31,7 @@
   - 高頻度の同期微調整イベントは `500 ms` スロットル＋抑止件数カウンタで記録量を抑制する。
   - `av_sync/av_drift` イベントは `signedDriftMs` に加え、評価時点の同期決定 `action`、`streamingKind`、キュー占有率（`slotCount` / `preDecodeCount` / `decodeQueueSize`）、同期計画状態（`sinceLastRenderMs` / `plannedLeadMs`）、破棄内訳 `drops`、および評価時点のジッタ・停滞状態（`adaptiveDelayMs` / `stallCushionMs` / `videoBuffering`）、マスタークロック種別・音声コンテキスト状態（`masterSource` / `audioContextState`）を読み取り専用の付帯診断として含む。また `AudioContext` の状態変化時は `audio/context_state`（`from` / `to`）を記録する。付帯診断は制御経路へ一切影響しない。
   - クライアントの破棄計上は、既存の総計契約（`droppedFrames`）を不変に保ったまま、排他的な理由別内訳（`drop_late` / `slot_evict` / `pre_decode` / `direct_latest` / `live_jump`）を保持する。理由別カウンタの合計は常に総計と一致しなければならない。
+  - **接続・再生停止診断イベント（Plan 009 Phase 4）**: 同一のオプトイン詳細テレメトリ（WS `0x15`）上で、初期読み込み時の `network/page_load`（`navigation`: `navigate` / `reload` / `back_forward`）および描画が 2,000 ms 以上停止・再開した際の `pacer/playback_stall`（開始 `phase: "start"`、再開 `phase: "end"` + `durationMs`）を記録する（既定 OFF 時はゼロオーバーヘッド）。
 - **サーバー永続化 & ローテーション**:
   - セッション開始時はメモリ上で一意なセッション ID（`session-YYYYMMDD-HHMMSS-<ランダム>`）を発行するのみとし、**最初のイベントが実際に到着するまでディスク I/O を行わない（遅延ファイル作成）**。
   - 有効イベント検証: 非配列オブジェクトであり、文字列 `event` および許可種別（`av_sync`, `buffering`, `decoder`, `pacer`, `audio`, `network`, `log` — プロトコル型定義と完全整合）に一致するもののみ受理し、`sessionId` と `serverTimestamp` を付与してセッション単位の直列化書き込みキューで JSONL 追記する。
@@ -53,7 +54,14 @@
   - `catchup_lifecycle`: CATCHUP 排水の開始と完了（`phase`（`start`/`drained`）、開始時のみ `backlogEntries`, `targetBufferMs`）。
   - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
   - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。
-- **機密非出力（絶対）**: 生 PIN・トークン文字列・セッション ID・IP アドレスをフィールドに含めない（型レベルでも渡さない）。
+  - `auth_rate_limited`（Plan 009 Phase 1）: 認証 IP レート制限超過（`surface`: `http_auth` / `http_setup` / `http_reset_legacy` / `ws_upgrade`）。
+  - `device_pairing_lifecycle`（Plan 009 Phase 2）: 端末承認ゲート操作（`action`: `invite_created` / `invite_consumed` / `pairing_started` / `pairing_approved` / `pairing_rejected` / `device_revoked` / `gate_toggled`）。
+  - `device_trust_lifecycle`（Plan 009 Phase 3）: PIN 省略記憶トークン操作（`action`: `issued` / `verified` / `rejected` / `revoked` / `revoked_all`）。
+- **機密非出力（絶対）**: 生 PIN・トークン文字列・Cookie 値・セッション ID・IP アドレスをフィールドに含めない（型レベルでも渡さない）。
+- **日次ファイル永続化（`TESROID_LOG_DIR`、Plan 009 Phase 1）**:
+  - 環境変数 `TESROID_LOG_DIR`（既定空文字）が指定された場合のみ、stdout 出力を維持しつつ `<TESROID_LOG_DIR>/tesroid-YYYY-MM-DD.jsonl`（UTC 日付）へ 1 行 JSON を追記する。
+  - 未指定・空文字のときはディスク I/O を行わない。日付切替時にストリームを切り替え、**14 日より古い** `tesroid-YYYY-MM-DD.jsonl` を自動削除する。
+  - ファイル書き込み失敗時は例外を外へ漏らさず（fail-open）、stdout 出力および配信処理を継続する。
 - 遷移が発生しない定常稼働時の出力はゼロとし、ログ由来の処理負荷・スロットリング機構は持たない。
 
 ---
@@ -118,6 +126,18 @@
   - **Given** テレメトリを有効化したクライアント
   - **When** `av_drift` イベントを発火させる／`AudioContext` の状態が変化する
   - **Then** `av_drift` の data に `masterSource` と `audioContextState` が含まれ、状態変化時には `audio/context_state`（`{ from, to }`）が 1 回記録される（制御経路へ影響しない）。
+- **AC-11 (`TESROID_LOG_DIR` 日次ファイル出力・14 日保持・fail-open・既定 OFF)**:
+  - **Given** `TESROID_LOG_DIR` を指定または未指定としたサーバー
+  - **When** 日付をまたいで構造化ログを出力する／書込不能ディレクトリを指定する／未指定で出力する
+  - **Then** 指定時は UTC 日付別ファイルへ 1 行 JSON 追記され 14 日より古いファイルが削除され、書込失敗時は配信が継続し（fail-open）、未指定時はファイルが一切作成されない。
+- **AC-12 (セキュリティ系構造化イベントの機密・IP 非出力)**:
+  - **Given** 記録用 `StructuredLogger` を注入したサーバー
+  - **When** `auth_rate_limited`・`device_pairing_lifecycle`・`device_trust_lifecycle` を発生させる
+  - **Then** 各イベントが 1 行 JSON として記録され、出力文字列に PIN・トークン・Cookie 値・セッション ID・IP アドレスが一切含まれない。
+- **AC-13 (`network/page_load` および `pacer/playback_stall` の既存テレメトリ統合)**:
+  - **Given** 詳細テレメトリが有効および無効のクライアント
+  - **When** ページを読み込み、続けて描画を 2,500 ms 停止させてから再開する
+  - **Then** 有効時は WS `0x15` 経由で `network/page_load` と `pacer/playback_stall`（`start` および `durationMs >= 2000` の `end`）が記録され、無効時は記録・送信されない。
 
 ---
 

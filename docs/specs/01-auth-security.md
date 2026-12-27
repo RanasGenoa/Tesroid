@@ -38,6 +38,10 @@
   - `NORMAL`（連続失敗回数 `0〜9`）→ PIN 検証失敗のたびに失敗回数を +1 し、最終失敗時刻とともにロックアウト状態ファイル（`lockout.json`）へ即時永続化する。
   - 連続失敗回数が **10 回** に達した時点で `LOCKED` 状態（`isLocked: true`）へ遷移し、`lockout.json` を永続化した上で接続中の全 WebSocket ソケットへポリシー違反クローズコード **`1008` (`POLICY_VIOLATION`)** を送信し、**200 ms 後** にサーバープロセスを終了コード `1` で強制停止する。
   - `NORMAL` 状態中に正しい PIN で認証成功した場合、または設定画面から有効な PIN に更新した場合は、連続失敗回数を `0`・`isLocked: false` へリセットする。
+- **認証 IP レート制限（`AuthRateLimiter`、Plan 009 Phase 1）**:
+  - `POST /api/auth/verify`・`POST /api/setup`・`POST /api/system/reset-legacy`・`/ws` アップグレード接続試行に対し、同一送信元クライアント IP あたり **60 秒間に 20 回** を超過した場合、HTTP **`429 Too Many Requests`**（`Retry-After` ヘッダー付き、WS はアップグレード拒否）を返す。
+  - `AuthRateLimiter` は `LockoutManager`（10 回連続 PIN 失敗）とは独立し、超過時は `lockout.json` の失敗回数を加算しない。超過発生時は IP を含めない構造化ログ `auth_rate_limited` を記録する。
+  - 実クライアント IP 解決は環境変数 `TRUST_PROXY`（既定 `false`、`loopback` / `true` オプトイン）に従う。`false` 時は `X-Forwarded-For` 等の転送ヘッダーを無視して偽装を防止する（メトリクス・テレメトリのループバック免除は転送ヘッダー検出時に免除しない既存ルールを維持）。
 - **起動時ガード**:
   - サーバー起動時に `lockout.json` を検証し、`isLocked === true` または `consecutiveFailures >= 10` の場合は一切のサービスを提供せず即時終了コード `1` で停止する。ロック解除には管理者による **永続ボリューム内の `lockout.json` の削除およびその後のコンテナ再起動が必須** である旨を手順書および画面案内へ明記する。
   - V0.X 形式の `lockout.json`（`lastFailureAt` が未存在で `lastFailureTimestamp` が有効な Date 範囲内の非負安全整数）は読み込み時に正規化し（`0` は `lastFailureAt: null`、正の整数は ISO-8601 文字列へ変換）、未ロック状態（`isLocked === false` かつ `consecutiveFailures < 10`）であれば失敗回数を引き継いで起動を継続する。ロック済み・JSON 破損・未知/不正スキーマ時は従来どおり fail-closed で即時終了コード `1` とする。
@@ -88,6 +92,30 @@
 - **稼働中の保存データ完全リセット API（`POST /api/system/factory-reset`）**:
   - プライマリ権威（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）を必須とし、リクエスト本文の `pin` による現在の PIN 再検証を要求する（空・欠落は HTTP `400`、不一致はロックアウト失敗回数を加算し HTTP `401`・残回数付き）。
   - 検証成功後、アクティブな全 WebSocket セッションを切断し、エンコーダおよびブラウザを停止した上で上記ホワイトリスト項目を `${DATA_DIR}` 配下から完全削除し、HTTP `200`（`{ ok: true, restarting: true }`）返却の **200 ms 後** にサーバープロセスをクリーン終了（終了コード `0`）する。
+
+### 2.5 端末承認ゲート & 管理用スマホ（既定 OFF・オプトイン / Plan 009 Phase 2）
+- **目的と既定状態**: Certificate Transparency 公開ログ等から URL が発見された場合でも、未承認端末を PIN 検証や `lockout.json` 更新へ一切到達させず、10 回誤入力によるロックアウト DoS を遮断する。状態は `${DATA_DIR}/device-auth.json` に永続化し、**既定は `enabled: false`（OFF）**、管理用スマホ招待 QR も **既定では生成・表示しない**。
+- **管理用スマホ招待（オンデマンド生成）**:
+  - プライマリ権威認証済みの設定画面操作時のみ、1 回限り・有効期限 **10 分** の招待 URL と SVG QR コード（外部通信なし）を生成する（サーバーは招待トークンの SHA-256 ハッシュのみインメモリ保持、上限 5 件）。
+  - `/pair/admin/` から招待を消費すると、署名済み管理 Cookie `tesroid_admin`（`HttpOnly; Secure; SameSite=Strict; Path=/pair/; Max-Age=34560000`）を発行する。有効な `admin` 端末が **1 台以上** 登録されている場合のみゲート有効化（`enabled: true`）を許可する。
+- **ゲート境界（`enabled: true` 時）**:
+  - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /` を **`302 /pair/`** へ転送し、`/ws`・`POST /api/auth/verify` を **PIN 照合・`lockout.json` 更新なしで即 HTTP `401`** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。
+- **6 桁確認コード承認フロー**:
+  - 未承認端末が `/pair/` を開くと、**6 桁確認コード**（TTL **5 分**、最大 20 件、状態遷移は `shared/src/auth/pairing-fsm.ts` に集約）を発行して大きく表示する。
+  - 管理用スマホの `/pair/admin/` には申請コード・有効期限・申請時刻・ブラウザ/OS 概要ヒント・概算接続元ヒントを表示する。承認時は対象端末へ `tesroid_device` Cookie を発行し、車側が自動で `/` へ遷移する（端末名変更・遠隔解除も管理画面で実行可）。
+- **遠隔解除・完全リセット・緊急復旧**:
+  - 管理画面で端末を解除（`revoke`）すると即座に無効化し、当該 `deviceId` に紐づくアクティブ WS 接続のみコード `4401` で切断する（他ディスプレイは維持）。
+  - `FACTORY_RESET_DATA_ENTRIES` に `device-auth.json` を含める。管理用スマホ紛失時は `/data/device-auth.json` を削除してコンテナ再起動することで承認ゲートのみを安全解除できる（`settings.json` と Chrome プロファイルは保持）。
+
+### 2.6 承認済み端末の PIN 省略ログイン（2 鍵 HttpOnly Cookie / Plan 009 Phase 3）
+- **端末別 `pinless` 設定**: 管理用スマホの `/pair/admin/` で承認済み車載端末ごとに `pinless`（ON / OFF）を切り替えられる（点検・修理預け時に一時的に `false` へ戻す運用を想定）。
+- **二重鍵発行と認証**:
+  - `pinless: true` の承認済み端末が初回 PIN 認証に成功すると、32 バイトランダム記憶トークンを発行し `tesroid_trust` Cookie（`HttpOnly; Secure; SameSite=Strict; Path=/`）として保存する。サーバーは SHA-256 ハッシュのみ `/data/device-auth.json` に永続化する。
+  - 次回接続時は WS ハンドシェイクヘッダーの 2 つの `HttpOnly` Cookie（`tesroid_device` + `tesroid_trust`）と `DEVICE` 認証フレームでプライマリ認証する（JS から秘密値は読めない）。
+  - 未信頼・無効・`pinless: false` の場合は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）を返し、`lockout.json` の失敗回数を消費せず PIN 画面へフォールバックする。
+- **失効と明示停止時の抑止**:
+  - PIN 変更時（`PUT /api/settings`）は全端末の記憶トークンを同期クリアして永続化する。端末解除時は当該端末の記憶トークンを即時削除する。
+  - HUD「停止」による明示切断時はタブ内フラグ（`#paused=1`）で自動ログインを抑止し、PIN 画面の「PIN なしで接続」ボタンで手動再開できるようにする。
 
 ---
 
@@ -192,9 +220,37 @@
   - **Given** 設定モーダルを開いた変更元クライアントおよび他接続中クライアント（自動再接続で旧トークンが `AUTH_FAILED { reason: "INVALID_TOKEN", remainingAttempts: null }` となる端末）
   - **When** 変更元で `PUT /api/settings { pin: "5678" }` が成功する／他端末が再接続で旧トークン失効を受ける
   - **Then** 双方ともモーダルを閉じ、トークン・セッションストレージを破棄・WS 切断（`wsStatus: "DISCONNECTED"`）・再生を `STANDBY` 化した上でロックアウト画面へ誤遷移せず残回数を保持して PIN 入力画面へ復帰する。
+- **AC-21 (認証 IP レート制限と転送ヘッダー偽装耐性)**:
+  - **Given** `TRUST_PROXY=false`（既定）のサーバーと注入 `Clock`
+  - **When** 同一 IP から 60 秒以内に `POST /api/auth/verify`（または `/ws`）を 21 回試行する（途中に異なる `X-Forwarded-For` を付与）
+  - **Then** 21 回目が HTTP `429`（`Retry-After` 付き）で拒否され、`lockout.json` の連続失敗回数は加算されず、60 秒経過後に再試行可能となる。
+- **AC-22 (端末承認ゲートの既定 OFF とオンデマンド QR 招待)**:
+  - **Given** 初期状態のサーバー（`device-auth.json` 未作成または `enabled: false`）
+  - **When** 管理用スマホ 0 台のままゲート有効化を試みる／プライマリ権限で招待発行 API を呼び 2 回消費する
+  - **Then** 管理スマホ 0 台の有効化は HTTP `400` で拒否され、既定で QR 招待は発行されず、明示発行した招待は 10 分 TTL かつ 1 回目の消費のみ成功（2 回目は `404`）する。
+- **AC-23 (端末承認ゲート有効時の未承認遮断とロックアウト DoS 防止)**:
+  - **Given** `enabled: true` で稼働中のサーバーと署名済み `tesroid_device` Cookie を持たない端末
+  - **When** `GET /`・`/ws`・`POST /api/auth/verify` へアクセスする
+  - **Then** `GET /` は `302 /pair/` へ転送され、`/ws`・`POST /api/auth/verify` は HTTP `401` で拒否され、`lockout.json` の失敗回数は変化しない。
+- **AC-24 (6 桁確認コード発行と管理用スマホ承認)**:
+  - **Given** `/pair/` で発行した有効期限 5 分以内の 6 桁確認コードと `tesroid_admin` Cookie を持つ管理端末
+  - **When** 管理端末で申請情報（コード・期限・時刻・ブラウザ/OS 概要ヒント）を確認して承認する
+  - **Then** 承認された車載端末へ `HttpOnly; Secure; SameSite=Strict` の `tesroid_device` Cookie が発行されて `/` へ到達可能となり、期限切れコードは承認できない。
+- **AC-25 (端末遠隔解除・Factory Reset 連携・緊急復旧)**:
+  - **Given** 端末承認ゲート有効中の承認済み端末と永続化済み `device-auth.json`
+  - **When** 管理端末で解除する／Factory Reset を実行する／`device-auth.json` 削除後に再起動する
+  - **Then** 解除端末の Cookie は即時拒否され、Factory Reset ホワイトリストに `device-auth.json` が含まれ、ファイル削除後の再起動では承認ゲートが OFF で復帰する。
+- **AC-26 (2 鍵 HttpOnly Cookie による PIN 省略ログインと PIN 変更時全失効)**:
+  - **Given** `pinless: true` の承認済み端末（初回 PIN 成功で `tesroid_trust` Cookie 発行済み）
+  - **When** 次回 `DEVICE` フレームで認証する／PIN を変更後に再度 `DEVICE` フレームで認証する
+  - **Then** 初回は PIN なしでプライマリ認証に成功し、PIN 変更後は記憶トークンが全失効して `DEVICE_NOT_TRUSTED`（`remainingAttempts: null`・失敗回数非消費）となり PIN 入力を要求する。
+- **AC-27 (端末別 `pinless` 切替と明示停止時の自動ログイン抑止)**:
+  - **Given** 記憶済み `pinless: true` 端末
+  - **When** 管理画面で `pinless: false` へ切り替える／HUD「停止」で明示切断する
+  - **Then** `pinless: false` 時は `DEVICE_NOT_TRUSTED` で PIN 必須となり、明示切断時は `#paused=1` により自動ログインが抑止され PIN 画面へ留まる。
 
 ---
 
 ## 6. 要確認事項
 
-本仕様書に関する未解決の確認事項はありません（すべて方針確定済み）。
+本仕様書に関する未解決の確認事項はありません（すべて方針確定済み。Plan 009 の Phase 1〜3 で段階実装予定）。
