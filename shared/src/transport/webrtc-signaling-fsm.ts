@@ -2,8 +2,8 @@ import { assertNever } from "../state/streaming-fsm-types.js";
 
 export type SignalingState =
   | { readonly kind: "IDLE" }
-  | { readonly kind: "OFFERING" }
-  | { readonly kind: "ANSWERING" }
+  | { readonly kind: "OFFERING"; readonly attempt: number }
+  | { readonly kind: "ANSWERING"; readonly attempt: number }
   | { readonly kind: "CONNECTED" }
   | { readonly kind: "RECONNECTING"; readonly attempt: number; readonly retryDelayMs: number }
   | { readonly kind: "CLOSED"; readonly code: number; readonly reason: string };
@@ -92,10 +92,13 @@ export function transitionSignalingState(
     case "START_OFFER":
       switch (state.kind) {
         case "IDLE":
-          return { nextState: { kind: "OFFERING" }, effects: [{ type: "CREATE_OFFER" }] };
+          return {
+            nextState: { kind: "OFFERING", attempt: 0 },
+            effects: [{ type: "CREATE_OFFER" }],
+          };
         case "RECONNECTING":
           return {
-            nextState: { kind: "OFFERING" },
+            nextState: { kind: "OFFERING", attempt: state.attempt },
             effects: [{ type: "CANCEL_RECONNECT" }, { type: "CREATE_OFFER" }],
           };
         case "OFFERING":
@@ -109,10 +112,13 @@ export function transitionSignalingState(
     case "RECEIVE_OFFER":
       switch (state.kind) {
         case "IDLE":
-          return { nextState: { kind: "ANSWERING" }, effects: [{ type: "CREATE_ANSWER" }] };
+          return {
+            nextState: { kind: "ANSWERING", attempt: 0 },
+            effects: [{ type: "CREATE_ANSWER" }],
+          };
         case "RECONNECTING":
           return {
-            nextState: { kind: "ANSWERING" },
+            nextState: { kind: "ANSWERING", attempt: state.attempt },
             effects: [{ type: "CANCEL_RECONNECT" }, { type: "CREATE_ANSWER" }],
           };
         case "OFFERING":
@@ -159,7 +165,14 @@ export function transitionSignalingState(
     case "TRANSPORT_DROPPED":
       switch (state.kind) {
         case "OFFERING":
-        case "ANSWERING":
+        case "ANSWERING": {
+          const attempt = state.attempt + 1;
+          const delayMs = calculateSignalingRetryDelayMs(attempt);
+          return {
+            nextState: { kind: "RECONNECTING", attempt, retryDelayMs: delayMs },
+            effects: [{ type: "SCHEDULE_RECONNECT", attempt, delayMs }],
+          };
+        }
         case "CONNECTED": {
           const attempt = 1;
           const delayMs = calculateSignalingRetryDelayMs(attempt);
@@ -185,7 +198,10 @@ export function transitionSignalingState(
     case "RETRY_TIMER_FIRED":
       switch (state.kind) {
         case "RECONNECTING":
-          return { nextState: { kind: "OFFERING" }, effects: [{ type: "CREATE_OFFER" }] };
+          return {
+            nextState: { kind: "OFFERING", attempt: state.attempt },
+            effects: [{ type: "CREATE_OFFER" }],
+          };
         case "IDLE":
         case "OFFERING":
         case "ANSWERING":

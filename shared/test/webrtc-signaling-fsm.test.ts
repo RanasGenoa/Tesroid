@@ -16,7 +16,7 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
 
     let step = transitionSignalingState(state, { type: "START_OFFER" });
     state = step.nextState;
-    expect(state).toEqual({ kind: "OFFERING" });
+    expect(state).toEqual({ kind: "OFFERING", attempt: 0 });
     expect(step.effects).toEqual([{ type: "CREATE_OFFER" }]);
 
     step = transitionSignalingState(state, { type: "DATA_CHANNEL_OPEN" });
@@ -38,7 +38,7 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
 
     step = transitionSignalingState(state, { type: "RETRY_TIMER_FIRED" });
     state = step.nextState;
-    expect(state).toEqual({ kind: "OFFERING" });
+    expect(state).toEqual({ kind: "OFFERING", attempt: 1 });
     expect(step.effects).toEqual([{ type: "CREATE_OFFER" }]);
 
     step = transitionSignalingState(state, { type: "DATA_CHANNEL_OPEN" });
@@ -84,6 +84,31 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
       const next = transitionSignalingState(closed.nextState, event);
       expect(next.nextState).toBe(closed.nextState);
       expect(next.effects).toEqual([]);
+    }
+  });
+
+  it("increments attempt and exponential backoff across repeated RECONNECTING -> RETRY_TIMER_FIRED -> OFFERING -> TRANSPORT_DROPPED cycles", () => {
+    let state = transitionSignalingState(createInitialSignalingState(), {
+      type: "START_OFFER",
+    }).nextState;
+    state = transitionSignalingState(state, { type: "DATA_CHANNEL_OPEN" }).nextState;
+
+    const expectedDelays = [1_000, 2_000, 4_000, 8_000, 10_000, 10_000];
+    for (let i = 0; i < expectedDelays.length; i += 1) {
+      const expectedAttempt = i + 1;
+      const expectedDelay = expectedDelays[i] as number;
+      const dropped = transitionSignalingState(state, { type: "TRANSPORT_DROPPED" });
+      expect(dropped.nextState).toEqual({
+        kind: "RECONNECTING",
+        attempt: expectedAttempt,
+        retryDelayMs: expectedDelay,
+      });
+      expect(dropped.effects).toEqual([
+        { type: "SCHEDULE_RECONNECT", attempt: expectedAttempt, delayMs: expectedDelay },
+      ]);
+      const retried = transitionSignalingState(dropped.nextState, { type: "RETRY_TIMER_FIRED" });
+      expect(retried.nextState).toEqual({ kind: "OFFERING", attempt: expectedAttempt });
+      state = retried.nextState;
     }
   });
 
