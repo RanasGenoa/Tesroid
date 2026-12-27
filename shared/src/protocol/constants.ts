@@ -86,6 +86,7 @@ export const PROTOCOL_TIMING = {
 export const AUTH_PREFIX = {
   TOKEN: "TOKEN:",
   SECONDARY: "SECONDARY:",
+  DEVICE: "DEVICE:",
 } as const;
 
 export const SPECIAL_KEYS = [

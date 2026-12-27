@@ -717,6 +717,31 @@ textarea {
   background: var(--primary-hover);
 }
 
+.pin-device-area {
+  width: 100%;
+  max-width: 680px;
+  margin-top: 10px;
+}
+
+.pin-device-btn {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid rgba(0, 255, 136, 0.45);
+  border-radius: 12px;
+  background: rgba(0, 255, 136, 0.12);
+  color: var(--neon-green);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, background-color 0.15s ease;
+}
+
+.pin-device-btn:active {
+  transform: scale(0.98);
+  background: rgba(0, 255, 136, 0.22);
+}
+
 /* オンボーディングガイド・初期セットアップ */
 
 .onboarding-card {

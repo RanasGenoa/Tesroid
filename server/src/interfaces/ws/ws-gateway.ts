@@ -7,6 +7,7 @@ import type { SessionConnectionId, SessionTransportPort } from "../../domains/se
 import { createAuthRateLimitHook } from "../http/auth-middleware.js";
 import {
   createDeviceGateApiHook,
+  extractRawTrustCookie,
   extractVerifiedCarDeviceId,
 } from "../http/device-gate-middleware.js";
 
@@ -24,13 +25,20 @@ function toUint8Array(data: RawData): Uint8Array {
 export class WsTransportAdapter implements SessionTransportPort {
   readonly id: SessionConnectionId;
   readonly deviceId: string | null;
+  readonly trustToken: string | null;
   private readonly socket: WebSocket;
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
-  constructor(id: SessionConnectionId, socket: WebSocket, deviceId: string | null = null) {
+  constructor(
+    id: SessionConnectionId,
+    socket: WebSocket,
+    deviceId: string | null = null,
+    trustToken: string | null = null,
+  ) {
     this.id = id;
     this.socket = socket;
     this.deviceId = deviceId;
+    this.trustToken = trustToken;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
@@ -76,7 +84,8 @@ export function registerWebSocketGateway(app: FastifyInstance, container: AppCon
         request.raw.socket?.setNoDelay?.(true);
         const connectionId = `ws-${nextConnectionSeq++}`;
         const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
-        const transport = new WsTransportAdapter(connectionId, socket, deviceId);
+        const trustToken = extractRawTrustCookie(request);
+        const transport = new WsTransportAdapter(connectionId, socket, deviceId, trustToken);
         container.coordinator.handleWsOpen(transport);
 
         let messageChain = Promise.resolve();

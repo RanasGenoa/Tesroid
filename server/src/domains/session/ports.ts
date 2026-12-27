@@ -11,6 +11,7 @@ export type SessionConnectionId = string;
 export interface SessionTransportPort {
   readonly id: SessionConnectionId;
   readonly deviceId?: string | null;
+  readonly trustToken?: string | null;
   sendBinary(data: Uint8Array): void;
   getBufferedAmount(): number;
   close(code: WsCloseCode, reason?: string): void;
@@ -50,6 +51,7 @@ export interface PrimaryDisconnectOutcome {
 
 export interface SessionServicePort extends PowerSessionPort {
   authenticatePrimaryPin(transport: SessionTransportPort, pin: string): Promise<SessionAuthOutcome>;
+  authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,

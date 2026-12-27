@@ -128,6 +128,7 @@ describe("shared/protocol (Spec 02, 03, 08)", () => {
       { kind: "PRIMARY_PIN", pin: "1234" },
       { kind: "SECONDARY_PIN", pin: "5678" },
       { kind: "TOKEN", token: "abcdef0123456789" },
+      { kind: "DEVICE" },
     ] as const) {
       expect(decodeAuthFrame(encodeAuthFrame(auth))).toEqual(auth);
     }

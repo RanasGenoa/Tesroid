@@ -109,4 +109,8 @@ export interface DeviceAuthPort {
   revokeDevice(
     deviceId: string,
   ): Promise<{ readonly revoked: boolean; readonly kind?: DeviceKind }>;
+  issueDeviceTrust(deviceId: string): Promise<string | null>;
+  isDeviceTrustEligible(deviceId: string, rawTrustToken: string | null | undefined): boolean;
+  verifyDeviceTrust(deviceId: string, rawTrustToken: string | null | undefined): boolean;
+  revokeAllDeviceTrust(): Promise<void>;
 }

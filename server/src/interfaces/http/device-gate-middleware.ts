@@ -1,5 +1,10 @@
 import { DEVICE_AUTH_CONSTANTS } from "@tesroid/shared";
-import type { FastifyRequest, onRequestHookHandler, preHandlerHookHandler } from "fastify";
+import type {
+  FastifyReply,
+  FastifyRequest,
+  onRequestHookHandler,
+  preHandlerHookHandler,
+} from "fastify";
 import { buildSignedCookieHeader, parseCookieHeader } from "../../domains/auth/device-cookie.js";
 import type { DeviceAuthPort } from "../../domains/auth/ports.js";
 
@@ -33,6 +38,45 @@ export function extractVerifiedCarDeviceId(
   deviceAuth: DeviceAuthPort,
 ): string | null {
   return verifyCarFromRequest(request, deviceAuth)?.deviceId ?? null;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+export function extractRawTrustCookie(request: Pick<FastifyRequest, "headers">): string | null {
+  const cookies = parseCookieHeader(request.headers.cookie);
+  const raw = cookies[DEVICE_AUTH_CONSTANTS.trustCookieName];
+  return typeof raw === "string" && raw.length > 0 ? raw : null;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+export function buildTrustCookieHeader(rawToken: string): string {
+  return buildSignedCookieHeader(DEVICE_AUTH_CONSTANTS.trustCookieName, rawToken, {
+    path: "/",
+    maxAgeSec: DEVICE_AUTH_CONSTANTS.cookieMaxAgeSec,
+    secure: true,
+  });
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — 既存の Set-Cookie を上書きせずに追記する
+export function appendSetCookieHeader(reply: FastifyReply, cookieHeader: string): void {
+  const existing = reply.getHeader("set-cookie");
+  if (existing === undefined) {
+    reply.header("set-cookie", cookieHeader);
+    return;
+  }
+  const list = Array.isArray(existing) ? existing.map(String) : [String(existing)];
+  reply.header("set-cookie", [...list, cookieHeader]);
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+export function isRequestPinlessEligible(
+  request: Pick<FastifyRequest, "headers">,
+  deviceAuth: DeviceAuthPort,
+): boolean {
+  const deviceId = extractVerifiedCarDeviceId(request, deviceAuth);
+  if (deviceId === null) {
+    return false;
+  }
+  return deviceAuth.isDeviceTrustEligible(deviceId, extractRawTrustCookie(request));
 }
 
 // Spec: docs/specs/01-auth-security.md#2.5 (AC-23: PIN 照合・lockout.json 更新前に未承認端末を 401 遮断)
