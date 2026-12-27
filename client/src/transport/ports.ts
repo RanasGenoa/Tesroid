@@ -98,6 +98,21 @@ export interface WsTransportPort {
   getStatus(): WsConnectionStatus;
 }
 
+export type WebRtcChannelState = "connecting" | "open" | "closing" | "closed";
+
+export interface WebRtcClientChannelLike {
+  readonly readyState: WebRtcChannelState;
+  readonly bufferedAmount: number;
+  send(data: Uint8Array): void;
+  close(): void;
+  onopen: (() => void) | null;
+  onmessage: ((data: Uint8Array) => void) | null;
+  onclose: (() => void) | null;
+  onerror: ((error: unknown) => void) | null;
+}
+
+export type WebRtcClientChannelFactory = (url: string) => WebRtcClientChannelLike;
+
 export type RestApiResult<T> =
   | { readonly ok: true; readonly status: number; readonly data: T }
   | {
