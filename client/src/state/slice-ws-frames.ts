@@ -81,6 +81,7 @@ export class WsFramesSlice {
         }
         this.ctx.dispatch({ type: "SET_STREAMING_STATE", streamingState: message.state });
         if (message.state.kind === "STANDBY") {
+          this.ctx.deps.telemetry?.resetPlaybackStall?.();
           this.ctx.deps.playback.dispatchStreamingEvent({
             type: "ENTER_STANDBY",
             reason: message.state.reason,
@@ -137,6 +138,7 @@ export class WsFramesSlice {
         }
         this.ctx.dispatch({ type: "SET_POWER_STATE", powerState: message.powerState });
         if (message.powerState === "SLEEP_PAUSED") {
+          this.ctx.deps.telemetry?.resetPlaybackStall?.();
           this.ctx.deps.playback.dispatchStreamingEvent({ type: "POWER_SLEEP" });
         } else if (
           message.powerState === "ACTIVE" &&

@@ -50,7 +50,10 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       void storeRef?.requestStreamReset();
     },
     observer: {
-      onFrameRendered: (durationMs) => metrics.recordFrameRendered(durationMs),
+      onFrameRendered: (durationMs) => {
+        metrics.recordFrameRendered(durationMs);
+        telemetry.noteFrameRendered();
+      },
       onDroppedFrames: (count) => metrics.recordDroppedFrames(count),
       onDecoderError: () => metrics.recordDecoderError(),
       emitTelemetry: (category, event, data) => telemetry.record(category, event, data),
