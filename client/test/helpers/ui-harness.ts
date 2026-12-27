@@ -632,7 +632,9 @@ export class FakeRestClient implements RestApiClientPort {
   }
   async setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
     this.calls.push("PUT /api/auth/device-gate");
-    this.deviceGateStatus = { ...this.deviceGateStatus, enabled };
+    this.deviceGateStatus = enabled
+      ? { ...this.deviceGateStatus, enabled: true }
+      : { enabled: false, adminCount: 0, carCount: 0 };
     return { ok: true, status: 200, data: this.deviceGateStatus };
   }
   async createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {

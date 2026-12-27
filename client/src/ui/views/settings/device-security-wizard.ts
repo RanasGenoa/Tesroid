@@ -19,7 +19,7 @@ export type DeviceAuthUiPhase =
       pinless: boolean;
       submitting: boolean;
     }
-  | { readonly kind: "REENABLE_CONFIRM" }
+  | { readonly kind: "DISABLE_CONFIRM" }
   | { readonly kind: "EXTRA_INVITE_QR"; readonly invite: AdminInviteResponse };
 
 export interface DeviceSecurityState {
@@ -126,7 +126,7 @@ function buildNoticeList(doc: Document): HTMLElement {
   );
 }
 
-// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-26 (3 ステップ初回ウィザード & 再 ON 確認パネル)
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-26・AC-27 (3 ステップ初回ウィザード & OFF 初期化確認パネル)
 export function renderDeviceAuthPhasePanel(
   doc: Document,
   ctx: GeneralTabContext,
@@ -157,7 +157,7 @@ export function renderDeviceAuthPhasePanel(
               "注意事項を確認して次へ",
               () => {
                 sec.error = null;
-                if ((sec.status?.adminCount ?? 0) > 0) {
+                if ((sec.status?.adminCount ?? 0) > 0 && (sec.status?.carCount ?? 0) === 0) {
                   sec.phase = {
                     kind: "ONBOARD_CAR_PIN",
                     deviceName: "車載ブラウザ",
@@ -374,27 +374,36 @@ export function renderDeviceAuthPhasePanel(
       );
     }
 
-    case "REENABLE_CONFIRM":
+    case "DISABLE_CONFIRM":
       return el(
         doc,
         "div",
         {
           className: "device-auth-panel",
-          attrs: { "data-testid": "device-auth-reenable-confirm" },
+          attrs: { "data-testid": "device-auth-disable-confirm" },
         },
         [
           el(doc, "p", {
             className: "device-auth-step-title",
-            text: "デバイス認証を ON にする前の確認",
+            text: "デバイス認証を OFF にして初期化しますか？",
           }),
-          buildNoticeList(doc),
+          el(
+            doc,
+            "ul",
+            { className: "device-auth-notices" },
+            [
+              "登録済みの管理用スマホ・承認済み車載端末・保留中の申請・未使用の招待はすべて削除されます。",
+              "既存の Cookie と PIN 省略ログイン設定はすべて無効化されます。",
+              "再度 ON にする場合は、注意事項確認 → スマホ QR 登録 → 車載 PIN 登録を最初からやり直してください。",
+            ].map((text) => el(doc, "li", { text })),
+          ),
           el(doc, "div", { className: "row-actions" }, [
             touchButton(
               doc,
-              "理解して ON にする",
+              "初期化して OFF にする",
               () => {
                 sec.error = null;
-                void ctx.store.setDeviceGateEnabled(true).then((res) => {
+                void ctx.store.setDeviceGateEnabled(false).then((res) => {
                   if (res.ok) {
                     sec.status = res.data;
                     sec.phase = { kind: "IDLE" };
@@ -405,8 +414,8 @@ export function renderDeviceAuthPhasePanel(
                 });
               },
               {
-                className: "btn btn--primary btn--sm",
-                attrs: { "data-action": "device-gate-confirm-on" },
+                className: "btn btn--danger btn--sm",
+                attrs: { "data-action": "device-gate-confirm-off" },
               },
             ),
             touchButton(

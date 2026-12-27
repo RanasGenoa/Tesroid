@@ -75,6 +75,10 @@ export class AdminInviteTracker {
     return nowMs >= entry.expiresAtMs ? "expired" : "pending";
   }
 
+  clear(): void {
+    this.entries = [];
+  }
+
   private prune(nowMs: number): void {
     const retentionMs = DEVICE_AUTH_CONSTANTS.adminInviteTtlMs;
     this.entries = this.entries.filter((entry) => nowMs - entry.expiresAtMs < retentionMs);
