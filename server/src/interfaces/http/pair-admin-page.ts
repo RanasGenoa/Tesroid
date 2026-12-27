@@ -41,34 +41,9 @@ export function renderAdminPairingHtml(): string {
         <strong>デバイス認証</strong>
         <span id="gate-badge" class="badge">OFF</span>
       </div>
+      <p class="notice-list">デバイス認証の ON / OFF は車載ブラウザの設定画面から行えます。</p>
       <div class="row">
-        <button id="gate-toggle" class="btn btn-sm" type="button">切り替え</button>
         <button id="refresh-btn" class="btn btn-secondary btn-sm" type="button">更新</button>
-      </div>
-      <div id="gate-on-confirm" class="confirm-panel" hidden>
-        <p class="confirm-title">デバイス認証を ON にする前の確認</p>
-        <ul class="notice-list">
-          <li>固定ドメインの HTTPS URL で運用していますか？（動的 URL では使えません）</li>
-          <li>別ブラウザ・シークレット・Cookie 削除・機種変更でログイン不能になる点を理解しましたか？</li>
-          <li>この <code>/pair/admin/</code> をブックマーク（またはホーム画面に追加）しましたか？</li>
-          <li>緊急時はサーバーの <code>device-auth.json</code> を削除＋再起動で解除できます。</li>
-        </ul>
-        <div class="row">
-          <button id="gate-on-confirm-ok" class="btn btn-sm" type="button">理解して ON にする</button>
-          <button id="gate-on-confirm-cancel" class="btn btn-secondary btn-sm" type="button">キャンセル</button>
-        </div>
-      </div>
-      <div id="gate-off-confirm" class="confirm-panel" hidden>
-        <p class="confirm-title">デバイス認証を OFF にして初期化しますか？</p>
-        <ul class="notice-list">
-          <li>登録済みの管理用スマホ・車載端末・保留中の申請・未使用の招待はすべて削除されます。</li>
-          <li>既存 Cookie と PIN 省略設定はすべて無効化されます。</li>
-          <li>再度 ON にする場合は、車載ブラウザの設定画面からスマホ QR 登録をやり直してください。</li>
-        </ul>
-        <div class="row">
-          <button id="gate-off-confirm-ok" class="btn btn-danger btn-sm" type="button">初期化して OFF にする</button>
-          <button id="gate-off-confirm-cancel" class="btn btn-secondary btn-sm" type="button">キャンセル</button>
-        </div>
       </div>
     </section>
 
@@ -85,20 +60,11 @@ export function renderAdminPairingHtml(): string {
     var shareUrlBtn = document.getElementById("share-url-btn");
     var gateBox = document.getElementById("gate-box");
     var gateBadge = document.getElementById("gate-badge");
-    var gateToggle = document.getElementById("gate-toggle");
-    var gateConfirm = document.getElementById("gate-on-confirm");
-    var gateConfirmOk = document.getElementById("gate-on-confirm-ok");
-    var gateConfirmCancel = document.getElementById("gate-on-confirm-cancel");
-    var gateOffConfirm = document.getElementById("gate-off-confirm");
-    var gateOffConfirmOk = document.getElementById("gate-off-confirm-ok");
-    var gateOffConfirmCancel = document.getElementById("gate-off-confirm-cancel");
     var refreshBtn = document.getElementById("refresh-btn");
     var pendingEl = document.getElementById("pending-list");
     var deviceEl = document.getElementById("device-list");
-    var gateEnabled = false;
     var revokeArmedId = null;
     var revokeTimer = null;
-    var pollTimer = null;
     var adminUrl = location.origin + "/pair/admin/";
 
     adminUrlEl.textContent = adminUrl;
@@ -305,12 +271,9 @@ export function renderAdminPairingHtml(): string {
           if (!data) return;
           if (skipIfEditing && isEditingInput()) return;
           gateBox.hidden = false;
-          gateEnabled = Boolean(data.enabled);
-          gateBadge.textContent = gateEnabled ? "ON（有効）" : "OFF（無効）";
-          gateBadge.className = gateEnabled ? "badge badge-on" : "badge";
-          gateToggle.textContent = gateEnabled ? "デバイス認証を OFF" : "デバイス認証を ON";
-          if (gateEnabled) gateConfirm.hidden = true;
-          else gateOffConfirm.hidden = true;
+          var enabled = Boolean(data.enabled);
+          gateBadge.textContent = enabled ? "ON（有効）" : "OFF（無効）";
+          gateBadge.className = enabled ? "badge badge-on" : "badge";
           renderPending(data.pending);
           renderDevices(data.devices);
         })
@@ -319,54 +282,6 @@ export function renderAdminPairingHtml(): string {
         });
     }
 
-    function setGate(nextEnabled) {
-      fetch("/pair/api/admin/gate", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled: nextEnabled }),
-      }).then(function (r) {
-        if (!r.ok) {
-          return r.json().catch(function () { return {}; }).then(function (err) {
-            if (err && err.code === "CAR_DEVICE_REQUIRED") {
-              showBanner("車載端末がまだ登録されていません。車載ブラウザの Tesroid 設定画面から初回セットアップを完了してください。", false);
-              return;
-            }
-            showBanner("デバイス認証の切替に失敗しました。", false);
-          });
-        }
-        gateConfirm.hidden = true;
-        gateOffConfirm.hidden = true;
-        if (!nextEnabled) {
-          gateEnabled = false;
-          gateBox.hidden = true;
-          pendingEl.textContent = "";
-          deviceEl.textContent = "";
-          if (pollTimer !== null) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-          }
-          showBanner("デバイス認証を OFF にし、登録済み端末・Cookie・PIN 省略設定をすべて初期化しました。再度有効にする場合は車載ブラウザの設定画面からやり直してください。", true);
-          return;
-        }
-        loadState(false);
-      });
-    }
-
-    gateToggle.addEventListener("click", function () {
-      if (gateEnabled) {
-        gateOffConfirm.hidden = !gateOffConfirm.hidden;
-        gateConfirm.hidden = true;
-        return;
-      }
-      gateConfirm.hidden = !gateConfirm.hidden;
-      gateOffConfirm.hidden = true;
-    });
-
-    gateConfirmOk.addEventListener("click", function () { setGate(true); });
-    gateConfirmCancel.addEventListener("click", function () { gateConfirm.hidden = true; });
-    gateOffConfirmOk.addEventListener("click", function () { setGate(false); });
-    gateOffConfirmCancel.addEventListener("click", function () { gateOffConfirm.hidden = true; });
     refreshBtn.addEventListener("click", function () { loadState(false); });
 
     var params = new URLSearchParams(location.search);
@@ -388,7 +303,7 @@ export function renderAdminPairingHtml(): string {
     } else {
       loadState(false);
     }
-    pollTimer = setInterval(function () { loadState(true); }, 5000);
+    setInterval(function () { loadState(true); }, 5000);
   })();
   </script>
 </body>

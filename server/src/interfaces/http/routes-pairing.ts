@@ -287,29 +287,6 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     return reply.header("cache-control", "no-store").send(container.deviceAuth.getAdminState());
   });
 
-  app.put("/pair/api/admin/gate", { preHandler: requireAdmin }, async (request, reply) => {
-    const body = isRecord(request.body) ? request.body : {};
-    if (typeof body.enabled !== "boolean") {
-      return reply.code(400).send({ ok: false, code: "BAD_REQUEST" });
-    }
-    const status = await container.deviceAuth.setGateEnabled(body.enabled);
-    if (!body.enabled) {
-      appendSetCookieHeader(
-        reply,
-        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.adminCookieName, "/pair/", true),
-      );
-      appendSetCookieHeader(
-        reply,
-        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.deviceCookieName, "/", true),
-      );
-      appendSetCookieHeader(
-        reply,
-        buildExpiredCookieHeader(DEVICE_AUTH_CONSTANTS.trustCookieName, "/", true),
-      );
-    }
-    return status;
-  });
-
   app.post<{ Params: { id: string } }>(
     "/pair/api/admin/pairings/:id/approve",
     { preHandler: requireAdmin },

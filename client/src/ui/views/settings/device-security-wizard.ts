@@ -126,7 +126,19 @@ function buildNoticeList(doc: Document): HTMLElement {
   );
 }
 
-// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-26・AC-27 (3 ステップ初回ウィザード & OFF 初期化確認パネル)
+function cancelOnboardingAndReset(sec: DeviceSecurityState, ctx: GeneralTabContext): void {
+  stopInvitePoll(sec, ctx);
+  sec.error = null;
+  sec.phase = { kind: "IDLE" };
+  ctx.rerender();
+  void ctx.store.setDeviceGateEnabled(false).then((res) => {
+    if (res.ok) sec.status = res.data;
+    else sec.error = res.error;
+    ctx.rerender();
+  });
+}
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-26・AC-27・AC-28
 export function renderDeviceAuthPhasePanel(
   doc: Document,
   ctx: GeneralTabContext,
@@ -157,18 +169,20 @@ export function renderDeviceAuthPhasePanel(
               "注意事項を確認して次へ",
               () => {
                 sec.error = null;
-                if ((sec.status?.adminCount ?? 0) > 0 && (sec.status?.carCount ?? 0) === 0) {
-                  sec.phase = {
-                    kind: "ONBOARD_CAR_PIN",
-                    deviceName: "車載ブラウザ",
-                    pin: "",
-                    pinless: false,
-                    submitting: false,
-                  };
-                  ctx.rerender();
-                  return;
-                }
-                void ctx.store.createAdminInvite().then((res) => {
+                void (async () => {
+                  const hasResidual =
+                    (sec.status?.adminCount ?? 0) > 0 || (sec.status?.carCount ?? 0) > 0;
+                  if (hasResidual) {
+                    const resetRes = await ctx.store.setDeviceGateEnabled(false);
+                    if (!resetRes.ok) {
+                      sec.error = resetRes.error;
+                      ctx.rerender();
+                      return;
+                    }
+                    sec.status = resetRes.data;
+                  }
+                  const res = await ctx.store.createAdminInvite();
+                  if (sec.phase.kind !== "ONBOARD_NOTICE") return;
                   if (!res.ok) {
                     sec.error = res.error;
                     ctx.rerender();
@@ -177,7 +191,7 @@ export function renderDeviceAuthPhasePanel(
                   sec.phase = { kind: "ONBOARD_WAIT_QR", invite: res.data };
                   startInvitePoll(sec, ctx, res.data.inviteId);
                   ctx.rerender();
-                });
+                })();
               },
               {
                 className: "btn btn--primary btn--sm",
@@ -230,20 +244,10 @@ export function renderDeviceAuthPhasePanel(
             text: "スマホでの登録完了を自動確認中...（10 分間・1 回限り有効）",
           }),
           el(doc, "div", { className: "row-actions" }, [
-            touchButton(
-              doc,
-              "キャンセル",
-              () => {
-                stopInvitePoll(sec, ctx);
-                sec.error = null;
-                sec.phase = { kind: "IDLE" };
-                ctx.rerender();
-              },
-              {
-                className: "btn btn--secondary btn--sm",
-                attrs: { "data-action": "device-onboarding-cancel" },
-              },
-            ),
+            touchButton(doc, "キャンセル", () => cancelOnboardingAndReset(sec, ctx), {
+              className: "btn btn--secondary btn--sm",
+              attrs: { "data-action": "device-onboarding-cancel" },
+            }),
           ]),
         ],
       );
@@ -355,20 +359,11 @@ export function renderDeviceAuthPhasePanel(
                 attrs: { "data-action": "device-onboarding-complete" },
               },
             ),
-            touchButton(
-              doc,
-              "キャンセル",
-              () => {
-                sec.error = null;
-                sec.phase = { kind: "IDLE" };
-                ctx.rerender();
-              },
-              {
-                className: "btn btn--secondary btn--sm",
-                disabled: phase.submitting,
-                attrs: { "data-action": "device-onboarding-cancel" },
-              },
-            ),
+            touchButton(doc, "キャンセル", () => cancelOnboardingAndReset(sec, ctx), {
+              className: "btn btn--secondary btn--sm",
+              disabled: phase.submitting,
+              attrs: { "data-action": "device-onboarding-cancel" },
+            }),
           ]),
         ],
       );

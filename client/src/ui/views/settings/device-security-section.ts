@@ -20,16 +20,23 @@ export function createDeviceSecurityState(): DeviceSecurityState {
   };
 }
 
-export function resetDeviceSecurityState(sec: DeviceSecurityState): void {
+export function resetDeviceSecurityState(
+  sec: DeviceSecurityState,
+  onAbortPendingOnboarding?: () => void,
+): void {
+  const shouldAbort = sec.phase.kind === "ONBOARD_WAIT_QR" || sec.phase.kind === "ONBOARD_CAR_PIN";
   stopInvitePoll(sec);
   sec.status = null;
   sec.loaded = false;
   sec.loading = false;
   sec.phase = { kind: "IDLE" };
   sec.error = null;
+  if (shouldAbort && onAbortPendingOnboarding !== undefined) {
+    onAbortPendingOnboarding();
+  }
 }
 
-// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24・AC-26・AC-27 (既定 OFF・3 ステップ初回ウィザード・OFF 初期化確認・オンデマンド QR 招待)
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24・AC-26・AC-27・AC-28
 export function renderDeviceSecuritySection(
   doc: Document,
   ctx: GeneralTabContext,
@@ -87,24 +94,26 @@ export function renderDeviceSecuritySection(
   }
 
   const mainLabel = gateEnabled ? "デバイス認証を OFF" : "デバイス認証を有効にする";
+  const actionButtons: HTMLElement[] = [
+    touchButton(
+      doc,
+      mainLabel,
+      () => {
+        stopInvitePoll(sec, ctx);
+        sec.error = null;
+        sec.phase = gateEnabled ? { kind: "DISABLE_CONFIRM" } : { kind: "ONBOARD_NOTICE" };
+        ctx.rerender();
+      },
+      {
+        className: gateEnabled ? "btn btn--secondary btn--sm" : "btn btn--primary btn--sm",
+        disabled: ctx.isReadOnly,
+        attrs: { "data-action": "device-gate-toggle" },
+      },
+    ),
+  ];
 
-  children.push(
-    el(doc, "div", { className: "row-actions" }, [
-      touchButton(
-        doc,
-        mainLabel,
-        () => {
-          stopInvitePoll(sec, ctx);
-          sec.error = null;
-          sec.phase = gateEnabled ? { kind: "DISABLE_CONFIRM" } : { kind: "ONBOARD_NOTICE" };
-          ctx.rerender();
-        },
-        {
-          className: gateEnabled ? "btn btn--secondary btn--sm" : "btn btn--primary btn--sm",
-          disabled: ctx.isReadOnly,
-          attrs: { "data-action": "device-gate-toggle" },
-        },
-      ),
+  if (gateEnabled) {
+    actionButtons.push(
       touchButton(
         doc,
         "管理用スマホを追加招待",
@@ -126,8 +135,10 @@ export function renderDeviceSecuritySection(
           attrs: { "data-action": "admin-invite-create" },
         },
       ),
-    ]),
-  );
+    );
+  }
+
+  children.push(el(doc, "div", { className: "row-actions" }, actionButtons));
 
   const panel = renderDeviceAuthPhasePanel(doc, ctx, sec);
   if (panel !== null) {

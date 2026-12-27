@@ -53,10 +53,13 @@ export function createGeneralTabState(): GeneralTabState {
   };
 }
 
-export function resetGeneralTabState(tab: GeneralTabState): void {
+export function resetGeneralTabState(
+  tab: GeneralTabState,
+  onAbortPendingOnboarding?: () => void,
+): void {
   tab.error = null;
   tab.statusMessage = null;
-  resetDeviceSecurityState(tab.deviceSecurity);
+  resetDeviceSecurityState(tab.deviceSecurity, onAbortPendingOnboarding);
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-16)
