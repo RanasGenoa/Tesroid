@@ -132,7 +132,9 @@ export type AppAction =
 
 export type AppStateListener = (state: AppState) => void;
 
-export type AppTelemetryPort = Pick<ClientTelemetryReporter, "setEnabled">;
+export type AppTelemetryPort = Pick<ClientTelemetryReporter, "setEnabled"> & {
+  resetPlaybackStall?(): void;
+};
 
 export type AppMetricsPort = Pick<
   ClientMetricsCollector,
@@ -237,12 +239,15 @@ export function createInitialAppState(): AppState {
 }
 
 export function dispatchSettingsUpdatedDomEvent(settings: PublicAppSettings): void {
-  const dispatchEventFn = Object.getOwnPropertyDescriptor(globalThis, "dispatchEvent")?.value;
-  const customEventCtor = Object.getOwnPropertyDescriptor(globalThis, "CustomEvent")?.value;
-  if (typeof dispatchEventFn === "function" && typeof customEventCtor === "function") {
+  const target = globalThis as {
+    dispatchEvent?: (event: Event) => boolean;
+    CustomEvent?: new (type: string, init?: { detail?: unknown }) => Event;
+  };
+  if (typeof target.dispatchEvent === "function" && typeof target.CustomEvent === "function") {
     try {
-      const ctor = customEventCtor as new (type: string, init?: { detail?: unknown }) => Event;
-      dispatchEventFn(new ctor(SETTINGS_UPDATED_EVENT_NAME, { detail: settings }));
+      target.dispatchEvent(
+        new target.CustomEvent(SETTINGS_UPDATED_EVENT_NAME, { detail: settings }),
+      );
     } catch {
       // Ignore environments without DOM CustomEvent support.
     }

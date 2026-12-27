@@ -3,7 +3,11 @@ export type AuthErrorCode =
   | "FORBIDDEN"
   | "LOCKED_OUT"
   | "INVALID_PIN"
-  | "SETUP_REQUIRED";
+  | "SETUP_REQUIRED"
+  | "ADMIN_DEVICE_REQUIRED"
+  | "CAR_DEVICE_REQUIRED"
+  | "INVALID_DEVICE_NAME"
+  | "LAST_ADMIN_PROTECTED";
 
 export class AuthDomainError extends Error {
   readonly code: AuthErrorCode;

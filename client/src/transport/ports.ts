@@ -1,5 +1,10 @@
 import type {
+  AdminInviteResponse,
+  AdminInviteStatusResponse,
   ClientMetricsSample,
+  DeviceGateStatusResponse,
+  DeviceOnboardingCompleteRequest,
+  DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
   PowerActionResult,
@@ -117,6 +122,7 @@ export interface RestApiClientPort {
   getHealth(): Promise<RestApiResult<HealthResponse>>;
   completeSetup(input: SetupRequestInput): Promise<RestApiResult<PublicAppSettings>>;
   verifyPin(pin: string): Promise<RestApiResult<PinVerifyApiResponse>>;
+  verifyDevice(): Promise<RestApiResult<PinVerifyApiResponse>>;
   getSettings(): Promise<RestApiResult<PublicAppSettings>>;
   updateSettings(patch: SettingsUpdateInput): Promise<RestApiResult<PublicAppSettings>>;
   getPowerStatus(): Promise<RestApiResult<PowerStatusSnapshot>>;
@@ -130,4 +136,12 @@ export interface RestApiClientPort {
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>>;
   resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>>;
   factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>>;
+  getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;
+  setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>>;
+  createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>>;
+  getAdminInviteStatus(inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>>;
+  completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>>;
+  issueDeviceTrust(): Promise<RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>>;
 }

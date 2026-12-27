@@ -168,6 +168,8 @@ function createBoundarySessionFake(): {
       promoteStandbyToStreaming: () => {},
       authenticatePrimaryPin: notUsed,
       authenticateSecondaryPin: notUsed,
+      authenticatePrimaryDevice: notUsed,
+      authenticateSecondaryDevice: notUsed,
       authenticateToken: notUsed,
       handleDisconnect: notUsed,
       getSession: () => null,
@@ -188,6 +190,7 @@ function createBoundarySessionFake(): {
         policyViolationReasons.push({ code: WS_CLOSE_CODE.POLICY_VIOLATION, reason });
       },
       revokeAllSessionsForReauth: () => [],
+      revokeSessionsByDeviceId: () => ({ revokedIds: [], primaryLost: false }),
       dispose: () => {},
     },
   };

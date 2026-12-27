@@ -18,7 +18,7 @@ export class SessionTokenStore {
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1
-  issue(role: SessionRole): TokenRecord {
+  issue(role: SessionRole, deviceId: string | null = null): TokenRecord {
     const token = this.deps.tokenGenerator.generateHexToken(AUTH_SECURITY_CONSTANTS.tokenBytes);
     const issuedAtMs = this.deps.clock.nowMs();
     const record: TokenRecord = {
@@ -26,9 +26,30 @@ export class SessionTokenStore {
       role,
       issuedAtMs,
       expiresAtMs: issuedAtMs + AUTH_SECURITY_CONSTANTS.tokenTtlMs,
+      deviceId,
     };
     this.tokens.set(token, record);
     return record;
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-25, AC-28)
+  bindDevice(token: string, deviceId: string): void {
+    const existing = this.tokens.get(token);
+    if (existing !== undefined) {
+      this.tokens.set(token, { ...existing, deviceId });
+    }
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-25)
+  revokeByDeviceId(deviceId: string): readonly string[] {
+    const revoked: string[] = [];
+    for (const [token, record] of this.tokens) {
+      if (record.deviceId === deviceId) {
+        this.tokens.delete(token);
+        revoked.push(token);
+      }
+    }
+    return revoked;
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1

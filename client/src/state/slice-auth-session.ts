@@ -11,6 +11,19 @@ import {
   isPrimaryAuthorityRole,
   LOCAL_SURVIVAL_MIN_BUFFERED_MS,
 } from "./app-state.js";
+import {
+  clearPausedLocationHash,
+  isPausedLocationHash,
+  markPausedLocationHash,
+  navigateToPairingPage,
+  triggerLocationReload,
+} from "./device-trust-pause.js";
+import {
+  openSettingsWithAuthCheck as openSettingsWithAuthCheckImpl,
+  openSettingsWithDeviceAuth as openSettingsWithDeviceAuthImpl,
+  submitPinReauth as submitPinReauthImpl,
+} from "./slice-auth-reauth.js";
+import { applyPrimarySessionStatus, applySessionRoleChanged } from "./slice-auth-role-frames.js";
 import type {
   AuthFailedFrame,
   AuthOkFrame,
@@ -24,6 +37,7 @@ export class AuthSessionSlice {
   private pendingAuth: AuthPayload | null = null;
   // 接続試行（ソケット生成）単位で認証フレームの送信済みを追う。AUTH_REQUIRED は同一接続で複数届き得るため、応答は 1 回に限定する（仕様 01 AC-08）
   private authFrameSentOnCurrentConnection = false;
+  private autoDeviceAuthInFlight = false;
   private reloadTimer: ClientTimerHandle | null = null;
 
   constructor(private readonly ctx: AuthSessionContext) {}
@@ -38,6 +52,9 @@ export class AuthSessionSlice {
       return;
     }
     if (!statusResult.ok) {
+      if (statusResult.code === "DEVICE_UNAPPROVED" && navigateToPairingPage()) {
+        return;
+      }
       this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTION_ERROR" });
       this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: statusResult.error });
       return;
@@ -72,6 +89,12 @@ export class AuthSessionSlice {
       this.ctx.deps.rest.setToken(stored.token);
       this.ctx.dispatch({ type: "SET_ROLE", role: stored.role });
       this.connectWithAuthPayload({ kind: "TOKEN", token: stored.token });
+      return;
+    }
+
+    if (status.devicePinlessEligible === true && !isPausedLocationHash()) {
+      this.autoDeviceAuthInFlight = true;
+      this.connectWithAuthPayload({ kind: "DEVICE" });
       return;
     }
 
@@ -112,10 +135,28 @@ export class AuthSessionSlice {
     this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
     this.connectWithAuthPayload({ kind: "SECONDARY_PIN", pin });
   }
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+  async loginPrimaryDevice(): Promise<void> {
+    clearPausedLocationHash();
+    this.autoDeviceAuthInFlight = false;
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
+    this.connectWithAuthPayload({ kind: "DEVICE" });
+  }
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+  async loginSecondaryDevice(): Promise<void> {
+    clearPausedLocationHash();
+    this.autoDeviceAuthInFlight = false;
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
+    this.connectWithAuthPayload({ kind: "SECONDARY_DEVICE" });
+  }
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   disconnectExplicit(): void {
+    markPausedLocationHash();
     this.ctx.sendControl({ type: "DISCONNECT" });
     this.pendingAuth = null;
+    this.autoDeviceAuthInFlight = false;
     this.ctx.clearOperationalTimers();
     this.ctx.deps.metrics?.stop();
     this.ctx.deps.telemetry?.setEnabled(false);
@@ -135,58 +176,20 @@ export class AuthSessionSlice {
         this.ctx.deps.onReload();
         return;
       }
-      const loc = Object.getOwnPropertyDescriptor(globalThis, "location")?.value as
-        | { reload?: () => void }
-        | undefined;
-      loc?.reload?.();
+      triggerLocationReload();
     }, DISCONNECT_RELOAD_DELAY_MS);
   }
   // Spec: docs/specs/01-auth-security.md#2.1
   openSettingsWithAuthCheck(initialPin = ""): void {
-    if (!this.ctx.getState().isAuthenticated) {
-      this.ctx.openModal({ kind: "pin_reauth", initialPin });
-      return;
-    }
-    this.ctx.openModal({ kind: "settings", activeTab: "browser" });
-    void this.ctx.fetchHealth();
-    void this.ctx.refreshSettings();
+    openSettingsWithAuthCheckImpl(this.ctx, initialPin);
+  }
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31)
+  openSettingsWithDeviceAuth(): Promise<boolean> {
+    return openSettingsWithDeviceAuthImpl(this.ctx);
   }
   // Spec: docs/specs/01-auth-security.md#2.1
-  async submitPinReauth(pin: string): Promise<boolean> {
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    const result = await this.ctx.deps.rest.verifyPin(pin);
-    if (this.ctx.isDisposed()) {
-      return false;
-    }
-    if (!result.ok || !result.data.ok || typeof result.data.token !== "string") {
-      const remaining =
-        !result.ok && typeof result.data?.remainingAttempts === "number"
-          ? result.data.remainingAttempts
-          : this.ctx.getState().remainingPinAttempts;
-      this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: remaining });
-      const message = !result.ok ? result.error : (result.data.error ?? "PIN 認証に失敗しました");
-      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message });
-      if (remaining <= 0) {
-        this.ctx.clearOperationalTimers();
-        this.ctx.deps.transport.disconnect();
-        this.ctx.dispatch({ type: "CLOSE_MODAL" });
-        this.ctx.dispatch({ type: "SET_ROUTE", route: "LOCKED" });
-      }
-      return false;
-    }
-
-    const role = result.data.role ?? this.ctx.getState().role ?? "PRIMARY";
-    this.ctx.deps.rest.setToken(result.data.token);
-    this.ctx.deps.sessionStorage.save({ token: result.data.token, role });
-    this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: true });
-    this.ctx.dispatch({
-      type: "SET_PIN_ATTEMPTS",
-      remainingAttempts: AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures,
-    });
-    this.ctx.openModal({ kind: "settings", activeTab: "browser" });
-    void this.ctx.fetchHealth();
-    void this.ctx.refreshSettings();
-    return true;
+  submitPinReauth(pin: string): Promise<boolean> {
+    return submitPinReauthImpl(this.ctx, pin);
   }
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   reconnectFromSuperseded(): void {
@@ -293,6 +296,25 @@ export class AuthSessionSlice {
       return;
     }
 
+    if (info.code === WS_CLOSE_CODE.DEVICE_REVOKED) {
+      this.pendingAuth = null;
+      this.clearAuthenticatedSessionState();
+      this.ctx.dispatch({ type: "CLOSE_MODAL" });
+      this.ctx.dispatch({ type: "SET_LAST_CLOSE_REASON", reason: info.reason || null });
+      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: info.reason || null });
+      this.ctx.dispatch({ type: "SET_ROUTE", route: "PIN" });
+      this.clearReloadTimer();
+      this.reloadTimer = this.ctx.clock.setTimeout(() => {
+        this.reloadTimer = null;
+        if (this.ctx.deps.onReload !== undefined) {
+          this.ctx.deps.onReload();
+          return;
+        }
+        triggerLocationReload();
+      }, DISCONNECT_RELOAD_DELAY_MS);
+      return;
+    }
+
     if (
       info.code === WS_CLOSE_CODE.SESSION_SUPERSEDED ||
       info.code === WS_CLOSE_CODE.SESSION_CONFLICT
@@ -341,9 +363,15 @@ export class AuthSessionSlice {
   }
 
   handleAuthOk(message: AuthOkFrame): void {
+    clearPausedLocationHash();
+    const prevAuthKind = this.pendingAuth?.kind;
+    this.autoDeviceAuthInFlight = false;
     this.pendingAuth = { kind: "TOKEN", token: message.token };
     this.ctx.deps.sessionStorage.save({ token: message.token, role: message.role });
     this.ctx.deps.rest.setToken(message.token);
+    if (prevAuthKind === "PRIMARY_PIN" && message.role === "PRIMARY") {
+      void this.ctx.deps.rest.issueDeviceTrust().catch(() => undefined);
+    }
     this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: true });
     this.ctx.dispatch({ type: "SET_ROLE", role: message.role });
     this.ctx.dispatch({ type: "SET_POWER_STATE", powerState: message.powerState });
@@ -364,11 +392,13 @@ export class AuthSessionSlice {
     this.ctx.deps.playback.rebaselineEpoch(message.streamEpoch);
 
     if (message.role === "SECONDARY_STANDBY") {
+      this.ctx.deps.telemetry?.resetPlaybackStall?.();
       this.ctx.deps.playback.dispatchStreamingEvent({
         type: "ENTER_STANDBY",
         reason: "REAR_STANDBY",
       });
     } else if (message.powerState === "SLEEP_PAUSED") {
+      this.ctx.deps.telemetry?.resetPlaybackStall?.();
       this.ctx.deps.playback.dispatchStreamingEvent({ type: "POWER_SLEEP" });
     } else {
       this.ctx.deps.playback.dispatchStreamingEvent({
@@ -389,11 +419,27 @@ export class AuthSessionSlice {
 
   handleAuthFailed(message: AuthFailedFrame): void {
     const failedKind = this.pendingAuth?.kind;
+    const wasAutoDevice = this.autoDeviceAuthInFlight;
+    this.autoDeviceAuthInFlight = false;
     this.pendingAuth = null;
     if (message.remainingAttempts !== null) {
       this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: message.remainingAttempts });
     }
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: message.reason });
+    if (failedKind === "DEVICE" || failedKind === "SECONDARY_DEVICE") {
+      const currentStatus = this.ctx.getState().systemStatus;
+      if (currentStatus !== null) {
+        this.ctx.dispatch({
+          type: "SET_SYSTEM_STATUS",
+          status: { ...currentStatus, devicePinlessEligible: false },
+        });
+      }
+    }
+    const silentFallback =
+      wasAutoDevice && failedKind === "DEVICE" && message.reason === "DEVICE_NOT_TRUSTED";
+    this.ctx.dispatch({
+      type: "SET_ERROR_BANNER",
+      message: silentFallback ? null : message.reason,
+    });
     if (failedKind === "TOKEN") {
       this.clearAuthenticatedSessionState();
       this.ctx.closeModal();
@@ -410,72 +456,10 @@ export class AuthSessionSlice {
   }
 
   handleSessionRoleChanged(message: SessionRoleChangedFrame): void {
-    const prevRole = this.ctx.getState().role;
-    this.ctx.dispatch({ type: "SET_ROLE", role: message.role });
-    const stored = this.ctx.deps.sessionStorage.load();
-    if (stored !== null) {
-      this.ctx.deps.sessionStorage.save({ token: stored.token, role: message.role });
-    }
-    const primaryAuthority = isPrimaryAuthorityRole(message.role);
-    this.ctx.deps.playback.setPrimaryAuthority(primaryAuthority);
-    this.ctx.deps.playback.setAudioEnabled(primaryAuthority);
-    // サーバー再起動を跨いだ未リロードタブの再認証で旧大きい epoch に閉じないよう、認証確立時はサーバー正典へ再同期する（仕様 04 AC-41）。
-    this.ctx.deps.playback.rebaselineEpoch(message.streamEpoch);
-    this.ctx.deps.playback.resetForNewEpoch(message.streamEpoch);
-    if (message.role === "ACTING_PRIMARY" && prevRole !== "ACTING_PRIMARY") {
-      this.ctx.dispatch({ type: "SET_AUDIO_UNLOCK_NEEDED", needed: true });
-    } else if (!primaryAuthority) {
-      this.ctx.dispatch({ type: "SET_AUDIO_UNLOCK_NEEDED", needed: false });
-    }
-    if (message.role === "SECONDARY_STANDBY") {
-      this.ctx.deps.playback.dispatchStreamingEvent({
-        type: "ENTER_STANDBY",
-        reason: "REAR_STANDBY",
-      });
-    } else {
-      this.ctx.deps.playback.dispatchStreamingEvent({
-        type: "SESSION_ACTIVATED",
-        streamEpoch: message.streamEpoch,
-      });
-    }
-    this.ctx.syncPlaybackStateFromController();
-    if (primaryAuthority) {
-      this.ctx.deps.onPrimaryAuthorityActivated?.();
-    }
-    return;
+    applySessionRoleChanged(this.ctx, message);
   }
 
   handlePrimarySessionStatus(message: PrimarySessionStatusFrame): void {
-    if (message.active) {
-      if (this.ctx.getState().role === "SECONDARY_STANDBY") {
-        this.ctx.dispatch({ type: "SET_ROLE", role: "SECONDARY_STREAMING" });
-        const stored = this.ctx.deps.sessionStorage.load();
-        if (stored !== null) {
-          this.ctx.deps.sessionStorage.save({ token: stored.token, role: "SECONDARY_STREAMING" });
-        }
-      }
-      if (!isPrimaryAuthorityRole(this.ctx.getState().role)) {
-        this.ctx.deps.playback.dispatchStreamingEvent({
-          type: "SESSION_ACTIVATED",
-          streamEpoch: message.streamEpoch,
-        });
-        this.ctx.syncPlaybackStateFromController();
-      }
-      return;
-    }
-
-    if (this.ctx.getState().role === "SECONDARY_STREAMING") {
-      this.ctx.dispatch({ type: "SET_ROLE", role: "SECONDARY_STANDBY" });
-      const stored = this.ctx.deps.sessionStorage.load();
-      if (stored !== null) {
-        this.ctx.deps.sessionStorage.save({ token: stored.token, role: "SECONDARY_STANDBY" });
-      }
-      this.ctx.deps.playback.dispatchStreamingEvent({
-        type: "ENTER_STANDBY",
-        reason: "REAR_STANDBY",
-      });
-      this.ctx.syncPlaybackStateFromController();
-    }
-    return;
+    applyPrimarySessionStatus(this.ctx, message);
   }
 }

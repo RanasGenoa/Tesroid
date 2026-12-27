@@ -1,8 +1,13 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type AdminInviteResponse,
+  type AdminInviteStatusResponse,
   createInitialStreamingState,
   DEFAULT_APP_SETTINGS,
+  type DeviceGateStatusResponse,
+  type DeviceOnboardingCompleteRequest,
+  type DeviceOnboardingCompleteResponse,
   encodeServerControlFrame,
   type HealthResponse,
   type MediaFrame,
@@ -416,6 +421,11 @@ export class FakeRestClient implements RestApiClientPort {
     status: 200,
     data: { ok: true, token: "reauth-token", role: "PRIMARY" },
   };
+  verifyDeviceResult: RestApiResult<PinVerifyApiResponse> = {
+    ok: true,
+    status: 200,
+    data: { ok: true, token: "device-reauth-token", role: "PRIMARY" },
+  };
   metricsSummaryResult: RestApiResult<MetricsSummary> = {
     ok: true,
     status: 200,
@@ -448,6 +458,45 @@ export class FakeRestClient implements RestApiClientPort {
     status: 200,
     data: { ok: true, restarting: true },
   };
+  deviceGateStatus: DeviceGateStatusResponse = {
+    enabled: false,
+    adminCount: 0,
+    carCount: 0,
+  };
+  adminInviteResult: RestApiResult<AdminInviteResponse> = {
+    ok: true,
+    status: 200,
+    data: {
+      inviteId: "test-invite-id",
+      invitePath: "/pair/admin/?invite=test-invite",
+      inviteUrl: "https://example.test/pair/admin/?invite=test-invite",
+      qrSvg:
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+      expiresAtMs: 1_000_000,
+    },
+  };
+  adminInviteStatusResult: RestApiResult<AdminInviteStatusResponse> = {
+    ok: true,
+    status: 200,
+    data: { state: "pending" },
+  };
+  onboardingResult: RestApiResult<DeviceOnboardingCompleteResponse> = {
+    ok: true,
+    status: 200,
+    data: {
+      ok: true,
+      gate: { enabled: true, adminCount: 1, carCount: 1 },
+      device: {
+        id: "test-car-id",
+        kind: "car",
+        name: "車載ブラウザ",
+        pinless: false,
+        createdAtMs: 1_000,
+        lastSeenMs: 1_000,
+      },
+    },
+  };
+  readonly onboardingInputs: DeviceOnboardingCompleteRequest[] = [];
   readonly calls: string[] = [];
   readonly setupInputs: SetupRequestInput[] = [];
   readonly updatePatches: SettingsUpdateInput[] = [];
@@ -477,6 +526,10 @@ export class FakeRestClient implements RestApiClientPort {
   async verifyPin(_pin: string): Promise<RestApiResult<PinVerifyApiResponse>> {
     this.calls.push("POST /api/auth/verify");
     return this.verifyPinResult;
+  }
+  async verifyDevice(): Promise<RestApiResult<PinVerifyApiResponse>> {
+    this.calls.push("POST /api/auth/verify-device");
+    return this.verifyDeviceResult;
   }
   async getSettings(): Promise<RestApiResult<PublicAppSettings>> {
     this.calls.push("GET /api/settings");
@@ -581,6 +634,41 @@ export class FakeRestClient implements RestApiClientPort {
     this.calls.push("POST /api/system/factory-reset");
     this.resetPins.push(pin);
     return this.factoryResetResult;
+  }
+  async getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    this.calls.push("GET /api/auth/device-gate");
+    return { ok: true, status: 200, data: this.deviceGateStatus };
+  }
+  async setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    this.calls.push("PUT /api/auth/device-gate");
+    this.deviceGateStatus = enabled
+      ? { ...this.deviceGateStatus, enabled: true }
+      : { enabled: false, adminCount: 0, carCount: 0 };
+    return { ok: true, status: 200, data: this.deviceGateStatus };
+  }
+  async createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
+    this.calls.push("POST /api/auth/admin-invite");
+    return this.adminInviteResult;
+  }
+  async getAdminInviteStatus(_inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>> {
+    this.calls.push("GET /api/auth/admin-invite/:id/status");
+    return this.adminInviteStatusResult;
+  }
+  async completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
+    this.calls.push("POST /api/auth/device-gate/complete-onboarding");
+    this.onboardingInputs.push(input);
+    if (this.onboardingResult.ok) {
+      this.deviceGateStatus = this.onboardingResult.data.gate;
+    }
+    return this.onboardingResult;
+  }
+  async issueDeviceTrust(): Promise<
+    RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>
+  > {
+    this.calls.push("POST /api/auth/trust");
+    return { ok: true, status: 200, data: { ok: true, issued: false } };
   }
 }
 

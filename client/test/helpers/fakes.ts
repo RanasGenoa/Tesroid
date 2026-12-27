@@ -29,6 +29,9 @@ export class NullRestClient implements RestApiClientPort {
   verifyPin(): Promise<never> {
     return unusedAsync();
   }
+  verifyDevice(): Promise<never> {
+    return unusedAsync();
+  }
   getSettings(): Promise<never> {
     return unusedAsync();
   }
@@ -66,6 +69,24 @@ export class NullRestClient implements RestApiClientPort {
     return unusedAsync();
   }
   factoryReset(): Promise<never> {
+    return unusedAsync();
+  }
+  getDeviceGateStatus(): Promise<never> {
+    return unusedAsync();
+  }
+  setDeviceGateEnabled(): Promise<never> {
+    return unusedAsync();
+  }
+  createAdminInvite(): Promise<never> {
+    return unusedAsync();
+  }
+  getAdminInviteStatus(): Promise<never> {
+    return unusedAsync();
+  }
+  completeDeviceOnboarding(): Promise<never> {
+    return unusedAsync();
+  }
+  issueDeviceTrust(): Promise<never> {
     return unusedAsync();
   }
 }

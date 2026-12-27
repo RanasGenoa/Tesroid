@@ -11,6 +11,11 @@ import {
   createBrowserClock,
   type WsTransportPort,
 } from "../transport/ports.js";
+import {
+  detectPageNavigationType,
+  type PageNavigationType,
+  PlaybackStallWatcher,
+} from "./playback-stall-watcher.js";
 
 export interface TelemetryConsoleTarget {
   warn: (...args: unknown[]) => void;
@@ -21,6 +26,7 @@ export interface TelemetryClientDeps {
   readonly transport: WsTransportPort;
   readonly clock?: ClientClock;
   readonly consoleTarget?: TelemetryConsoleTarget;
+  readonly navigationTypeProvider?: () => PageNavigationType;
 }
 
 interface SyncThrottleEntry {
@@ -122,8 +128,11 @@ export class ClientTelemetryReporter {
   private readonly deps: TelemetryClientDeps;
   private readonly clock: ClientClock;
   private readonly consoleTarget: TelemetryConsoleTarget | null;
+  private readonly navigationTypeProvider: () => PageNavigationType;
+  private readonly stallWatcher: PlaybackStallWatcher;
 
   private enabled = false;
+  private pageLoadRecorded = false;
   private queue: TelemetryEventInput[] = [];
   private flushTimer: ClientTimerHandle | null = null;
   private readonly syncThrottle = new Map<string, SyncThrottleEntry>();
@@ -138,6 +147,13 @@ export class ClientTelemetryReporter {
     this.clock = deps.clock ?? createBrowserClock();
     this.consoleTarget =
       deps.consoleTarget ?? (typeof globalThis.console !== "undefined" ? globalThis.console : null);
+    this.navigationTypeProvider = deps.navigationTypeProvider ?? detectPageNavigationType;
+    this.stallWatcher = new PlaybackStallWatcher({
+      clock: this.clock,
+      onStallEvent: (data) => {
+        this.record("pacer", "playback_stall", data);
+      },
+    });
   }
 
   // Spec: docs/specs/08-observability.md#2.2
@@ -148,11 +164,19 @@ export class ClientTelemetryReporter {
 
     if (enabled) {
       this.enabled = true;
+      this.stallWatcher.setEnabled(true);
       this.installConsoleHooks();
       this.armFlushTimer();
+      if (!this.pageLoadRecorded) {
+        this.pageLoadRecorded = true;
+        this.record("network", "page_load", {
+          navigation: this.navigationTypeProvider(),
+        });
+      }
       return;
     }
 
+    this.stallWatcher.setEnabled(false);
     this.uninstallConsoleHooks();
     this.stopFlushTimer();
     this.enqueueEvent({
@@ -164,6 +188,16 @@ export class ClientTelemetryReporter {
     this.enabled = false;
     this.queue = [];
     this.syncThrottle.clear();
+  }
+
+  // Spec: docs/specs/08-observability.md#2.2 (AC-13)
+  noteFrameRendered(): void {
+    this.stallWatcher.onFrameRendered();
+  }
+
+  // Spec: docs/specs/08-observability.md#2.2 (AC-13)
+  resetPlaybackStall(): void {
+    this.stallWatcher.reset();
   }
 
   // Spec: docs/specs/08-observability.md#2.2
@@ -220,6 +254,7 @@ export class ClientTelemetryReporter {
 
   // Spec: docs/specs/08-observability.md#2.2
   dispose(): void {
+    this.stallWatcher.setEnabled(false);
     this.uninstallConsoleHooks();
     this.stopFlushTimer();
     this.enabled = false;

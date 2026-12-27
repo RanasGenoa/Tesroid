@@ -8,6 +8,12 @@ import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
 import { pickerControl } from "../../touch-picker.js";
 import type { GeneralTabContext } from "./context.js";
+import {
+  createDeviceSecurityState,
+  type DeviceSecurityState,
+  renderDeviceSecuritySection,
+  resetDeviceSecurityState,
+} from "./device-security-section.js";
 import type { GeneralDraft } from "./draft.js";
 import { renderPerformanceSection } from "./performance-section.js";
 
@@ -36,15 +42,24 @@ function audioBitrateLabel(bps: number): string {
 export interface GeneralTabState {
   error: string | null;
   statusMessage: string | null;
+  deviceSecurity: DeviceSecurityState;
 }
 
 export function createGeneralTabState(): GeneralTabState {
-  return { error: null, statusMessage: null };
+  return {
+    error: null,
+    statusMessage: null,
+    deviceSecurity: createDeviceSecurityState(),
+  };
 }
 
-export function resetGeneralTabState(tab: GeneralTabState): void {
+export function resetGeneralTabState(
+  tab: GeneralTabState,
+  onAbortPendingOnboarding?: () => void,
+): void {
   tab.error = null;
   tab.statusMessage = null;
+  resetDeviceSecurityState(tab.deviceSecurity, onAbortPendingOnboarding);
 }
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-16)
@@ -198,7 +213,10 @@ export function renderGeneralTab(
   // 2. サーバー映像パフォーマンス & クライアント負荷プロファイル
   root.appendChild(renderPerformanceSection(doc, state, draft, ctx));
 
-  // 3. セキュリティ (PIN 変更) — 変更頻度が低いため最下部へ配置し、誤送信防止のため専用ボタンで確定
+  // 3. 端末承認ゲート（既定 OFF・オンデマンド QR 招待）
+  root.appendChild(renderDeviceSecuritySection(doc, ctx, tab.deviceSecurity));
+
+  // 4. セキュリティ (PIN 変更) — 変更頻度が低いため最下部へ配置し、誤送信防止のため専用ボタンで確定
   const pinInput = el(doc, "input", {
     className: "form-input form-input--compact",
     attrs: {

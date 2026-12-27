@@ -12,7 +12,9 @@ import type { SpecialKey } from "./constants.js";
 export type AuthPayload =
   | { readonly kind: "PRIMARY_PIN"; readonly pin: string }
   | { readonly kind: "SECONDARY_PIN"; readonly pin: string }
-  | { readonly kind: "TOKEN"; readonly token: string };
+  | { readonly kind: "TOKEN"; readonly token: string }
+  | { readonly kind: "DEVICE" }
+  | { readonly kind: "SECONDARY_DEVICE" };
 
 export type ClientControlMessage =
   | { readonly type: "PING"; readonly clientTimestampMs: number }

@@ -1,6 +1,7 @@
-import type { preHandlerHookHandler } from "fastify";
-import type { AuthServicePort } from "../../domains/auth/ports.js";
+import type { FastifyRequest, preHandlerHookHandler } from "fastify";
+import type { AuthRateLimiterPort, AuthServicePort } from "../../domains/auth/ports.js";
 import type { SessionServicePort } from "../../domains/session/ports.js";
+import type { StructuredLogger, TrustProxyMode } from "../../infra/index.js";
 
 const BEARER_HEADER_PATTERN = /^Bearer\s+(\S+)$/i;
 const IPV4_LOOPBACK_OCTETS = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -121,6 +122,107 @@ export function createLoopbackOrBearerHook(auth: AuthServicePort): preHandlerHoo
       return reply.code(401).send({
         error: "Unauthorized",
         code: "UNAUTHORIZED",
+      });
+    }
+  };
+}
+
+export type AuthRateLimitSurface = "http_auth" | "http_setup" | "http_reset_legacy" | "ws_upgrade";
+
+function normalizeClientIp(raw: string | undefined): string {
+  if (typeof raw !== "string") {
+    return "unknown";
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized.length === 0) {
+    return "unknown";
+  }
+  if (normalized.startsWith("::ffff:")) {
+    return normalized.slice("::ffff:".length);
+  }
+  return normalized;
+}
+
+function readHeaderString(value: string | string[] | undefined): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(value)) {
+    const joined = value
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+      .join(",");
+    return joined.length > 0 ? joined : null;
+  }
+  return null;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/09-deploy-infra.md#2.4
+export function shouldTrustForwardingHeaders(
+  request: Pick<FastifyRequest, "ip" | "socket">,
+  trustProxy: TrustProxyMode,
+): boolean {
+  if (trustProxy === "false") {
+    return false;
+  }
+  if (trustProxy === "true") {
+    return true;
+  }
+  const socketIp = normalizeClientIp(request.socket?.remoteAddress ?? request.ip);
+  return isLoopbackAddress(socketIp);
+}
+
+// Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/09-deploy-infra.md#2.4
+export function resolveRateLimitClientIp(
+  request: Pick<FastifyRequest, "headers" | "ip" | "socket">,
+  trustProxy: TrustProxyMode,
+): string {
+  const socketIp = normalizeClientIp(request.socket?.remoteAddress ?? request.ip);
+  if (!shouldTrustForwardingHeaders(request, trustProxy)) {
+    return socketIp;
+  }
+
+  const forwarded = readHeaderString(request.headers["x-forwarded-for"]);
+  if (forwarded !== null) {
+    const hops = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    // 左端はクライアントが偽装可能なため、直近の信頼プロキシが付与した右端の要素を採用する。
+    const rightmost = hops[hops.length - 1];
+    if (rightmost !== undefined) {
+      return normalizeClientIp(rightmost);
+    }
+  }
+
+  const realIp = readHeaderString(request.headers["x-real-ip"]);
+  if (realIp !== null) {
+    return normalizeClientIp(realIp);
+  }
+
+  return socketIp;
+}
+
+export interface AuthRateLimitHookDeps {
+  readonly rateLimiter: AuthRateLimiterPort;
+  readonly trustProxy: TrustProxyMode;
+  readonly logger: StructuredLogger;
+  readonly surface: AuthRateLimitSurface;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.2 / docs/specs/08-observability.md#2.3
+export function createAuthRateLimitHook(deps: AuthRateLimitHookDeps): preHandlerHookHandler {
+  return async (request, reply) => {
+    const clientIp = resolveRateLimitClientIp(request, deps.trustProxy);
+    const decision = deps.rateLimiter.consume(clientIp);
+    if (!decision.allowed) {
+      deps.logger.info("auth_rate_limited", { surface: deps.surface });
+      return reply.code(429).header("retry-after", String(decision.retryAfterSec)).send({
+        ok: false,
+        code: "RATE_LIMITED",
+        error: "Too many authentication attempts. Please retry later.",
+        retryAfterSec: decision.retryAfterSec,
       });
     }
   };

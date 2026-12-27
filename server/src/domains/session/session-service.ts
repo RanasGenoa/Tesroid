@@ -9,7 +9,7 @@ import {
   WS_CLOSE_CODE,
 } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
-import type { AuthServicePort } from "../auth/ports.js";
+import type { AuthServicePort, DeviceAuthPort } from "../auth/ports.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import type {
   ClientSessionRecord,
@@ -21,7 +21,9 @@ import type {
 } from "./ports.js";
 import type { SessionAuthKernel } from "./session-auth-kernel.js";
 import {
+  authenticatePrimaryDevice,
   authenticatePrimaryPin,
+  authenticateSecondaryDevice,
   authenticateSecondaryPin,
   authenticateToken,
 } from "./session-authenticate.js";
@@ -35,6 +37,7 @@ export interface SessionServiceCallbacks {
 export interface SessionServiceDeps {
   readonly clock: Clock;
   readonly auth: AuthServicePort;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly settings: SettingsRepository;
   readonly registry: SessionRegistry;
   readonly callbacks?: SessionServiceCallbacks;
@@ -73,6 +76,14 @@ export class SessionService implements SessionServicePort {
     pin: string,
   ): Promise<SessionAuthOutcome> {
     return authenticatePrimaryPin(this.kernel, transport, pin);
+  }
+
+  authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
+    return authenticatePrimaryDevice(this.kernel, transport);
+  }
+
+  authenticateSecondaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
+    return authenticateSecondaryDevice(this.kernel, transport);
   }
 
   authenticateSecondaryPin(
@@ -290,6 +301,61 @@ export class SessionService implements SessionServicePort {
       session.transport.close(WS_CLOSE_CODE.NORMAL, reason);
     }
     return revokedIds;
+  }
+
+  // Spec: docs/specs/02-session-multidisplay.md#2.4 / AC-15 (複数承認済みディスプレイ共存時の対象 deviceId 限定切断)
+  revokeSessionsByDeviceId(
+    deviceId: string,
+    reason: string,
+    extraRevokedTokens: readonly string[] = [],
+  ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean } {
+    const hadPrimary = this.hasActivePrimaryOrActing();
+    let extraClearedPrimary = false;
+    for (const token of extraRevokedTokens) {
+      if (this.activePrimaryToken === token) {
+        this.activePrimaryToken = null;
+        extraClearedPrimary = true;
+      }
+      if (this.pendingGracePrimaryToken === token) {
+        this.pendingGracePrimaryToken = null;
+        this.deps.registry.cancelReloadGrace();
+        extraClearedPrimary = true;
+      }
+      this.revokeAndForgetToken(token);
+    }
+
+    const sessions = this.deps.registry.getAll();
+    const revokedIds: SessionConnectionId[] = [];
+    let primarySessionRevoked = false;
+    for (const session of sessions) {
+      if (session.transport.deviceId !== deviceId) {
+        continue;
+      }
+      if (session.role === "PRIMARY") {
+        primarySessionRevoked = true;
+      }
+      this.deps.registry.remove(session.id);
+      if (this.activePrimaryToken === session.token) {
+        this.activePrimaryToken = null;
+      }
+      if (this.pendingGracePrimaryToken === session.token) {
+        this.pendingGracePrimaryToken = null;
+      }
+      this.revokeAndForgetToken(session.token);
+      revokedIds.push(session.id);
+      session.transport.close(WS_CLOSE_CODE.DEVICE_REVOKED, reason);
+    }
+
+    if (primarySessionRevoked && !this.hasActivePrimaryOrActing()) {
+      this.promoteFirstStreamingSecondary();
+    }
+
+    const primaryLost = (hadPrimary || extraClearedPrimary) && !this.hasActivePrimaryOrActing();
+    if (primaryLost) {
+      this.deps.registry.cancelReloadGrace();
+      this.deps.registry.clearPrimaryFeedback();
+    }
+    return { revokedIds, primaryLost };
   }
 
   // Spec: docs/specs/10-power-lifecycle.md#2.3

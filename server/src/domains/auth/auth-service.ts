@@ -9,6 +9,7 @@ import type { SettingsRepository } from "../settings/ports.js";
 import type { LockoutManager } from "./lockout-store.js";
 import type {
   AuthServicePort,
+  DeviceAuthPort,
   LockoutShutdownHandler,
   PasswordHasher,
   PinCheckResult,
@@ -23,6 +24,7 @@ export interface AuthServiceDeps {
   readonly passwordHasher: PasswordHasher;
   readonly tokenStore: SessionTokenStore;
   readonly lockout: LockoutManager;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly shutdownHandler?: LockoutShutdownHandler;
 }
 
@@ -110,6 +112,7 @@ export class AuthService implements AuthServicePort {
   async verifyPin(
     pin: string,
     role: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING"> = "PRIMARY",
+    deviceId: string | null = null,
   ): Promise<PinVerifyResult> {
     const currentSettings = this.deps.settings.getCurrent();
     const expectedHash = currentSettings.isSetupCompleted ? currentSettings.pinHash : null;
@@ -118,7 +121,7 @@ export class AuthService implements AuthServicePort {
       return checked;
     }
 
-    const tokenRecord = this.deps.tokenStore.issue(role);
+    const tokenRecord = this.deps.tokenStore.issue(role, deviceId);
     return {
       ok: true,
       token: tokenRecord.token,
@@ -126,14 +129,36 @@ export class AuthService implements AuthServicePort {
     };
   }
 
-  // Spec: docs/specs/01-auth-security.md#2.1
+  // Spec: docs/specs/01-auth-security.md#2.1 / #2.5 (AC-25)
   verifyToken(token: string): TokenRecord | null {
-    return this.deps.tokenStore.verify(token);
+    const record = this.deps.tokenStore.verify(token);
+    if (record === null) {
+      return null;
+    }
+    if (
+      record.deviceId != null &&
+      this.deps.deviceAuth?.isGateEnabled() === true &&
+      this.deps.deviceAuth.hasApprovedCarDevice?.(record.deviceId) === false
+    ) {
+      this.deps.tokenStore.revoke(token);
+      return null;
+    }
+    return record;
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1
-  issueToken(role: SessionRole): TokenRecord {
-    return this.deps.tokenStore.issue(role);
+  issueToken(role: SessionRole, deviceId: string | null = null): TokenRecord {
+    return this.deps.tokenStore.issue(role, deviceId);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-25)
+  revokeTokensByDeviceId(deviceId: string): readonly string[] {
+    return this.deps.tokenStore.revokeByDeviceId(deviceId);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-25, AC-28)
+  bindTokenToDevice(token: string, deviceId: string): void {
+    this.deps.tokenStore.bindDevice(token, deviceId);
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#2.3

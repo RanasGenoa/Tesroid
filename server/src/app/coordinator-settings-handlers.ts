@@ -10,7 +10,7 @@ import {
   validateSettingsUpdate,
   validateSetupRequest,
 } from "@tesroid/shared";
-import type { AuthServicePort } from "../domains/auth/ports.js";
+import type { AuthServicePort, DeviceAuthPort } from "../domains/auth/ports.js";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncoderControlPort } from "../domains/encoder/ports.js";
 import type { PowerControllerPort } from "../domains/power/ports.js";
@@ -22,6 +22,7 @@ import type { StreamingControlPort } from "../domains/streaming/ports.js";
 export interface SettingsHandlersDeps {
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly session: SessionServicePort;
   readonly streaming: StreamingControlPort;
   readonly power: PowerControllerPort;
@@ -113,6 +114,7 @@ export class SettingsHandlers {
     if (pinHash !== undefined) {
       await this.deps.auth.resetLockout();
       this.deps.auth.revokeAllTokens();
+      await this.deps.deviceAuth?.revokeAllDeviceTrust();
       const revokedIds = this.deps.session.revokeAllSessionsForReauth(
         "PIN changed; re-authentication required",
       );

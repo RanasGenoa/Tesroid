@@ -43,6 +43,9 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 - **`ALLOW_FILE_URL` オプトイン設定**:
   - コンテナにマウントしたローカルメディア / HTML プレイヤー（NAS 動画等）をブラウザ遷移・お気に入りで利用するためのオプトイン真偽値環境変数 `ALLOW_FILE_URL`（既定 `false`）をサポートする。
   - `parseServerEnv` では前後空白トリム・大文字小文字無視で `"true"` / `"1"` のみ `true` とし、未設定・空文字・`"false"`・`"0"`・不正値はすべて安全側 `false` へフォールバックする。
+- **`TESROID_LOG_DIR` / `TRUST_PROXY` 設定（Plan 009 Phase 1）**:
+  - `TESROID_LOG_DIR`（既定空文字）: 構造化ログの日次ファイル保存先ディレクトリ（未指定・空文字時は OFF＝ディスク I/O ゼロ）。前後空白をトリムして空なら `null` / `""` とする。
+  - `TRUST_PROXY`（既定 `"false"`）: 認証 IP レート制限用の実クライアント IP 解決モード。前後空白トリム・小文字化で `"false"` / `"loopback"` / `"true"` のみ受理し、未設定・空文字・不正値は安全側 `"false"` へフォールバックする。
 
 ### 2.5 マルチ環境デプロイ・導入支援・ローカル検証
 - **Docker Compose 定義（単一ファイル・3 プロファイル統合）**:
@@ -69,7 +72,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 - **サードパーティ再配布禁止**: Google Chrome 同梱イメージのパブリックレジストリ公開を禁止する。
 - **機密非コミット原則**: 平文パスワード・API トークン・SSH 鍵・プライベート固定 IP・開発者ローカルパスをリポジトリへコミットしない。
-- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`)。
+- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `TESROID_LOG_DIR` (既定空), `TRUST_PROXY` (`false` / `loopback` / `true`, 既定 `false`), `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`)。
 
 ---
 
@@ -109,6 +112,10 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `ALLOW_FILE_URL` の各種値（未設定・空文字・`false`・`0`・不正文字列・`true`・`TRUE`・`1`・前後空白付き）
   - **When** `parseServerEnv` でサーバー環境設定を解析する
   - **Then** 未設定・空文字・`false`・`0`・不正文字列はすべて `allowFileUrl: false` となり、`true` / `1`（大文字小文字無視・前後空白トリム）のみ `allowFileUrl: true` となる。
+- **AC-07 (`TESROID_LOG_DIR` / `TRUST_PROXY` の厳密パースと安全側フォールバック)**:
+  - **Given** `TESROID_LOG_DIR`（未設定・空白・有効パス）および `TRUST_PROXY`（未設定・空・不正値・`loopback`・`TRUE`）
+  - **When** `parseServerEnv` でサーバー環境設定を解析する
+  - **Then** `TESROID_LOG_DIR` の未設定・空白は OFF 扱いとなり、`TRUST_PROXY` の未設定・空・不正値はすべて安全側 `"false"` へフォールバックし、`"loopback"` / `"true"` のみそのまま受理される。
 
 ---
 

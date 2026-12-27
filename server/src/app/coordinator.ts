@@ -10,7 +10,7 @@ import type {
   SetupRequestInput,
   SystemStatusResponse,
 } from "@tesroid/shared";
-import type { AuthServicePort } from "../domains/auth/ports.js";
+import type { AuthServicePort, DeviceAuthPort } from "../domains/auth/ports.js";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncodedMediaPacket, EncoderControlPort } from "../domains/encoder/ports.js";
 import type { MetricsServicePort, TelemetryServicePort } from "../domains/observability/ports.js";
@@ -44,6 +44,7 @@ export interface CoordinatorDeps {
   readonly processExit: ProcessExitPort;
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly session: SessionServicePort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
@@ -90,6 +91,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.settingsHandlers = new SettingsHandlers({
       settings: deps.settings,
       auth: deps.auth,
+      deviceAuth: deps.deviceAuth,
       session: deps.session,
       streaming: deps.streaming,
       power: deps.power,
@@ -101,6 +103,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.ws = new WsHandlers({
       clock: deps.clock,
       settings: deps.settings,
+      deviceAuth: deps.deviceAuth,
       session: deps.session,
       browser: deps.browser,
       streaming: deps.streaming,
@@ -127,6 +130,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       return;
     }
     await this.deps.settings.load();
+    await this.deps.deviceAuth?.load();
     try {
       await this.deps.encoder.detectBackend();
     } catch {
@@ -255,6 +259,31 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       encoder: this.deps.encoder.getHealthStatus(),
       streaming: this.deps.streaming.getHealthSnapshot(),
     };
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/02-session-multidisplay.md#2.4 (AC-15)
+  async revokeApprovedDevice(deviceId: string): Promise<boolean> {
+    if (this.deps.deviceAuth === undefined) {
+      return false;
+    }
+    const result = await this.deps.deviceAuth.revokeDevice(deviceId);
+    if (!result.revoked) {
+      return false;
+    }
+    const revokedTokens = this.deps.auth.revokeTokensByDeviceId?.(deviceId) ?? [];
+    this.ws.revokePendingByDeviceId(deviceId, "Device revoked");
+    const disconnect = this.deps.session.revokeSessionsByDeviceId(
+      deviceId,
+      "Device revoked",
+      revokedTokens,
+    );
+    for (const id of disconnect.revokedIds) {
+      this.deps.streaming.handleSocketRemoved(id);
+    }
+    if (disconnect.primaryLost) {
+      this.deps.power.onPrimaryDisconnected();
+    }
+    return true;
   }
 
   // Spec: docs/specs/10-power-lifecycle.md#2.4

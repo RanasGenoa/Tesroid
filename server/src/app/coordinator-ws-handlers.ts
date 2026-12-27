@@ -14,6 +14,7 @@ import {
   type TelemetryEventInput,
   WS_CLOSE_CODE,
 } from "@tesroid/shared";
+import type { DeviceAuthPort } from "../domains/auth/ports.js";
 import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { TelemetryServicePort } from "../domains/observability/ports.js";
 import type { PowerControllerPort } from "../domains/power/ports.js";
@@ -31,6 +32,7 @@ import { handleWsAuthMessage } from "./coordinator-ws-auth.js";
 export interface WsHandlersDeps {
   readonly clock: Clock;
   readonly settings: SettingsRepository;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly session: SessionServicePort;
   readonly browser: BrowserControlPort;
   readonly streaming: StreamingControlPort;
@@ -177,6 +179,17 @@ export class WsHandlers {
     this.deps.streaming.handleSocketRemoved(connectionId);
     if (outcome.allPrimariesAbsent) {
       this.deps.power.onPrimaryDisconnected();
+    }
+  }
+
+  revokePendingByDeviceId(deviceId: string, reason: string): void {
+    for (const [id, transport] of this.pendingTransports) {
+      if (transport.deviceId !== deviceId) {
+        continue;
+      }
+      this.pendingTransports.delete(id);
+      this.authInFlight.delete(id);
+      transport.close(WS_CLOSE_CODE.DEVICE_REVOKED, reason);
     }
   }
 

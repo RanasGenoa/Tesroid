@@ -405,7 +405,9 @@ export class SettingsModalView {
   private resetTransientUiState(): void {
     this.generalDraft = null;
     resetBrowserTabState(this.browserTabState);
-    resetGeneralTabState(this.generalTabState);
+    resetGeneralTabState(this.generalTabState, () => {
+      void this.store.setDeviceGateEnabled(false);
+    });
     resetMetricsTabState(this.metricsTabState);
     this.pickerHost.dismiss();
   }

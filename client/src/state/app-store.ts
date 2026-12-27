@@ -1,5 +1,10 @@
 import type {
+  AdminInviteResponse,
+  AdminInviteStatusResponse,
   ClientControlMessage,
+  DeviceGateStatusResponse,
+  DeviceOnboardingCompleteRequest,
+  DeviceOnboardingCompleteResponse,
   PublicAppSettings,
   ResizeFrame,
   SettingsUpdateInput,
@@ -7,7 +12,7 @@ import type {
   SpecialKey,
   TouchFrame,
 } from "@tesroid/shared";
-import { type ClientClock, createBrowserClock } from "../transport/ports.js";
+import { type ClientClock, createBrowserClock, type RestApiResult } from "../transport/ports.js";
 import {
   type ActiveModalState,
   type AppAction,
@@ -131,6 +136,16 @@ export class AppStore {
     return this.auth.loginPrimaryPin(pin);
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+  loginPrimaryDevice(): Promise<void> {
+    return this.auth.loginPrimaryDevice();
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+  loginSecondaryDevice(): Promise<void> {
+    return this.auth.loginSecondaryDevice();
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   loginSecondaryPin(pin: string): Promise<void> {
     return this.auth.loginSecondaryPin(pin);
@@ -216,6 +231,11 @@ export class AppStore {
     this.auth.openSettingsWithAuthCheck(initialPin);
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31)
+  openSettingsWithDeviceAuth(): Promise<boolean> {
+    return this.auth.openSettingsWithDeviceAuth();
+  }
+
   // Spec: docs/specs/01-auth-security.md#2.1
   submitPinReauth(pin: string): Promise<boolean> {
     return this.auth.submitPinReauth(pin);
@@ -287,6 +307,33 @@ export class AppStore {
   // Spec: docs/specs/03-streaming-transport.md#2.1
   sendResizeFrame(frame: ResizeFrame): void {
     this.ws.sendResizeFrame(frame);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.deps.rest.getDeviceGateStatus();
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.deps.rest.setDeviceGateEnabled(enabled);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
+    return this.deps.rest.createAdminInvite();
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-26)
+  getAdminInviteStatus(inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>> {
+    return this.deps.rest.getAdminInviteStatus(inviteId);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-26)
+  completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
+    return this.deps.rest.completeDeviceOnboarding(input);
   }
 
   // Spec: docs/architecture.md#3.3

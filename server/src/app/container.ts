@@ -1,14 +1,18 @@
 import path from "node:path";
 import { type AlignedDimensions, encodeServerControlFrame } from "@tesroid/shared";
 import {
+  AuthRateLimiter,
   AuthService,
   BcryptPasswordHasher,
   CryptoTokenGenerator,
+  DeviceAuthStore,
   LockoutManager,
   SessionTokenStore,
 } from "../domains/auth/index.js";
 import type {
+  AuthRateLimiterPort,
   AuthServicePort,
+  DeviceAuthPort,
   LockoutShutdownHandler,
   PasswordHasher,
   TokenGenerator,
@@ -31,6 +35,7 @@ import {
   type AtomicJsonStore,
   type Clock,
   type DataDirectoryPort,
+  FileTeeStructuredLogger,
   type JsonlStore,
   NodeAtomicJsonStore,
   NodeCdpClient,
@@ -77,6 +82,8 @@ export interface AppContainerOverrides {
   readonly telemetry?: TelemetryServicePort;
   readonly logger?: StructuredLogger;
   readonly lockoutShutdownHandler?: LockoutShutdownHandler;
+  readonly authRateLimiter?: AuthRateLimiterPort;
+  readonly deviceAuth?: DeviceAuthPort;
 }
 
 export interface AppContainer {
@@ -85,6 +92,8 @@ export interface AppContainer {
   readonly logger: StructuredLogger;
   readonly settings: SettingsRepository;
   readonly auth: AuthServicePort;
+  readonly authRateLimiter: AuthRateLimiterPort;
+  readonly deviceAuth: DeviceAuthPort;
   readonly session: SessionServicePort;
   readonly browser: BrowserControlPort;
   readonly encoder: EncoderControlPort;
@@ -102,7 +111,15 @@ export function createAppContainer(
   overrides?: AppContainerOverrides,
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
-  const logger = overrides?.logger ?? new NodeStructuredLogger();
+  const logger: StructuredLogger =
+    overrides?.logger ??
+    (env.structuredLogDir
+      ? new FileTeeStructuredLogger({
+          inner: new NodeStructuredLogger(),
+          dir: env.structuredLogDir,
+          clock,
+        })
+      : new NodeStructuredLogger());
   const dataDir = overrides?.dataDir ?? new NodeDataDirectoryStore(env.dataDir);
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();
@@ -193,14 +210,24 @@ export function createAppContainer(
     },
   };
 
+  const deviceAuth: DeviceAuthPort =
+    overrides?.deviceAuth ??
+    new DeviceAuthStore({
+      clock,
+      store: jsonStore,
+      filePath: path.join(env.dataDir, "device-auth.json"),
+      logger,
+    });
   const auth = new AuthService({
     clock,
     settings,
     passwordHasher,
     tokenStore,
     lockout,
+    deviceAuth,
     shutdownHandler,
   });
+  const authRateLimiter = overrides?.authRateLimiter ?? new AuthRateLimiter({ clock });
 
   let powerRef: PowerControllerPort | undefined;
   let sessionServiceRef: SessionService | undefined;
@@ -217,6 +244,7 @@ export function createAppContainer(
       const service = new SessionService({
         clock,
         auth,
+        deviceAuth,
         settings,
         registry,
         callbacks: {
@@ -293,6 +321,7 @@ export function createAppContainer(
     processExit,
     settings,
     auth,
+    deviceAuth,
     session,
     browser,
     encoder,
@@ -315,6 +344,8 @@ export function createAppContainer(
     logger,
     settings,
     auth,
+    authRateLimiter,
+    deviceAuth,
     session,
     browser,
     encoder,
@@ -331,6 +362,7 @@ export function createAppContainer(
         Promise.resolve().then(() => encoder.stopAll()),
         Promise.resolve().then(() => browser.stop()),
       ]);
+      await logger.close?.();
     },
   };
 }

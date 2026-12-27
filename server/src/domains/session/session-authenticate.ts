@@ -13,52 +13,12 @@ import type {
 } from "./ports.js";
 import type { SessionAuthKernel } from "./session-auth-kernel.js";
 
-// Spec: docs/specs/02-session-multidisplay.md#2.2
-export async function authenticatePrimaryPin(
+function finalizePrimarySession(
   k: SessionAuthKernel,
   transport: SessionTransportPort,
-  pin: string,
-): Promise<SessionAuthOutcome> {
-  let token: string;
-  const currentSettings = k.deps.settings.getCurrent();
-  if (!currentSettings.isSetupCompleted) {
-    const lockoutStatus = k.deps.auth.getLockoutStatus();
-    if (lockoutStatus.isLocked) {
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-        reason: "LOCKED",
-        remainingAttempts: 0,
-      };
-    }
-    if (!isValidPin(pin)) {
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-        reason: "INVALID_PIN",
-        remainingAttempts: lockoutStatus.remainingAttempts,
-      };
-    }
-    const pinHash = await k.deps.auth.hashPin(pin);
-    await k.deps.settings.completeSetup({
-      pinHash,
-      timezone: currentSettings.timezone,
-    });
-    await k.deps.auth.resetLockout();
-    token = k.deps.auth.issueToken("PRIMARY").token;
-  } else {
-    const result = await k.deps.auth.verifyPin(pin, "PRIMARY");
-    if (!result.ok) {
-      return {
-        ok: false,
-        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-        reason: result.reason,
-        remainingAttempts: result.remainingAttempts,
-      };
-    }
-    token = result.token;
-  }
-
+  initialToken: string,
+): SessionAuthOutcome {
+  let token = initialToken;
   // 継続判定はリロード猶予キャンセル前のセッション状態から行う（仕様 02 §2.2）。
   const continuationDecision = evaluateSessionContinuation({
     hasConnectedPrimaryAuthority: k.deps.registry.getPrimaryAuthority() !== null,
@@ -102,7 +62,7 @@ export async function authenticatePrimaryPin(
   let sessionContinued = false;
   const activeToken = k.activePrimaryToken();
   if (continuationDecision === "CONTINUE" && activeToken !== null) {
-    // 発行済みトークンをそのまま新接続へ引き継ぎ、この PIN 認証で新規発行されたトークンは破棄する（仕様 02 §2.2）。
+    // 発行済みトークンをそのまま新接続へ引き継ぎ、この認証で新規発行されたトークンは破棄する（仕様 02 §2.2）。
     k.deps.auth.revokeToken(token);
     token = activeToken;
     sessionContinued = true;
@@ -134,25 +94,62 @@ export async function authenticatePrimaryPin(
   };
 }
 
-// Spec: docs/specs/02-session-multidisplay.md#2.2
-export async function authenticateSecondaryPin(
+function verifyDeviceTrustGate(
   k: SessionAuthKernel,
   transport: SessionTransportPort,
-  pin: string,
-): Promise<SessionAuthOutcome> {
-  const result = await k.deps.auth.verifyPin(pin, "SECONDARY_STREAMING");
-  if (!result.ok) {
+):
+  | { readonly ok: true; readonly deviceId: string }
+  | { readonly ok: false; readonly outcome: SessionAuthOutcome } {
+  if (!k.deps.settings.getCurrent().isSetupCompleted) {
     return {
       ok: false,
-      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
-      reason: result.reason,
-      remainingAttempts: result.remainingAttempts,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "NOT_SETUP",
+        remainingAttempts: null,
+      },
     };
   }
+  if (k.deps.auth.getLockoutStatus().isLocked) {
+    return {
+      ok: false,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "LOCKED",
+        remainingAttempts: 0,
+      },
+    };
+  }
+  const deviceId = transport.deviceId ?? null;
+  const trustToken = transport.trustToken ?? null;
+  if (
+    deviceId === null ||
+    trustToken === null ||
+    k.deps.deviceAuth?.verifyDeviceTrust(deviceId, trustToken) !== true
+  ) {
+    return {
+      ok: false,
+      outcome: {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "DEVICE_NOT_TRUSTED",
+        remainingAttempts: null,
+      },
+    };
+  }
+  return { ok: true, deviceId };
+}
 
+function finalizeSecondarySession(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  token: string,
+): SessionAuthOutcome {
   const authority = k.deps.registry.getPrimaryAuthority();
   if (authority?.role === "ACTING_PRIMARY") {
-    k.deps.auth.revokeToken(result.token);
+    k.deps.auth.revokeToken(token);
     transport.sendBinary(
       encodeServerControlFrame({
         type: "SESSION_CONFLICT",
@@ -171,19 +168,117 @@ export async function authenticateSecondaryPin(
     authority?.role === "PRIMARY" ? "SECONDARY_STREAMING" : "SECONDARY_STANDBY";
   const session: ClientSessionRecord = {
     id: transport.id,
-    token: result.token,
+    token,
     role,
     transport,
     connectedAtMs: k.deps.clock.nowMs(),
   };
   k.deps.registry.register(session);
-  k.setTokenLastRole(result.token, role);
+  k.setTokenLastRole(token, role);
 
   return {
     ok: true,
     session,
     requiresDualEncoderReset: false,
   };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+export async function authenticatePrimaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  const gate = verifyDeviceTrustGate(k, transport);
+  if (!gate.ok) {
+    return gate.outcome;
+  }
+  const token = k.deps.auth.issueToken("PRIMARY", gate.deviceId).token;
+  return finalizePrimarySession(k, transport, token);
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+export async function authenticateSecondaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  const gate = verifyDeviceTrustGate(k, transport);
+  if (!gate.ok) {
+    return gate.outcome;
+  }
+  const token = k.deps.auth.issueToken("SECONDARY_STREAMING", gate.deviceId).token;
+  return finalizeSecondarySession(k, transport, token);
+}
+
+// Spec: docs/specs/02-session-multidisplay.md#2.2
+export async function authenticatePrimaryPin(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  pin: string,
+): Promise<SessionAuthOutcome> {
+  let token: string;
+  const currentSettings = k.deps.settings.getCurrent();
+  if (!currentSettings.isSetupCompleted) {
+    const lockoutStatus = k.deps.auth.getLockoutStatus();
+    if (lockoutStatus.isLocked) {
+      return {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "LOCKED",
+        remainingAttempts: 0,
+      };
+    }
+    if (!isValidPin(pin)) {
+      return {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: "INVALID_PIN",
+        remainingAttempts: lockoutStatus.remainingAttempts,
+      };
+    }
+    const pinHash = await k.deps.auth.hashPin(pin);
+    await k.deps.settings.completeSetup({
+      pinHash,
+      timezone: currentSettings.timezone,
+    });
+    await k.deps.auth.resetLockout();
+    token = k.deps.auth.issueToken("PRIMARY", transport.deviceId ?? null).token;
+  } else {
+    const result = await k.deps.auth.verifyPin(pin, "PRIMARY", transport.deviceId ?? null);
+    if (!result.ok) {
+      return {
+        ok: false,
+        closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+        reason: result.reason,
+        remainingAttempts: result.remainingAttempts,
+      };
+    }
+    token = result.token;
+  }
+
+  return finalizePrimarySession(k, transport, token);
+}
+
+// Spec: docs/specs/02-session-multidisplay.md#2.2
+export async function authenticateSecondaryPin(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  pin: string,
+): Promise<SessionAuthOutcome> {
+  const result = await k.deps.auth.verifyPin(
+    pin,
+    "SECONDARY_STREAMING",
+    transport.deviceId ?? null,
+  );
+  if (!result.ok) {
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+      reason: result.reason,
+      remainingAttempts: result.remainingAttempts,
+    };
+  }
+
+  return finalizeSecondarySession(k, transport, result.token);
 }
 
 // Spec: docs/specs/02-session-multidisplay.md#2.2
