@@ -157,6 +157,12 @@ function createTrackingSubsystems() {
     closeAllWithPolicyViolation: () => {},
     revokeAllSessionsForReauth: () => [],
     revokeSessionsByDeviceId: () => ({ revokedIds: [], primaryLost: false }),
+    authenticatePrimaryDevice: async () => ({
+      ok: false,
+      closeCode: 1008,
+      reason: "DEVICE_NOT_TRUSTED",
+      remainingAttempts: null,
+    }),
     dispose: () => {},
   };
 

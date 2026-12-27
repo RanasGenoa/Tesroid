@@ -91,6 +91,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     this.settingsHandlers = new SettingsHandlers({
       settings: deps.settings,
       auth: deps.auth,
+      deviceAuth: deps.deviceAuth,
       session: deps.session,
       streaming: deps.streaming,
       power: deps.power,

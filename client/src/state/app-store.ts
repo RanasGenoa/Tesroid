@@ -133,6 +133,11 @@ export class AppStore {
     return this.auth.loginPrimaryPin(pin);
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+  loginPrimaryDevice(): Promise<void> {
+    return this.auth.loginPrimaryDevice();
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   loginSecondaryPin(pin: string): Promise<void> {
     return this.auth.loginSecondaryPin(pin);

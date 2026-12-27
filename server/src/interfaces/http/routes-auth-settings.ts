@@ -11,7 +11,13 @@ import {
   createRequireBearerHook,
   createRequirePrimaryAuthorityHook,
 } from "./auth-middleware.js";
-import { createDeviceGateApiHook } from "./device-gate-middleware.js";
+import {
+  appendSetCookieHeader,
+  buildTrustCookieHeader,
+  createDeviceGateApiHook,
+  extractVerifiedCarDeviceId,
+  isRequestPinlessEligible,
+} from "./device-gate-middleware.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -53,8 +59,11 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
 
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
 
-  app.get("/api/status", () => {
-    return container.coordinator.getSystemStatus();
+  app.get("/api/status", (request) => {
+    return {
+      ...container.coordinator.getSystemStatus(),
+      devicePinlessEligible: isRequestPinlessEligible(request, container.deviceAuth),
+    };
   });
 
   app.post("/api/setup", { preHandler: [rateLimitSetup, deviceGate] }, async (request) => {
@@ -83,6 +92,15 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
       const pin = typeof bodyRecord.pin === "string" ? bodyRecord.pin : "";
       const result = await container.auth.verifyPin(pin, role);
       if (result.ok) {
+        if (result.role === "PRIMARY") {
+          const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+          if (deviceId !== null) {
+            const trustToken = await container.deviceAuth.issueDeviceTrust(deviceId);
+            if (trustToken !== null) {
+              appendSetCookieHeader(reply, buildTrustCookieHeader(trustToken));
+            }
+          }
+        }
         return {
           ok: true,
           token: result.token,
@@ -96,6 +114,24 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
         error: PIN_VERIFY_FAILURE_MESSAGES[result.reason],
         remainingAttempts: result.remainingAttempts,
       });
+    },
+  );
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — WS PRIMARY 認証成功後に HttpOnly 記憶 Cookie を発行
+  app.post(
+    "/api/auth/trust",
+    { preHandler: [requirePrimaryAuthority, deviceGate] },
+    async (request, reply) => {
+      const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+      if (deviceId === null) {
+        return { ok: true, issued: false };
+      }
+      const trustToken = await container.deviceAuth.issueDeviceTrust(deviceId);
+      if (trustToken === null) {
+        return { ok: true, issued: false };
+      }
+      appendSetCookieHeader(reply, buildTrustCookieHeader(trustToken));
+      return { ok: true, issued: true };
     },
   );
 

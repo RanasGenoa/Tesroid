@@ -61,6 +61,10 @@ export async function handleWsAuthMessage(
           authPayload.token,
           pipelineRunning,
         );
+        break;
+      case "DEVICE":
+        outcome = await deps.session.authenticatePrimaryDevice(transport);
+        break;
     }
 
     if (!outcome.ok) {

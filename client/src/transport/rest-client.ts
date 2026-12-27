@@ -172,6 +172,15 @@ export class FetchRestApiClient implements RestApiClientPort {
     });
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+  issueDeviceTrust(): Promise<RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>> {
+    return this.request<{ readonly ok: boolean; readonly issued: boolean }>(
+      "POST",
+      "/api/auth/trust",
+      { body: {}, includeAuth: true },
+    );
+  }
+
   private async request<T>(
     method: string,
     path: string,

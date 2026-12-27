@@ -13,6 +13,126 @@ import type {
 } from "./ports.js";
 import type { SessionAuthKernel } from "./session-auth-kernel.js";
 
+function finalizePrimarySession(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+  initialToken: string,
+): SessionAuthOutcome {
+  let token = initialToken;
+  // 継続判定はリロード猶予キャンセル前のセッション状態から行う（仕様 02 §2.2）。
+  const continuationDecision = evaluateSessionContinuation({
+    hasConnectedPrimaryAuthority: k.deps.registry.getPrimaryAuthority() !== null,
+    isReloadGraceActive: k.deps.registry.isReloadGraceActive(),
+    sessionContinuationTokenHeld: k.activePrimaryToken() !== null,
+  });
+
+  k.deps.registry.cancelReloadGrace();
+  const pendingToken = k.pendingGracePrimaryToken();
+  if (pendingToken !== null) {
+    k.revokeAndForgetToken(pendingToken);
+    k.setPendingGracePrimaryToken(null);
+  }
+
+  let displacedSessionId: SessionConnectionId | undefined;
+  let demotedActingPrimaryId: SessionConnectionId | undefined;
+  let requiresDualEncoderReset = false;
+
+  const authority = k.deps.registry.getPrimaryAuthority();
+  if (authority !== null) {
+    if (authority.role === "PRIMARY") {
+      displacedSessionId = authority.id;
+      // Remove from registry before closing so async socket close does not trigger disconnect promotion.
+      k.deps.registry.remove(authority.id);
+      k.revokeAndForgetToken(authority.token);
+      authority.transport.sendBinary(
+        encodeServerControlFrame({
+          type: "SESSION_CONFLICT",
+          reason: "Replaced by new primary login",
+        }),
+      );
+      authority.transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Replaced by new primary login");
+    } else if (authority.role === "ACTING_PRIMARY") {
+      demotedActingPrimaryId = authority.id;
+      requiresDualEncoderReset = true;
+      k.deps.registry.updateRole(authority.id, "SECONDARY_STREAMING");
+      k.setTokenLastRole(authority.token, "SECONDARY_STREAMING");
+    }
+  }
+
+  let sessionContinued = false;
+  const activeToken = k.activePrimaryToken();
+  if (continuationDecision === "CONTINUE" && activeToken !== null) {
+    // 発行済みトークンをそのまま新接続へ引き継ぎ、この認証で新規発行されたトークンは破棄する（仕様 02 §2.2）。
+    k.deps.auth.revokeToken(token);
+    token = activeToken;
+    sessionContinued = true;
+  } else if (activeToken !== null && activeToken !== token) {
+    k.revokeAndForgetToken(activeToken);
+  }
+
+  const session: ClientSessionRecord = {
+    id: transport.id,
+    token,
+    role: "PRIMARY",
+    transport,
+    connectedAtMs: k.deps.clock.nowMs(),
+  };
+  k.deps.registry.register(session);
+  k.setActivePrimaryToken(token);
+  k.setTokenLastRole(token, "PRIMARY");
+  if (!sessionContinued) {
+    k.deps.registry.clearPrimaryFeedback();
+  }
+
+  return {
+    ok: true,
+    session,
+    displacedSessionId,
+    demotedActingPrimaryId,
+    requiresDualEncoderReset,
+    sessionContinued,
+  };
+}
+
+// Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+export async function authenticatePrimaryDevice(
+  k: SessionAuthKernel,
+  transport: SessionTransportPort,
+): Promise<SessionAuthOutcome> {
+  if (!k.deps.settings.getCurrent().isSetupCompleted) {
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+      reason: "NOT_SETUP",
+      remainingAttempts: null,
+    };
+  }
+  if (k.deps.auth.getLockoutStatus().isLocked) {
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+      reason: "LOCKED",
+      remainingAttempts: 0,
+    };
+  }
+  const deviceId = transport.deviceId ?? null;
+  const trustToken = transport.trustToken ?? null;
+  if (
+    deviceId === null ||
+    trustToken === null ||
+    k.deps.deviceAuth?.verifyDeviceTrust(deviceId, trustToken) !== true
+  ) {
+    return {
+      ok: false,
+      closeCode: WS_CLOSE_CODE.POLICY_VIOLATION,
+      reason: "DEVICE_NOT_TRUSTED",
+      remainingAttempts: null,
+    };
+  }
+  const token = k.deps.auth.issueToken("PRIMARY").token;
+  return finalizePrimarySession(k, transport, token);
+}
+
 // Spec: docs/specs/02-session-multidisplay.md#2.2
 export async function authenticatePrimaryPin(
   k: SessionAuthKernel,
@@ -59,79 +179,7 @@ export async function authenticatePrimaryPin(
     token = result.token;
   }
 
-  // 継続判定はリロード猶予キャンセル前のセッション状態から行う（仕様 02 §2.2）。
-  const continuationDecision = evaluateSessionContinuation({
-    hasConnectedPrimaryAuthority: k.deps.registry.getPrimaryAuthority() !== null,
-    isReloadGraceActive: k.deps.registry.isReloadGraceActive(),
-    sessionContinuationTokenHeld: k.activePrimaryToken() !== null,
-  });
-
-  k.deps.registry.cancelReloadGrace();
-  const pendingToken = k.pendingGracePrimaryToken();
-  if (pendingToken !== null) {
-    k.revokeAndForgetToken(pendingToken);
-    k.setPendingGracePrimaryToken(null);
-  }
-
-  let displacedSessionId: SessionConnectionId | undefined;
-  let demotedActingPrimaryId: SessionConnectionId | undefined;
-  let requiresDualEncoderReset = false;
-
-  const authority = k.deps.registry.getPrimaryAuthority();
-  if (authority !== null) {
-    if (authority.role === "PRIMARY") {
-      displacedSessionId = authority.id;
-      // Remove from registry before closing so async socket close does not trigger disconnect promotion.
-      k.deps.registry.remove(authority.id);
-      k.revokeAndForgetToken(authority.token);
-      authority.transport.sendBinary(
-        encodeServerControlFrame({
-          type: "SESSION_CONFLICT",
-          reason: "Replaced by new primary login",
-        }),
-      );
-      authority.transport.close(WS_CLOSE_CODE.SESSION_CONFLICT, "Replaced by new primary login");
-    } else if (authority.role === "ACTING_PRIMARY") {
-      demotedActingPrimaryId = authority.id;
-      requiresDualEncoderReset = true;
-      k.deps.registry.updateRole(authority.id, "SECONDARY_STREAMING");
-      k.setTokenLastRole(authority.token, "SECONDARY_STREAMING");
-    }
-  }
-
-  let sessionContinued = false;
-  const activeToken = k.activePrimaryToken();
-  if (continuationDecision === "CONTINUE" && activeToken !== null) {
-    // 発行済みトークンをそのまま新接続へ引き継ぎ、この PIN 認証で新規発行されたトークンは破棄する（仕様 02 §2.2）。
-    k.deps.auth.revokeToken(token);
-    token = activeToken;
-    sessionContinued = true;
-  } else if (activeToken !== null && activeToken !== token) {
-    k.revokeAndForgetToken(activeToken);
-  }
-
-  const session: ClientSessionRecord = {
-    id: transport.id,
-    token,
-    role: "PRIMARY",
-    transport,
-    connectedAtMs: k.deps.clock.nowMs(),
-  };
-  k.deps.registry.register(session);
-  k.setActivePrimaryToken(token);
-  k.setTokenLastRole(token, "PRIMARY");
-  if (!sessionContinued) {
-    k.deps.registry.clearPrimaryFeedback();
-  }
-
-  return {
-    ok: true,
-    session,
-    displacedSessionId,
-    demotedActingPrimaryId,
-    requiresDualEncoderReset,
-    sessionContinued,
-  };
+  return finalizePrimarySession(k, transport, token);
 }
 
 // Spec: docs/specs/02-session-multidisplay.md#2.2

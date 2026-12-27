@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { normalizeDeviceName, type PublicDeviceRecord } from "@tesroid/shared";
 
 export interface StoredDeviceRecord extends PublicDeviceRecord {
@@ -17,6 +17,16 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+export function generateTrustToken(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+export function matchesSha256Hex(raw: string, expectedHex: string): boolean {
+  const expected = Buffer.from(expectedHex, "hex");
+  const candidate = Buffer.from(sha256Hex(raw), "hex");
+  return expected.byteLength === candidate.byteLength && timingSafeEqual(expected, candidate);
 }
 
 export function generateCookieSecret(): string {

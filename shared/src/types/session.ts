@@ -57,6 +57,7 @@ export interface SystemStatusResponse {
   readonly allowFileUrl?: boolean;
   readonly legacyDataDetected?: boolean;
   readonly legacyPinRequired?: boolean;
+  readonly devicePinlessEligible?: boolean;
 }
 
 export interface SystemResetResponse {

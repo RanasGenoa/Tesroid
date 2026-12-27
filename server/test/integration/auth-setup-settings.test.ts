@@ -168,6 +168,7 @@ function createBoundarySessionFake(): {
       promoteStandbyToStreaming: () => {},
       authenticatePrimaryPin: notUsed,
       authenticateSecondaryPin: notUsed,
+      authenticatePrimaryDevice: notUsed,
       authenticateToken: notUsed,
       handleDisconnect: notUsed,
       getSession: () => null,

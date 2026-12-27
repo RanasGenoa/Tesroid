@@ -613,6 +613,12 @@ export class FakeRestClient implements RestApiClientPort {
     this.calls.push("POST /api/auth/admin-invite");
     return this.adminInviteResult;
   }
+  async issueDeviceTrust(): Promise<
+    RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>
+  > {
+    this.calls.push("POST /api/auth/trust");
+    return { ok: true, status: 200, data: { ok: true, issued: false } };
+  }
 }
 
 export class FakeWsTransport implements WsTransportPort {

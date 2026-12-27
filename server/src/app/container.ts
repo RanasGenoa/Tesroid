@@ -243,6 +243,7 @@ export function createAppContainer(
       const service = new SessionService({
         clock,
         auth,
+        deviceAuth,
         settings,
         registry,
         callbacks: {

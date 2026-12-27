@@ -9,7 +9,7 @@ import {
   WS_CLOSE_CODE,
 } from "@tesroid/shared";
 import type { Clock } from "../../infra/index.js";
-import type { AuthServicePort } from "../auth/ports.js";
+import type { AuthServicePort, DeviceAuthPort } from "../auth/ports.js";
 import type { SettingsRepository } from "../settings/ports.js";
 import type {
   ClientSessionRecord,
@@ -21,6 +21,7 @@ import type {
 } from "./ports.js";
 import type { SessionAuthKernel } from "./session-auth-kernel.js";
 import {
+  authenticatePrimaryDevice,
   authenticatePrimaryPin,
   authenticateSecondaryPin,
   authenticateToken,
@@ -35,6 +36,7 @@ export interface SessionServiceCallbacks {
 export interface SessionServiceDeps {
   readonly clock: Clock;
   readonly auth: AuthServicePort;
+  readonly deviceAuth?: DeviceAuthPort;
   readonly settings: SettingsRepository;
   readonly registry: SessionRegistry;
   readonly callbacks?: SessionServiceCallbacks;
@@ -73,6 +75,10 @@ export class SessionService implements SessionServicePort {
     pin: string,
   ): Promise<SessionAuthOutcome> {
     return authenticatePrimaryPin(this.kernel, transport, pin);
+  }
+
+  authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
+    return authenticatePrimaryDevice(this.kernel, transport);
   }
 
   authenticateSecondaryPin(

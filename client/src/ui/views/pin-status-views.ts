@@ -3,6 +3,7 @@ import type { AppRoute, AppState, AppStore } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
 import { showToast } from "../toast-view.js";
+import { renderStatusScreenCard } from "./status-screen-cards.js";
 
 export class PinAndStatusViews {
   private readonly store: AppStore;
@@ -66,161 +67,11 @@ export class PinAndStatusViews {
 
     switch (state.route) {
       case "CONNECTING":
-        this.container.replaceChildren(
-          el(
-            doc,
-            "section",
-            { className: "screen-card status-card", attrs: { "data-testid": "route-connecting" } },
-            [
-              el(doc, "div", { className: "spinner" }),
-              el(doc, "h2", { text: "接続中..." }),
-              el(doc, "p", { text: "Tesroid サーバーへ接続しています。" }),
-            ],
-          ),
-        );
-        return;
-
       case "CONNECTION_ERROR":
-        this.container.replaceChildren(
-          el(
-            doc,
-            "section",
-            {
-              className: "screen-card status-card",
-              attrs: { "data-testid": "route-connection-error" },
-            },
-            [
-              svgSpan(doc, ICONS.alertLarge),
-              el(doc, "h2", { text: "接続エラー" }),
-              el(doc, "p", {
-                text: "サーバーに接続できません（ロックアウト停止中または起動中の可能性があります）。",
-              }),
-              ...(state.errorBanner !== null
-                ? [el(doc, "div", { className: "error-banner", text: state.errorBanner })]
-                : []),
-              el(doc, "div", { className: "row-actions" }, [
-                touchButton(
-                  doc,
-                  "再試行",
-                  () => {
-                    void this.store.bootstrap();
-                  },
-                  { className: "btn btn--primary", attrs: { "data-action": "retry-bootstrap" } },
-                ),
-              ]),
-            ],
-          ),
-        );
-        return;
-
       case "LOCKED":
-        this.container.replaceChildren(
-          el(
-            doc,
-            "section",
-            { className: "screen-card lockout-card", attrs: { "data-testid": "route-locked" } },
-            [
-              svgSpan(doc, ICONS.alertLarge),
-              el(doc, "h2", { className: "lockout-title", text: "セキュリティロックアウト" }),
-              el(doc, "p", {
-                text: "PIN 認証の連続失敗回数が上限（10 回）に達したため、ブルートフォース攻撃保護のためサーバーが停止しました。",
-              }),
-              el(doc, "div", { className: "lockout-steps" }, [
-                el(doc, "div", {
-                  className: "lockout-steps__heading",
-                  text: "解除手順（管理者向け）",
-                }),
-                el(doc, "ol", {}, [
-                  el(doc, "li", {}, [
-                    "サーバー永続ボリューム内の ",
-                    el(doc, "code", { text: "lockout.json" }),
-                    " を削除してください。",
-                  ]),
-                  el(doc, "li", {}, [
-                    el(doc, "code", { text: "docker compose restart" }),
-                    " 等でコンテナを再起動してください。",
-                  ]),
-                ]),
-              ]),
-              ...(state.errorBanner !== null
-                ? [el(doc, "div", { className: "error-banner", text: state.errorBanner })]
-                : []),
-            ],
-          ),
-        );
-        return;
-
       case "SUPERSEDED_4000":
-        this.container.replaceChildren(
-          el(
-            doc,
-            "section",
-            {
-              className: "screen-card status-card",
-              attrs: { "data-testid": "route-superseded-4000" },
-            },
-            [
-              svgSpan(doc, ICONS.monitor),
-              el(doc, "h2", { text: "接続が引き継がれました" }),
-              el(doc, "p", {
-                text: "新しい接続（別タブまたは再接続）に引き継がれました。自動再接続は停止しています。",
-              }),
-              el(doc, "div", { className: "row-actions" }, [
-                touchButton(
-                  doc,
-                  "再接続する",
-                  () => {
-                    this.store.reconnectFromSuperseded();
-                  },
-                  {
-                    className: "btn btn--primary",
-                    attrs: { "data-action": "reconnect-superseded" },
-                  },
-                ),
-                touchButton(
-                  doc,
-                  "PIN 画面へ戻る",
-                  () => {
-                    this.store.returnToPin();
-                  },
-                  { className: "btn btn--secondary", attrs: { "data-action": "return-to-pin" } },
-                ),
-              ]),
-            ],
-          ),
-        );
-        return;
-
       case "CONFLICT_4009":
-        this.container.replaceChildren(
-          el(
-            doc,
-            "section",
-            {
-              className: "screen-card status-card",
-              attrs: { "data-testid": "route-conflict-4009" },
-            },
-            [
-              svgSpan(doc, ICONS.alertLarge),
-              el(doc, "h2", { text: "セッション競合エラー" }),
-              el(doc, "p", {
-                text:
-                  state.lastCloseReason ??
-                  "他の端末または新しいプライマリセッションが接続されたため、この接続は終了しました。",
-              }),
-              el(doc, "div", { className: "row-actions" }, [
-                touchButton(
-                  doc,
-                  "PIN 画面へ戻る",
-                  () => {
-                    this.store.returnToPin();
-                  },
-                  { className: "btn btn--primary", attrs: { "data-action": "return-to-pin" } },
-                ),
-              ]),
-            ],
-          ),
-        );
+        this.container.replaceChildren(renderStatusScreenCard(doc, state.route, state, this.store));
         return;
 
       case "PIN":
@@ -434,6 +285,22 @@ export class PinAndStatusViews {
       );
     }
     shell.appendChild(actions);
+
+    // Spec: docs/specs/07-ui-hud-settings.md#2.5 (AC-25) — 記憶済み pinless 端末のワンタップ接続
+    if (state.systemStatus?.devicePinlessEligible === true) {
+      shell.appendChild(
+        el(doc, "div", { className: "pin-device-area" }, [
+          touchButton(
+            doc,
+            "PIN なしで接続",
+            () => {
+              void this.store.loginPrimaryDevice();
+            },
+            { className: "pin-device-btn", attrs: { "data-action": "login-device" } },
+          ),
+        ]),
+      );
+    }
 
     this.container?.replaceChildren(shell);
   }

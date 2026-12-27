@@ -15,6 +15,8 @@ import type { AtomicJsonStore, Clock, StructuredLogger } from "../../infra/index
 import {
   type DeviceAuthFile,
   generateCookieSecret,
+  generateTrustToken,
+  matchesSha256Hex,
   parseDeviceAuthFile,
   type StoredDeviceRecord,
   sha256Hex,
@@ -367,6 +369,59 @@ export class DeviceAuthStore {
     await this.persist();
     this.deps.logger.info("device_pairing_lifecycle", { action: "device_revoked" });
     return { revoked: true, kind: existing.kind };
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26)
+  async issueDeviceTrust(deviceId: string): Promise<string | null> {
+    const existing = this.devices.get(deviceId);
+    if (existing === undefined || existing.kind !== "car" || !existing.pinless) {
+      return null;
+    }
+    const token = generateTrustToken();
+    this.devices.set(deviceId, { ...existing, trustTokenSha256: sha256Hex(token) });
+    await this.persist();
+    this.deps.logger.info("device_trust_lifecycle", { action: "issued" });
+    return token;
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — GET /api/status 用の無音判定
+  isDeviceTrustEligible(deviceId: string, rawTrustToken: string | null | undefined): boolean {
+    if (typeof rawTrustToken !== "string" || rawTrustToken.length === 0) {
+      return false;
+    }
+    const existing = this.devices.get(deviceId);
+    if (
+      existing === undefined ||
+      existing.kind !== "car" ||
+      !existing.pinless ||
+      existing.trustTokenSha256 === null
+    ) {
+      return false;
+    }
+    return matchesSha256Hex(rawTrustToken, existing.trustTokenSha256);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26, AC-27)
+  verifyDeviceTrust(deviceId: string, rawTrustToken: string | null | undefined): boolean {
+    const ok = this.isDeviceTrustEligible(deviceId, rawTrustToken);
+    this.deps.logger.info("device_trust_lifecycle", { action: ok ? "verified" : "rejected" });
+    return ok;
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — PIN 変更時の全端末記憶トークン失効
+  async revokeAllDeviceTrust(): Promise<void> {
+    let changed = false;
+    for (const [id, device] of this.devices) {
+      if (device.trustTokenSha256 !== null) {
+        this.devices.set(id, { ...device, trustTokenSha256: null });
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    await this.persist();
+    this.deps.logger.info("device_trust_lifecycle", { action: "revoked_all" });
   }
 
   private countByKind(kind: DeviceKind): number {

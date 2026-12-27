@@ -135,4 +135,5 @@ export interface RestApiClientPort {
   getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;
   setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>>;
   createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>>;
+  issueDeviceTrust(): Promise<RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>>;
 }

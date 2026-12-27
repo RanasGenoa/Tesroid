@@ -77,6 +77,9 @@ export class NullRestClient implements RestApiClientPort {
   createAdminInvite(): Promise<never> {
     return unusedAsync();
   }
+  issueDeviceTrust(): Promise<never> {
+    return unusedAsync();
+  }
 }
 
 export class NullPlaybackController implements PlaybackControllerPort {
