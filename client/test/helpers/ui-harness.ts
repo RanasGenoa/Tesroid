@@ -2,9 +2,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type AdminInviteResponse,
+  type AdminInviteStatusResponse,
   createInitialStreamingState,
   DEFAULT_APP_SETTINGS,
   type DeviceGateStatusResponse,
+  type DeviceOnboardingCompleteRequest,
+  type DeviceOnboardingCompleteResponse,
   encodeServerControlFrame,
   type HealthResponse,
   type MediaFrame,
@@ -459,6 +462,7 @@ export class FakeRestClient implements RestApiClientPort {
     ok: true,
     status: 200,
     data: {
+      inviteId: "test-invite-id",
       invitePath: "/pair/admin/?invite=test-invite",
       inviteUrl: "https://example.test/pair/admin/?invite=test-invite",
       qrSvg:
@@ -466,6 +470,28 @@ export class FakeRestClient implements RestApiClientPort {
       expiresAtMs: 1_000_000,
     },
   };
+  adminInviteStatusResult: RestApiResult<AdminInviteStatusResponse> = {
+    ok: true,
+    status: 200,
+    data: { state: "pending" },
+  };
+  onboardingResult: RestApiResult<DeviceOnboardingCompleteResponse> = {
+    ok: true,
+    status: 200,
+    data: {
+      ok: true,
+      gate: { enabled: true, adminCount: 1, carCount: 1 },
+      device: {
+        id: "test-car-id",
+        kind: "car",
+        name: "車載ブラウザ",
+        pinless: false,
+        createdAtMs: 1_000,
+        lastSeenMs: 1_000,
+      },
+    },
+  };
+  readonly onboardingInputs: DeviceOnboardingCompleteRequest[] = [];
   readonly calls: string[] = [];
   readonly setupInputs: SetupRequestInput[] = [];
   readonly updatePatches: SettingsUpdateInput[] = [];
@@ -612,6 +638,20 @@ export class FakeRestClient implements RestApiClientPort {
   async createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
     this.calls.push("POST /api/auth/admin-invite");
     return this.adminInviteResult;
+  }
+  async getAdminInviteStatus(_inviteId: string): Promise<RestApiResult<AdminInviteStatusResponse>> {
+    this.calls.push("GET /api/auth/admin-invite/:id/status");
+    return this.adminInviteStatusResult;
+  }
+  async completeDeviceOnboarding(
+    input: DeviceOnboardingCompleteRequest,
+  ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
+    this.calls.push("POST /api/auth/device-gate/complete-onboarding");
+    this.onboardingInputs.push(input);
+    if (this.onboardingResult.ok) {
+      this.deviceGateStatus = this.onboardingResult.data.gate;
+    }
+    return this.onboardingResult;
   }
   async issueDeviceTrust(): Promise<
     RestApiResult<{ readonly ok: boolean; readonly issued: boolean }>

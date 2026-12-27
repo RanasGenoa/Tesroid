@@ -2311,3 +2311,32 @@ textarea {
   font-size: 11px;
   color: #cbd5e1;
 }
+
+.device-auth-panel {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(15, 23, 42, 0.88);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.device-auth-step-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fcd34d;
+}
+
+.device-auth-notices {
+  margin: 0;
+  padding-left: 18px;
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

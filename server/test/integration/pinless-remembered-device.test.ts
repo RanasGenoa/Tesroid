@@ -166,12 +166,13 @@ async function setupWithPinlessCar(
   if (!adminRaw) throw new Error("Missing admin cookie");
   const adminCookie = cookiePair(adminRaw);
 
-  await app.inject({
-    method: "PUT",
-    url: "/api/auth/device-gate",
+  const onboard = await app.inject({
+    method: "POST",
+    url: "/api/auth/device-gate/complete-onboarding",
     headers: { authorization: `Bearer ${primaryToken}` },
-    payload: { enabled: true },
+    payload: { pin, deviceName: "Onboarding Car", pinless: false },
   });
+  expect(onboard.statusCode).toBe(200);
 
   const started = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
     id: string;

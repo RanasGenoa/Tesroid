@@ -77,6 +77,12 @@ export class NullRestClient implements RestApiClientPort {
   createAdminInvite(): Promise<never> {
     return unusedAsync();
   }
+  getAdminInviteStatus(): Promise<never> {
+    return unusedAsync();
+  }
+  completeDeviceOnboarding(): Promise<never> {
+    return unusedAsync();
+  }
   issueDeviceTrust(): Promise<never> {
     return unusedAsync();
   }

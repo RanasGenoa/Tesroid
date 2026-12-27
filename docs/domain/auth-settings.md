@@ -20,7 +20,7 @@
 | 保存データ完全リセット | `wipeTesroidDataDirectory` / `FACTORY_RESET_DATA_ENTRIES` | `DATA_DIR` 直下の Tesroid 管理ホワイトリスト 6 項目のみを削除し、コンテナ再起動でオンボードガイドへ戻す操作 | `cleanAll`, `rmDataDir` |
 | 認証ロックアウト | `LockoutManager` / `AuthLockoutStatus` | 連続 10 回の PIN 照合失敗でサービスを強制停止し、`lockout.json` 削除まで起動を拒否する保護機構 | `ban`, `rateLimit` |
 | 認証 IP レート制限 | `AuthRateLimiter` | 認証・セットアップ・リセット・`/ws` 接続試行を同一送信元 IP あたり時間窓（60 秒 20 回）で制限する一時抑制機構（`LockoutManager` とは独立） | `lockout` |
-| 端末承認ゲート | `DeviceApprovalGate` / `DeviceAuthStore` | 承認済み端末 Cookie を持たないアクセスを PIN 検証前に遮断するオプトイン保護機構（既定 OFF） | `deviceLock`, `allowlist` |
+| デバイス認証（端末承認ゲート） | `DeviceApprovalGate` / `DeviceAuthStore` | 承認済み端末 Cookie を持たないアクセスを PIN 検証前に遮断するオプトイン保護機構（既定 OFF） | `deviceLock`, `allowlist` |
 | 承認済み端末 | `DeviceRecord`（`kind: "car" \| "admin"`） | 管理用スマホによる 6 桁確認コード承認または招待で登録された車載・管理端末 | `client`, `trustedUser` |
 | ペアリング申請 | `PairingRequest` / `PairingState` | `/pair/` で発行される 6 桁確認コード申請（TTL 5 分・インメモリ管理）。状態遷移は `transitionPairingState` に集約 | `loginCode`, `otp` |
 | 管理用スマホ招待 | `AdminInvite` | 設定画面でオンデマンド生成される 1 回限り・TTL 10 分の招待（サーバーは SHA-256 ハッシュのみ保持） | `adminLink`, `qrToken` |
@@ -58,7 +58,7 @@
 - 集約ルート: `DeviceAuthStore`（`server/src/domains/auth/device-auth-store.ts`、永続ファイル `/data/device-auth.json`）
 - 内部メンバー: `AtomicJsonStore`, `Clock`, 承認済み端末一覧（`DeviceRecord[]`）、インメモリ `PairingRequest` / `AdminInvite`
 - 不変条件（常に真でなければならない制約）:
-  1. 端末承認ゲートは既定 `enabled: false`（管理用スマホ招待 QR も既定では非表示・オンデマンド生成）。有効な `admin` 端末が 0 台の状態では有効化を拒否する。
+  1. デバイス認証は既定 `enabled: false`（管理用スマホ招待 QR も既定では非表示・オンデマンド生成）。有効な `admin` 端末 1 台以上 **かつ** `car` 端末 1 台以上が登録されるまで有効化を拒否する（初回有効化は `completeOnboarding` で車両登録とゲート ON を原子的に実行）。
   2. ゲート有効時、未承認リクエストは PIN 照合や `lockout.json` 更新へ到達させず HTTP `401` で遮断する。
   3. `cookieSecret` および `trustToken` の平文はログ・ステータス応答へ出力せず、サーバー永続化は `trustTokenSha256` のみとする（招待トークンもハッシュのみインメモリ保持）。
   4. PIN 変更時はメモリ上の全 `trustTokenSha256` を同期クリアした上で永続化し、次回接続時の PIN 省略ログインを即座に失効させる。

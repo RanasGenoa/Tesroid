@@ -1,53 +1,35 @@
-import type { AdminInviteResponse, DeviceGateStatusResponse } from "@tesroid/shared";
 import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
 import type { GeneralTabContext } from "./context.js";
+import {
+  type DeviceSecurityState,
+  renderDeviceAuthPhasePanel,
+  stopInvitePoll,
+} from "./device-security-wizard.js";
 
-export interface DeviceSecurityState {
-  status: DeviceGateStatusResponse | null;
-  loaded: boolean;
-  loading: boolean;
-  invite: AdminInviteResponse | null;
-  error: string | null;
-}
+export type { DeviceSecurityState } from "./device-security-wizard.js";
 
 export function createDeviceSecurityState(): DeviceSecurityState {
   return {
     status: null,
     loaded: false,
     loading: false,
-    invite: null,
+    phase: { kind: "IDLE" },
+    pollTimer: null,
     error: null,
   };
 }
 
 export function resetDeviceSecurityState(sec: DeviceSecurityState): void {
+  stopInvitePoll(sec);
   sec.status = null;
   sec.loaded = false;
   sec.loading = false;
-  sec.invite = null;
+  sec.phase = { kind: "IDLE" };
   sec.error = null;
 }
 
-function buildSafeQrElement(doc: Document, svgMarkup: string): HTMLElement {
-  const wrap = el(doc, "div", {
-    className: "qr-svg-wrap",
-    attrs: { "data-testid": "admin-invite-qr-svg" },
-  });
-  const Parser = globalThis.DOMParser;
-  if (typeof Parser === "function") {
-    const parsed = new Parser().parseFromString(svgMarkup, "image/svg+xml");
-    const svg = parsed.documentElement;
-    if (svg && svg.nodeName.toLowerCase() === "svg") {
-      wrap.appendChild(doc.importNode(svg, true));
-      return wrap;
-    }
-  }
-  wrap.textContent = "QR";
-  return wrap;
-}
-
-// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24 (既定 OFF・オンデマンド QR 招待)
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 / AC-24・AC-26 (既定 OFF・3 ステップ初回ウィザード・オンデマンド QR 招待)
 export function renderDeviceSecuritySection(
   doc: Document,
   ctx: GeneralTabContext,
@@ -71,13 +53,13 @@ export function renderDeviceSecuritySection(
   const gateEnabled = sec.status?.enabled === true;
   const adminCount = sec.status?.adminCount ?? 0;
   const carCount = sec.status?.carCount ?? 0;
-  const canToggle = !ctx.isReadOnly && (gateEnabled || adminCount > 0);
+  const needsOnboarding = adminCount === 0 || carCount === 0;
 
   const children: HTMLElement[] = [
     el(doc, "div", { className: "settings-section__head" }, [
       el(doc, "div", { className: "settings-section__title" }, [
         svgSpan(doc, ICONS.lock),
-        el(doc, "span", { text: "端末承認ゲート（オプション）" }),
+        el(doc, "span", { text: "デバイス認証（オプション）" }),
       ]),
       el(doc, "span", {
         className: "settings-auto-badge",
@@ -87,7 +69,11 @@ export function renderDeviceSecuritySection(
     ]),
     el(doc, "p", {
       className: "form-hint",
-      text: `管理用スマホ: ${adminCount} 台 / 承認済み車載端末: ${carCount} 台。有効化するには先に管理用スマホを 1 台以上登録してください。`,
+      text: `管理用スマホ: ${adminCount} 台 / 承認済み車載端末: ${carCount} 台。固定ドメインの HTTPS 環境向け（管理 URL: /pair/admin/）。`,
+    }),
+    el(doc, "p", {
+      className: "form-hint",
+      text: "初回手順: ① 注意事項確認 → ② スマホ QR 登録 → ③ この車両を PIN で登録して同時 ON（途中離脱しても OFF のまま）。",
     }),
   ];
 
@@ -101,36 +87,49 @@ export function renderDeviceSecuritySection(
     );
   }
 
+  const mainLabel = gateEnabled
+    ? "デバイス認証を OFF"
+    : needsOnboarding
+      ? "デバイス認証をセットアップして ON"
+      : "デバイス認証を ON";
+
   children.push(
     el(doc, "div", { className: "row-actions" }, [
       touchButton(
         doc,
-        gateEnabled ? "承認ゲートを OFF" : "承認ゲートを ON",
+        mainLabel,
         () => {
+          stopInvitePoll(sec, ctx);
           sec.error = null;
-          void ctx.store.setDeviceGateEnabled(!gateEnabled).then((res) => {
-            if (res.ok) {
-              sec.status = res.data;
-            } else {
-              sec.error = res.error;
-            }
-            ctx.rerender();
-          });
+          if (gateEnabled) {
+            void ctx.store.setDeviceGateEnabled(false).then((res) => {
+              if (res.ok) {
+                sec.status = res.data;
+              } else {
+                sec.error = res.error;
+              }
+              ctx.rerender();
+            });
+            return;
+          }
+          sec.phase = needsOnboarding ? { kind: "ONBOARD_NOTICE" } : { kind: "REENABLE_CONFIRM" };
+          ctx.rerender();
         },
         {
           className: gateEnabled ? "btn btn--secondary btn--sm" : "btn btn--primary btn--sm",
-          disabled: !canToggle,
+          disabled: ctx.isReadOnly,
           attrs: { "data-action": "device-gate-toggle" },
         },
       ),
       touchButton(
         doc,
-        "管理用スマホを招待",
+        "管理用スマホを追加招待",
         () => {
+          stopInvitePoll(sec, ctx);
           sec.error = null;
           void ctx.store.createAdminInvite().then((res) => {
             if (res.ok) {
-              sec.invite = res.data;
+              sec.phase = { kind: "EXTRA_INVITE_QR", invite: res.data };
             } else {
               sec.error = res.error;
             }
@@ -146,44 +145,9 @@ export function renderDeviceSecuritySection(
     ]),
   );
 
-  // QR コードは明示操作で招待発行したときだけ描画する（既定非表示）。
-  if (sec.invite !== null) {
-    const invite = sec.invite;
-    const modal = el(
-      doc,
-      "div",
-      {
-        className: "qr-modal-box",
-        attrs: { "data-testid": "admin-invite-qr-modal" },
-      },
-      [
-        el(doc, "p", {
-          className: "form-hint",
-          text: "10 分間・1 回限り有効。管理用スマホのカメラで読み取って登録してください。",
-        }),
-        buildSafeQrElement(doc, invite.qrSvg),
-        el(doc, "div", {
-          className: "qr-invite-url",
-          text: invite.inviteUrl,
-          attrs: { "data-testid": "admin-invite-url" },
-        }),
-        el(doc, "div", { className: "row-actions" }, [
-          touchButton(
-            doc,
-            "閉じる",
-            () => {
-              sec.invite = null;
-              ctx.rerender();
-            },
-            {
-              className: "btn btn--secondary btn--sm",
-              attrs: { "data-action": "admin-invite-close" },
-            },
-          ),
-        ]),
-      ],
-    );
-    children.push(modal);
+  const panel = renderDeviceAuthPhasePanel(doc, ctx, sec);
+  if (panel !== null) {
+    children.push(panel);
   }
 
   return el(

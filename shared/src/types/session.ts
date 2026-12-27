@@ -83,10 +83,27 @@ export interface DeviceGateStatusResponse {
 }
 
 export interface AdminInviteResponse {
+  readonly inviteId: string;
   readonly invitePath: string;
   readonly inviteUrl: string;
   readonly qrSvg: string;
   readonly expiresAtMs: number;
+}
+
+export interface AdminInviteStatusResponse {
+  readonly state: "pending" | "consumed" | "expired" | "unknown";
+}
+
+export interface DeviceOnboardingCompleteRequest {
+  readonly pin: string;
+  readonly deviceName?: string;
+  readonly pinless?: boolean;
+}
+
+export interface DeviceOnboardingCompleteResponse {
+  readonly ok: true;
+  readonly gate: DeviceGateStatusResponse;
+  readonly device: PublicDeviceRecord;
 }
 
 export interface PendingPairingDto {

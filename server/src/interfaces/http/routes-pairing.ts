@@ -1,6 +1,8 @@
 import {
   type AdminInviteResponse,
+  type AdminInviteStatusResponse,
   DEVICE_AUTH_CONSTANTS,
+  type DeviceOnboardingCompleteResponse,
   type PairingRequestHint,
   type PairingStatusResponse,
 } from "@tesroid/shared";
@@ -13,6 +15,11 @@ import {
   createRequireBearerHook,
   createRequirePrimaryAuthorityHook,
 } from "./auth-middleware.js";
+import {
+  appendSetCookieHeader,
+  buildTrustCookieHeader,
+  extractVerifiedCarDeviceId,
+} from "./device-gate-middleware.js";
 import { renderAdminPairingHtml, renderCarPairingHtml } from "./pair-pages.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -101,6 +108,7 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     const inviteUrl = `${resolvePublicOrigin(request)}${invitePath}`;
     const qrSvg = await QRCode.toString(inviteUrl, { type: "svg", margin: 2, width: 220 });
     const response: AdminInviteResponse = {
+      inviteId: invite.id,
       invitePath,
       inviteUrl,
       qrSvg,
@@ -108,6 +116,67 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     };
     return response;
   });
+
+  app.get<{ Params: { id: string } }>(
+    "/api/auth/admin-invite/:id/status",
+    { preHandler: requirePrimary },
+    (request, reply) => {
+      const body: AdminInviteStatusResponse = {
+        state: container.deviceAuth.checkAdminInviteStatus(request.params.id),
+      };
+      return reply.header("cache-control", "no-store").send(body);
+    },
+  );
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-28) — PIN 照合・車載登録・デバイス認証 ON を原子的に実行する。
+  app.post(
+    "/api/auth/device-gate/complete-onboarding",
+    { preHandler: [rateLimitPairing, requirePrimary] },
+    async (request, reply) => {
+      if (container.deviceAuth.getGateStatus().adminCount === 0) {
+        return reply.code(400).send({
+          ok: false,
+          code: "ADMIN_DEVICE_REQUIRED",
+          error: "Register at least one admin smartphone before enabling device authentication.",
+        });
+      }
+      const body = isRecord(request.body) ? request.body : {};
+      const pin = typeof body.pin === "string" ? body.pin : "";
+      const currentSettings = container.settings.getCurrent();
+      const pinCheck = await container.auth.verifyPinAgainstHash(pin, currentSettings.pinHash);
+      if (!pinCheck.ok) {
+        return reply.code(pinCheck.statusCode).send({
+          ok: false,
+          code: pinCheck.reason,
+          error: pinCheck.reason === "INVALID_PIN" ? "Invalid PIN" : "PIN verification failed",
+          remainingAttempts: pinCheck.remainingAttempts,
+        });
+      }
+      const existingCarDeviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+      const done = await container.deviceAuth.completeOnboarding({
+        existingCarDeviceId,
+        name: typeof body.deviceName === "string" ? body.deviceName : undefined,
+        pinless: body.pinless === true,
+      });
+      appendSetCookieHeader(
+        reply,
+        buildSignedCookieHeader(DEVICE_AUTH_CONSTANTS.deviceCookieName, done.deviceCookieValue, {
+          path: "/",
+          maxAgeSec: DEVICE_AUTH_CONSTANTS.cookieMaxAgeSec,
+          secure: true,
+        }),
+      );
+      if (done.trustToken !== null) {
+        appendSetCookieHeader(reply, buildTrustCookieHeader(done.trustToken));
+      }
+      const response: DeviceOnboardingCompleteResponse = {
+        ok: true,
+        gate: done.gate,
+        device: done.device,
+      };
+      return reply.code(200).header("cache-control", "no-store").send(response);
+    },
+  );
 
   // --- Public car pairing UI & API ---
   const sendCarHtml = (

@@ -77,7 +77,22 @@ export interface DeviceAuthPort {
   isGateEnabled(): boolean;
   getGateStatus(): DeviceGateStatusResponse;
   setGateEnabled(enabled: boolean): Promise<DeviceGateStatusResponse>;
-  createAdminInvite(): { readonly token: string; readonly expiresAtMs: number };
+  createAdminInvite(): {
+    readonly id: string;
+    readonly token: string;
+    readonly expiresAtMs: number;
+  };
+  checkAdminInviteStatus(inviteId: string): "pending" | "consumed" | "expired" | "unknown";
+  completeOnboarding(options: {
+    readonly existingCarDeviceId?: string | null;
+    readonly name?: string;
+    readonly pinless?: boolean;
+  }): Promise<{
+    readonly gate: DeviceGateStatusResponse;
+    readonly device: PublicDeviceRecord;
+    readonly deviceCookieValue: string;
+    readonly trustToken: string | null;
+  }>;
   redeemAdminInvite(
     token: string,
     rawName?: string,
