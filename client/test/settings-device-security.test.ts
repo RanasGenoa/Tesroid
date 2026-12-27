@@ -77,26 +77,24 @@ describe("仕様 07 AC-26 デバイス認証の 3 ステップ初回ウィザー
     await flushMicrotasks();
     expect(h.settingsModalRoot.querySelector('[data-testid="device-auth-qr-step"]')).not.toBeNull();
 
-    // Smartphone consumes invite -> poll auto-advances to Step 3
+    // Smartphone consumes invite -> poll auto-advances to Step 3 (confirmation + PIN-less toggle only, no inputs)
     h.rest.adminInviteStatusResult = { ok: true, status: 200, data: { state: "consumed" } };
     h.clock.advanceBy(2_000);
     await flushMicrotasks();
-    expect(
-      h.settingsModalRoot.querySelector('[data-testid="device-auth-pin-step"]'),
-    ).not.toBeNull();
+    const confirmStep = h.settingsModalRoot.querySelector(
+      '[data-testid="device-auth-confirm-step"]',
+    );
+    expect(confirmStep).not.toBeNull();
+    expect(confirmStep?.querySelector("input")).toBeNull();
+    expect(confirmStep?.textContent).toContain("登録が完了しました");
+    expect(confirmStep?.textContent).toContain("PIN 省略");
 
-    // Enter PIN and complete onboarding
-    const pinInput = h.settingsModalRoot.querySelector(
-      '[data-testid="device-onboarding-pin-input"]',
-    ) as unknown as { value: string; dispatchEvent(e: { type: string }): boolean };
-    pinInput.value = "1234";
-    pinInput.dispatchEvent({ type: "input" });
+    h.settingsModalRoot.querySelector('[data-action="device-onboarding-pinless-toggle"]')?.click();
+    await flushMicrotasks();
     h.settingsModalRoot.querySelector('[data-action="device-onboarding-complete"]')?.click();
     await flushMicrotasks();
 
-    expect(h.rest.onboardingInputs).toEqual([
-      { pin: "1234", deviceName: "車載ブラウザ", pinless: false },
-    ]);
+    expect(h.rest.onboardingInputs).toEqual([{ pinless: true }]);
     expect(
       h.settingsModalRoot.querySelector('[data-testid="device-gate-badge"]')?.textContent,
     ).toContain("ON");
@@ -205,7 +203,7 @@ describe("仕様 07 AC-28 初期セットアップ Step 2 / Step 3 キャンセ�
     h.clock.advanceBy(2_000);
     await flushMicrotasks();
     expect(
-      h.settingsModalRoot.querySelector('[data-testid="device-auth-pin-step"]'),
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-confirm-step"]'),
     ).not.toBeNull();
 
     h.settingsModalRoot.querySelector('[data-action="device-onboarding-cancel"]')?.click();
@@ -223,7 +221,7 @@ describe("仕様 07 AC-28 初期セットアップ Step 2 / Step 3 キャンセ�
     h.clock.advanceBy(2_000);
     await flushMicrotasks();
     expect(
-      h.settingsModalRoot.querySelector('[data-testid="device-auth-pin-step"]'),
+      h.settingsModalRoot.querySelector('[data-testid="device-auth-confirm-step"]'),
     ).not.toBeNull();
 
     h.store.closeModal();

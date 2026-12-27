@@ -24,7 +24,8 @@ export function resetDeviceSecurityState(
   sec: DeviceSecurityState,
   onAbortPendingOnboarding?: () => void,
 ): void {
-  const shouldAbort = sec.phase.kind === "ONBOARD_WAIT_QR" || sec.phase.kind === "ONBOARD_CAR_PIN";
+  const shouldAbort =
+    sec.phase.kind === "ONBOARD_WAIT_QR" || sec.phase.kind === "ONBOARD_CAR_CONFIRM";
   stopInvitePoll(sec);
   sec.status = null;
   sec.loaded = false;
@@ -79,7 +80,7 @@ export function renderDeviceSecuritySection(
     }),
     el(doc, "p", {
       className: "form-hint",
-      text: "初回手順: ① 注意事項確認 → ② スマホ QR 登録 → ③ この車両を PIN で登録して同時 ON（OFF にすると全登録端末・Cookie・PIN 省略設定は初期化されます）。",
+      text: "初回手順: ① 注意事項確認 → ② スマホ QR 登録 → ③ この車両を登録して同時 ON（OFF にすると全登録端末・Cookie・PIN 省略設定は初期化されます）。",
     }),
   ];
 

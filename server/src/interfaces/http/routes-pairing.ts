@@ -143,7 +143,7 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
     },
   );
 
-  // Spec: docs/specs/01-auth-security.md#2.5 (AC-28) — PIN 照合・車載登録・デバイス認証 ON を原子的に実行する。
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-28) — 認証済みプライマリ上で車載登録・デバイス認証 ON を原子的に実行する。
   app.post(
     "/api/auth/device-gate/complete-onboarding",
     { preHandler: [rateLimitPairing, requirePrimary] },
@@ -156,17 +156,6 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
         });
       }
       const body = isRecord(request.body) ? request.body : {};
-      const pin = typeof body.pin === "string" ? body.pin : "";
-      const currentSettings = container.settings.getCurrent();
-      const pinCheck = await container.auth.verifyPinAgainstHash(pin, currentSettings.pinHash);
-      if (!pinCheck.ok) {
-        return reply.code(pinCheck.statusCode).send({
-          ok: false,
-          code: pinCheck.reason,
-          error: pinCheck.reason === "INVALID_PIN" ? "Invalid PIN" : "PIN verification failed",
-          remainingAttempts: pinCheck.remainingAttempts,
-        });
-      }
       const existingCarDeviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
       const done = await container.deviceAuth.completeOnboarding({
         existingCarDeviceId,

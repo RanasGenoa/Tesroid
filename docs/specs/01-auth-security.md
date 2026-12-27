@@ -101,7 +101,7 @@
   - `/pair/admin/` から招待を消費すると、署名済み管理 Cookie `tesroid_admin`（`HttpOnly; Secure; SameSite=Strict; Path=/pair/; Max-Age=34560000`）を発行する。
 - **有効化不変条件と初回オンボーディング（`complete-onboarding`）**:
   - デバイス認証の有効化（`enabled: true`）は **管理用スマホ 1 台以上 かつ 承認済み車載端末 1 台以上** が登録されている場合のみ許可し、どちらか欠けている場合は HTTP `400` で拒否する（`ADMIN_DEVICE_REQUIRED` / `CAR_DEVICE_REQUIRED`）。
-  - `POST /api/auth/device-gate/complete-onboarding`（IP レート制限＋プライマリ権威必須）は、管理用スマホ 1 台以上を確認した上で現在 PIN を `verifyPinAgainstHash` で検証し、現在の車載ブラウザの承認登録（既存 `tesroid_device` がある場合は再利用）、`tesroid_device`（および `pinless: true` 時は `tesroid_trust`）の `HttpOnly; Secure; SameSite=Strict` Cookie 発行、および `enabled: true` 永続化を原子的に実行する（誤 PIN 時はゲート OFF のまま失敗回数を加算）。
+  - `POST /api/auth/device-gate/complete-onboarding`（IP レート制限＋プライマリ権威必須）は、既に PIN 認証済みのプライマリセッション上で管理用スマホ 1 台以上を確認した上で、**PIN 再入力なしで** 現在の車載ブラウザの承認登録（既存 `tesroid_device` がある場合は再利用、既定端末名 `車載ブラウザ`、任意で `deviceName` / `pinless`）、`tesroid_device`（および `pinless: true` 時は `tesroid_trust`）の `HttpOnly; Secure; SameSite=Strict` Cookie 発行、および `enabled: true` 永続化を原子的に実行する（端末名はあとから `/pair/admin/` で変更可能）。
 - **ゲート境界（`enabled: true` 時）**:
   - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /` を **`302 /pair/`** へ転送し、`/ws`・`POST /api/auth/verify` を **PIN 照合・`lockout.json` 更新なしで即 HTTP `401`** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。
 - **6 桁確認コード承認フロー**:
@@ -256,10 +256,10 @@
   - **Given** 記憶済み `pinless: true` 端末
   - **When** 管理画面で `pinless: false` へ切り替える／HUD「停止」で明示切断する
   - **Then** `pinless: false` 時は `DEVICE_NOT_TRUSTED` で PIN 必須となり、明示切断時は `#paused=1` により自動ログインが抑止され PIN 画面へ留まる。
-- **AC-28 (初回ガイド付きオンボーディング: スマホ登録検知と PIN 認証による車両登録・同時有効化)**:
+- **AC-28 (初回ガイド付きオンボーディング: スマホ登録検知と PIN 再入力なしの車両登録・同時有効化)**:
   - **Given** デバイス認証 OFF 状態・プライマリ認証済みクライアント
-  - **When** 管理スマホ招待を発行して消費前後の状態 API を確認し、`POST /api/auth/device-gate/complete-onboarding` を誤 PIN・正 PIN の順で呼び出す
-  - **Then** 招待状態は `pending` から `consumed` へ遷移し、誤 PIN 時は HTTP `401`（失敗回数加算・ゲート OFF 維持）となり、正 PIN 時のみ現在ブラウザへ `HttpOnly; Secure; SameSite=Strict` の `tesroid_device`（`pinless: true` 時は `tesroid_trust` も）を発行しつつ原子的に `enabled: true` へ遷移する。
+  - **When** 管理スマホ未登録のまま `POST /api/auth/device-gate/complete-onboarding` を呼び出し、続けて招待発行・消費前後の状態 API を確認した上で `{ pinless: true }`（`pin`・`deviceName` なし）で呼び出す
+  - **Then** 管理スマホ未登録時は HTTP `400`（`ADMIN_DEVICE_REQUIRED`）で拒否され、招待状態は `pending` から `consumed` へ遷移し、消費後の呼び出しでは PIN 再入力なしで既定名 `車載ブラウザ` の承認登録と `HttpOnly; Secure; SameSite=Strict` の `tesroid_device`・`tesroid_trust` 発行、および `enabled: true` への遷移が原子的に完了する。
 - **AC-29 (デバイス認証 OFF 時の全登録端末・Cookie・PIN 省略の完全初期化)**:
   - **Given** 管理用スマホ・承認済み車載端末（`pinless: true`・記憶トークン発行済み）が登録され、デバイス認証が ON のサーバー（および `enabled: false` のまま旧データに記憶トークンが残存する状態）
   - **When** `PUT /api/auth/device-gate { enabled: false }` を実行する、`PUT /pair/api/admin/gate` を呼び出す、あるいは `enabled: false` 状態で `GET /api/status`・`POST /api/auth/trust`・WS `DEVICE` 認証を試行する

@@ -1,8 +1,4 @@
-import {
-  type AdminInviteResponse,
-  type DeviceGateStatusResponse,
-  isValidPin,
-} from "@tesroid/shared";
+import type { AdminInviteResponse, DeviceGateStatusResponse } from "@tesroid/shared";
 import { el, touchButton } from "../../dom.js";
 import type { GeneralTabContext } from "./context.js";
 
@@ -13,9 +9,7 @@ export type DeviceAuthUiPhase =
   | { readonly kind: "ONBOARD_NOTICE" }
   | { readonly kind: "ONBOARD_WAIT_QR"; readonly invite: AdminInviteResponse }
   | {
-      kind: "ONBOARD_CAR_PIN";
-      deviceName: string;
-      pin: string;
+      kind: "ONBOARD_CAR_CONFIRM";
       pinless: boolean;
       submitting: boolean;
     }
@@ -95,9 +89,7 @@ export function startInvitePoll(
             sec.status = { ...sec.status, adminCount: Math.max(1, sec.status.adminCount) };
           }
           sec.phase = {
-            kind: "ONBOARD_CAR_PIN",
-            deviceName: "車載ブラウザ",
-            pin: "",
+            kind: "ONBOARD_CAR_CONFIRM",
             pinless: false,
             submitting: false,
           };
@@ -252,36 +244,7 @@ export function renderDeviceAuthPhasePanel(
         ],
       );
 
-    case "ONBOARD_CAR_PIN": {
-      const nameInput = el(doc, "input", {
-        className: "text-input",
-        attrs: {
-          type: "text",
-          maxlength: "32",
-          placeholder: "例: Model Y 前席",
-          "data-testid": "device-onboarding-name-input",
-        },
-      }) as HTMLInputElement;
-      nameInput.value = phase.deviceName;
-      nameInput.addEventListener("input", () => {
-        phase.deviceName = nameInput.value;
-      });
-
-      const pinInput = el(doc, "input", {
-        className: "text-input",
-        attrs: {
-          type: "password",
-          inputmode: "numeric",
-          maxlength: "8",
-          placeholder: "現在の PIN（4〜8 桁）",
-          "data-testid": "device-onboarding-pin-input",
-        },
-      }) as HTMLInputElement;
-      pinInput.value = phase.pin;
-      pinInput.addEventListener("input", () => {
-        phase.pin = pinInput.value;
-      });
-
+    case "ONBOARD_CAR_CONFIRM": {
       const pinlessBtn = touchButton(
         doc,
         phase.pinless ? "次回から PIN 省略: ON" : "次回から PIN 省略: OFF（既定）",
@@ -300,25 +263,21 @@ export function renderDeviceAuthPhasePanel(
         "div",
         {
           className: "device-auth-panel",
-          attrs: { "data-testid": "device-auth-pin-step" },
+          attrs: { "data-testid": "device-auth-confirm-step" },
         },
         [
           el(doc, "p", {
             className: "device-auth-step-title",
-            text: "Step 3 / 3: 管理用スマホ登録を確認しました。この車両を登録して ON にします",
+            text: "Step 3 / 3: 管理用スマホの登録が完了しました",
           }),
-          el(doc, "div", { className: "form-row" }, [
-            el(doc, "label", { className: "form-label", text: "この車載端末の名前（任意）" }),
-            nameInput,
-          ]),
-          el(doc, "div", { className: "form-row" }, [
-            el(doc, "label", { className: "form-label", text: "現在の PIN コード" }),
-            pinInput,
-          ]),
+          el(doc, "p", {
+            className: "form-hint",
+            text: "管理用スマホの登録を確認しました。このまま下のボタンをタップすると、この車載ブラウザを登録してデバイス認証を ON にします。",
+          }),
           el(doc, "div", { className: "row-actions" }, [pinlessBtn]),
           el(doc, "p", {
             className: "form-hint",
-            text: "PIN を認証してこのブラウザを承認済み端末に登録すると同時に、デバイス認証を ON にします（キャンセルすると OFF のまま）。",
+            text: "PIN 省略を ON にすると、この承認済み車載ブラウザでは次回から PIN 入力なしで自動接続できます（PIN 変更時やスマホ管理画面で OFF に戻すと即失効します）。端末名（既定: 車載ブラウザ）や PIN 省略設定は、あとからスマホ管理画面（/pair/admin/）で変更できます。",
           }),
           el(doc, "div", { className: "row-actions" }, [
             touchButton(
@@ -326,32 +285,21 @@ export function renderDeviceAuthPhasePanel(
               phase.submitting ? "登録中..." : "この車両を登録してデバイス認証を ON にする",
               () => {
                 if (phase.submitting) return;
-                if (!isValidPin(phase.pin)) {
-                  sec.error = "PIN は 4〜8 桁の半角数字で入力してください。";
-                  ctx.rerender();
-                  return;
-                }
                 phase.submitting = true;
                 sec.error = null;
                 ctx.rerender();
-                void ctx.store
-                  .completeDeviceOnboarding({
-                    pin: phase.pin,
-                    deviceName: phase.deviceName,
-                    pinless: phase.pinless,
-                  })
-                  .then((res) => {
-                    if (!res.ok) {
-                      phase.submitting = false;
-                      sec.error = res.error;
-                      ctx.rerender();
-                      return;
-                    }
-                    sec.status = res.data.gate;
-                    sec.error = null;
-                    sec.phase = { kind: "IDLE" };
+                void ctx.store.completeDeviceOnboarding({ pinless: phase.pinless }).then((res) => {
+                  if (!res.ok) {
+                    phase.submitting = false;
+                    sec.error = res.error;
                     ctx.rerender();
-                  });
+                    return;
+                  }
+                  sec.status = res.data.gate;
+                  sec.error = null;
+                  sec.phase = { kind: "IDLE" };
+                  ctx.rerender();
+                });
               },
               {
                 className: "btn btn--primary btn--sm",
