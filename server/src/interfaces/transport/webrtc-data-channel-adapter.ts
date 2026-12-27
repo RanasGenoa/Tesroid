@@ -33,6 +33,7 @@ export interface WebRtcDataChannelAdapterOptions {
   readonly maxChunkPayload?: number;
   readonly deviceId?: string | null;
   readonly trustToken?: string | null;
+  readonly onLocalClose?: (code: WsCloseCode) => void;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-35)
@@ -42,6 +43,7 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
   readonly trustToken: string | null;
   private readonly channel: WebRtcDataChannelLike;
   private readonly maxChunkPayload: number;
+  private readonly onLocalClose?: (code: WsCloseCode) => void;
   private nextMessageId = 0;
   private closeFrameSent = false;
 
@@ -55,6 +57,7 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
     this.deviceId = options?.deviceId ?? null;
     this.trustToken = options?.trustToken ?? null;
     this.maxChunkPayload = options?.maxChunkPayload ?? DC_DEFAULT_MAX_CHUNK_PAYLOAD;
+    this.onLocalClose = options?.onLocalClose;
   }
 
   sendBinary(data: Uint8Array): void {
@@ -63,8 +66,12 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
     }
     const frames = encodeDataChannelFrames(data, this.nextMessageId, this.maxChunkPayload);
     this.nextMessageId = (this.nextMessageId + 1) & 0xffff;
-    for (const frame of frames) {
-      this.channel.send(frame);
+    try {
+      for (const frame of frames) {
+        this.channel.send(frame);
+      }
+    } catch {
+      // 送信途中の SCTP 切断でブロードキャストループを落とさず、後続の onclose で片付ける。
     }
   }
 
@@ -73,9 +80,14 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
   }
 
   close(code: WsCloseCode, reason = ""): void {
+    this.onLocalClose?.(code);
     if (!this.closeFrameSent && this.channel.readyState === "open") {
       this.closeFrameSent = true;
-      this.channel.send(encodeTransportCloseFrame(code, reason));
+      try {
+        this.channel.send(encodeTransportCloseFrame(code, reason));
+      } catch {
+        // クローズ封筒送信失敗時もチャネルクローズへ進める。
+      }
     }
     if (this.channel.readyState === "open" || this.channel.readyState === "connecting") {
       this.channel.close();
@@ -104,13 +116,16 @@ export function attachWebRtcDataChannelToCoordinator(
   options: AttachWebRtcDataChannelOptions,
 ): WebRtcDataChannelAdapter {
   const { connectionId, channel, coordinator, logger } = options;
+  let effectiveCloseCode = 1006;
   const adapter = new WebRtcDataChannelAdapter(connectionId, channel, {
     maxChunkPayload: options.maxChunkPayload,
     deviceId: options.deviceId,
     trustToken: options.trustToken,
+    onLocalClose: (code) => {
+      effectiveCloseCode = code;
+    },
   });
   const reassembler = new DataChannelReassembler();
-  let effectiveCloseCode = 1006;
   let messageChain = Promise.resolve();
 
   const notifyOpen = (): void => {

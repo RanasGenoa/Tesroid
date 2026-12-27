@@ -43,6 +43,23 @@ export async function handleWsAuthMessage(
 
   authInFlight.add(connectionId);
   try {
+    if (
+      deps.deviceAuth?.isGateEnabled() === true &&
+      (transport.deviceId === null ||
+        transport.deviceId === undefined ||
+        deps.deviceAuth.hasApprovedCarDevice?.(transport.deviceId) === false)
+    ) {
+      pendingTransports.delete(connectionId);
+      deps.logger.info("ws_auth_lifecycle", {
+        kind: authPayload.kind,
+        ok: false,
+        reason: "DEVICE_UNAPPROVED",
+        closeCode: WS_CLOSE_CODE.DEVICE_REVOKED,
+      });
+      transport.close(WS_CLOSE_CODE.DEVICE_REVOKED, "Device approval required");
+      return;
+    }
+
     const powerState = deps.power.getStatus().state;
     const pipelineRunning =
       powerState === "ACTIVE" || powerState === "BUFFER_HOLD" || powerState === "STARTING";
@@ -64,6 +81,9 @@ export async function handleWsAuthMessage(
         break;
       case "DEVICE":
         outcome = await deps.session.authenticatePrimaryDevice(transport);
+        break;
+      case "SECONDARY_DEVICE":
+        outcome = await deps.session.authenticateSecondaryDevice(transport);
         break;
     }
 

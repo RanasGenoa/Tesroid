@@ -48,6 +48,7 @@ export class DevicePairingTracker {
     id: string,
     nowMs: number,
     hasDevice: (deviceId: string) => boolean,
+    alreadyHoldsDeviceId?: string | null,
   ): {
     readonly state: "pending" | "approved" | "rejected" | "expired" | "unknown";
     readonly approvedDeviceId?: string;
@@ -62,11 +63,17 @@ export class DevicePairingTracker {
     if (nextState.kind === "PENDING") return { state: "pending" };
     if (nextState.kind === "EXPIRED") return { state: "expired" };
     if (nextState.kind === "REJECTED") return { state: "rejected" };
-    if (!entry.claimed && hasDevice(nextState.deviceId)) {
-      entry.claimed = true;
-      return { state: "approved", approvedDeviceId: nextState.deviceId };
+    if (
+      !hasDevice(nextState.deviceId) ||
+      (!entry.claimed && nowMs - nextState.approvedAtMs >= DEVICE_AUTH_CONSTANTS.pairingCodeTtlMs)
+    ) {
+      return { state: "expired" };
     }
-    return { state: "approved" };
+    entry.claimed = true;
+    if (alreadyHoldsDeviceId === nextState.deviceId) {
+      return { state: "approved" };
+    }
+    return { state: "approved", approvedDeviceId: nextState.deviceId };
   }
 
   approve(id: string, nowMs: number): string | null {
@@ -152,8 +159,9 @@ export class DevicePairingTracker {
         this.pairings.delete(id);
       } else if (
         nextState.kind === "APPROVED" &&
-        entry.claimed &&
-        nowMs - nextState.approvedAtMs > terminalRetentionMs
+        ((entry.claimed && nowMs - nextState.approvedAtMs > terminalRetentionMs) ||
+          (!entry.claimed &&
+            nowMs - nextState.approvedAtMs >= DEVICE_AUTH_CONSTANTS.pairingCodeTtlMs))
       ) {
         this.pairings.delete(id);
       }

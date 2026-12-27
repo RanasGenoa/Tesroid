@@ -16,6 +16,7 @@ import {
   buildTrustCookieHeader,
   createDeviceGateApiHook,
   extractVerifiedCarDeviceId,
+  extractVerifiedPinlessDeviceId,
   isRequestPinlessEligible,
 } from "./device-gate-middleware.js";
 
@@ -59,11 +60,11 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
 
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
 
-  app.get("/api/status", (request) => {
-    return {
+  app.get("/api/status", { preHandler: deviceGate }, (request, reply) => {
+    return reply.header("cache-control", "no-store").send({
       ...container.coordinator.getSystemStatus(),
       devicePinlessEligible: isRequestPinlessEligible(request, container.deviceAuth),
-    };
+    });
   });
 
   app.post("/api/setup", { preHandler: [rateLimitSetup, deviceGate] }, async (request) => {
@@ -89,16 +90,15 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
         role = bodyRecord.role;
       }
 
+      reply.header("cache-control", "no-store");
       const pin = typeof bodyRecord.pin === "string" ? bodyRecord.pin : "";
-      const result = await container.auth.verifyPin(pin, role);
+      const verifiedDeviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+      const result = await container.auth.verifyPin(pin, role, verifiedDeviceId);
       if (result.ok) {
-        if (result.role === "PRIMARY") {
-          const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
-          if (deviceId !== null) {
-            const trustToken = await container.deviceAuth.issueDeviceTrust(deviceId);
-            if (trustToken !== null) {
-              appendSetCookieHeader(reply, buildTrustCookieHeader(trustToken));
-            }
+        if (result.role === "PRIMARY" && verifiedDeviceId !== null) {
+          const trustToken = await container.deviceAuth.issueDeviceTrust(verifiedDeviceId);
+          if (trustToken !== null) {
+            appendSetCookieHeader(reply, buildTrustCookieHeader(trustToken));
           }
         }
         return {
@@ -117,11 +117,49 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     },
   );
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31) — 記憶済み 2 鍵 Cookie から無 PIN で PRIMARY Bearer トークンを発行
+  app.post(
+    "/api/auth/verify-device",
+    { preHandler: [rateLimitAuth, deviceGate] },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      if (!container.settings.getCurrent().isSetupCompleted) {
+        return reply.code(401).send({
+          ok: false,
+          code: "NOT_SETUP",
+          error: PIN_VERIFY_FAILURE_MESSAGES.NOT_SETUP,
+        });
+      }
+      if (container.auth.getLockoutStatus().isLocked) {
+        return reply.code(401).send({
+          ok: false,
+          code: "LOCKED",
+          error: PIN_VERIFY_FAILURE_MESSAGES.LOCKED,
+        });
+      }
+      const deviceId = extractVerifiedPinlessDeviceId(request, container.deviceAuth);
+      if (deviceId === null) {
+        return reply.code(401).send({
+          ok: false,
+          code: "DEVICE_NOT_TRUSTED",
+          error: "Device trust verification failed",
+        });
+      }
+      const issued = container.auth.issueToken("PRIMARY", deviceId);
+      return {
+        ok: true,
+        token: issued.token,
+        role: issued.role,
+      };
+    },
+  );
+
   // Spec: docs/specs/01-auth-security.md#2.5 (AC-26) — WS PRIMARY 認証成功後に HttpOnly 記憶 Cookie を発行
   app.post(
     "/api/auth/trust",
     { preHandler: [requirePrimaryAuthority, deviceGate] },
     async (request, reply) => {
+      reply.header("cache-control", "no-store");
       const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
       if (deviceId === null) {
         return { ok: true, issued: false };
@@ -145,7 +183,7 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
 
   app.post(
     "/api/system/reset-legacy",
-    { preHandler: rateLimitResetLegacy },
+    { preHandler: [rateLimitResetLegacy, deviceGate] },
     async (request, reply) => {
       const body = isRecord(request.body) ? request.body : {};
       const pin = typeof body.pin === "string" ? body.pin : undefined;

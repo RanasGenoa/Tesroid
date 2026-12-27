@@ -52,6 +52,7 @@ export interface PrimaryDisconnectOutcome {
 export interface SessionServicePort extends PowerSessionPort {
   authenticatePrimaryPin(transport: SessionTransportPort, pin: string): Promise<SessionAuthOutcome>;
   authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
+  authenticateSecondaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome>;
   authenticateSecondaryPin(
     transport: SessionTransportPort,
     pin: string,
@@ -80,6 +81,7 @@ export interface SessionServicePort extends PowerSessionPort {
   revokeSessionsByDeviceId(
     deviceId: string,
     reason: string,
+    extraRevokedTokens?: readonly string[],
   ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean };
   dispose(): void;
 }

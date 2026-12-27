@@ -11,6 +11,10 @@ import {
   buildChromeProcessEnv,
   PROHIBITED_CHROME_FLAGS,
 } from "../../server/src/domains/browser/index.js";
+import {
+  renderAdminPairingHtml,
+  renderCarPairingHtml,
+} from "../../server/src/interfaces/http/pair-pages.js";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -123,6 +127,25 @@ describe("Architecture & Specification Invariant Guardrails", () => {
       expect(content, `${filePath} must not bind keydown handlers`).not.toMatch(
         /addEventListener\s*\(\s*["'`]keydown["'`]/,
       );
+    }
+
+    for (const [label, html] of [
+      ["/pair/", renderCarPairingHtml()],
+      ["/pair/admin/", renderAdminPairingHtml()],
+    ] as const) {
+      expect(html, `${label} must not contain <video>`).not.toMatch(/<video\b/i);
+      expect(html, `${label} must not create <video>`).not.toMatch(
+        /createElement\s*\(\s*["'`]video["'`]\s*\)/i,
+      );
+      expect(html, `${label} must not reference localStorage`).not.toMatch(/\blocalStorage\b/);
+      expect(html, `${label} must not hardcode DPR 1.53`).not.toMatch(/\b1\.53\b/);
+      expect(html, `${label} must not call prompt/confirm`).not.toMatch(
+        /(?<![.\w$])(?:prompt|confirm)\s*\(/,
+      );
+      expect(html, `${label} must not bind keydown handlers`).not.toMatch(
+        /addEventListener\s*\(\s*["'`]keydown["'`]/,
+      );
+      expect(html, `${label} must not contain <select>`).not.toMatch(/<select\b/i);
     }
   });
 
@@ -555,6 +578,7 @@ describe("Architecture & Specification Invariant Guardrails", () => {
       res.end();
     });
     upstream.on("upgrade", (_req, socket, head) => {
+      socket.on("error", () => {});
       socket.write(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
       );

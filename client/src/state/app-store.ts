@@ -141,6 +141,11 @@ export class AppStore {
     return this.auth.loginPrimaryDevice();
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+  loginSecondaryDevice(): Promise<void> {
+    return this.auth.loginSecondaryDevice();
+  }
+
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   loginSecondaryPin(pin: string): Promise<void> {
     return this.auth.loginSecondaryPin(pin);
@@ -224,6 +229,11 @@ export class AppStore {
   // Spec: docs/specs/01-auth-security.md#2.1
   openSettingsWithAuthCheck(initialPin = ""): void {
     this.auth.openSettingsWithAuthCheck(initialPin);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31)
+  openSettingsWithDeviceAuth(): Promise<boolean> {
+    return this.auth.openSettingsWithDeviceAuth();
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1

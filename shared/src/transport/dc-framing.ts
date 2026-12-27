@@ -18,8 +18,7 @@ export type DataChannelReassemblyResult =
 
 interface InflightMessage {
   readonly totalChunks: number;
-  readonly chunks: (Uint8Array | undefined)[];
-  receivedCount: number;
+  readonly chunks: Map<number, Uint8Array>;
   receivedBytes: number;
 }
 
@@ -65,7 +64,11 @@ export function encodeDataChannelFrames(
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-33)
 export function encodeTransportCloseFrame(code: WsCloseCode | number, reason = ""): Uint8Array {
   const reasonBytes = textEncoder.encode(reason);
-  const frame = new Uint8Array(DC_HEADER_BYTES + 2 + reasonBytes.byteLength);
+  const frameLen = DC_HEADER_BYTES + 2 + reasonBytes.byteLength;
+  if (frameLen > DC_HEADER_BYTES + DC_DEFAULT_MAX_CHUNK_PAYLOAD) {
+    throw new RangeError("DataChannel close frame exceeds maximum chunk payload");
+  }
+  const frame = new Uint8Array(frameLen);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   view.setUint8(0, DC_FRAME_MAGIC);
   view.setUint8(1, DC_FRAME_FLAG_CLOSE);
@@ -81,7 +84,10 @@ export function encodeTransportCloseFrame(code: WsCloseCode | number, reason = "
 export function decodeTransportCloseFrame(
   frame: Uint8Array,
 ): { readonly code: number; readonly reason: string } | null {
-  if (frame.byteLength < DC_HEADER_BYTES + 2) {
+  if (
+    frame.byteLength < DC_HEADER_BYTES + 2 ||
+    frame.byteLength > DC_HEADER_BYTES + DC_DEFAULT_MAX_CHUNK_PAYLOAD
+  ) {
     return null;
   }
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
@@ -152,8 +158,7 @@ export class DataChannelReassembler {
       }
       entry = {
         totalChunks,
-        chunks: new Array<Uint8Array | undefined>(totalChunks),
-        receivedCount: 0,
+        chunks: new Map<number, Uint8Array>(),
         receivedBytes: 0,
       };
       this.inflight.set(messageId, entry);
@@ -162,23 +167,24 @@ export class DataChannelReassembler {
       return { kind: "invalid", reason: "CONFLICTING_TOTAL_CHUNKS" };
     }
 
-    if (entry.chunks[chunkIndex] === undefined) {
+    if (!entry.chunks.has(chunkIndex)) {
       if (entry.receivedBytes + payload.byteLength > DC_MAX_MESSAGE_BYTES) {
         this.inflight.delete(messageId);
         return { kind: "invalid", reason: "MESSAGE_TOO_LARGE" };
       }
-      entry.chunks[chunkIndex] = payload;
-      entry.receivedCount += 1;
+      // 受信バッファの再利用・上書きや過大 ArrayBuffer 固定を避けるため、結合待ちチャンクのみ複製する。
+      entry.chunks.set(chunkIndex, chunk.slice(DC_HEADER_BYTES));
       entry.receivedBytes += payload.byteLength;
     }
 
-    if (entry.receivedCount < entry.totalChunks) {
+    if (entry.chunks.size < entry.totalChunks) {
       return { kind: "incomplete" };
     }
 
     const assembled = new Uint8Array(entry.receivedBytes);
     let offset = 0;
-    for (const part of entry.chunks) {
+    for (let i = 0; i < entry.totalChunks; i += 1) {
+      const part = entry.chunks.get(i);
       if (part === undefined) {
         this.inflight.delete(messageId);
         return { kind: "invalid", reason: "MISSING_CHUNK" };

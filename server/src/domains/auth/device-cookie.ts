@@ -41,7 +41,7 @@ export function verifyDeviceCookie(
 }
 
 export function parseCookieHeader(header: string | undefined): Readonly<Record<string, string>> {
-  const cookies: Record<string, string> = {};
+  const cookies: Record<string, string> = Object.create(null) as Record<string, string>;
   if (typeof header !== "string" || header.trim().length === 0) {
     return cookies;
   }
@@ -52,7 +52,7 @@ export function parseCookieHeader(header: string | undefined): Readonly<Record<s
     }
     const name = part.slice(0, eqIndex).trim();
     const rawValue = part.slice(eqIndex + 1).trim();
-    if (name.length === 0) {
+    if (name.length === 0 || name in cookies) {
       continue;
     }
     try {

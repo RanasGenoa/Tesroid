@@ -69,6 +69,13 @@ export class FetchRestApiClient implements RestApiClientPort {
     });
   }
 
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31)
+  verifyDevice(): Promise<RestApiResult<PinVerifyApiResponse>> {
+    return this.request<PinVerifyApiResponse>("POST", "/api/auth/verify-device", {
+      body: {},
+    });
+  }
+
   // Spec: docs/specs/01-auth-security.md#2.1
   getSettings(): Promise<RestApiResult<PublicAppSettings>> {
     return this.request<PublicAppSettings>("GET", "/api/settings", { includeAuth: true });

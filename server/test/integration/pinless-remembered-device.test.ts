@@ -194,7 +194,9 @@ async function setupWithPinlessCar(
 async function sendDeviceAuthOverWs(
   port: number,
   cookieHeader: string,
-): Promise<ServerControlMessage> {
+  kind: "DEVICE" | "SECONDARY_DEVICE" = "DEVICE",
+  holdOpenMs = 0,
+): Promise<{ msg: ServerControlMessage; close: () => void }> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
       headers: { cookie: cookieHeader },
@@ -204,7 +206,7 @@ async function sendDeviceAuthOverWs(
       reject(new Error("WS device auth timeout"));
     }, 5_000);
     ws.on("open", () => {
-      ws.send(encodeAuthFrame({ kind: "DEVICE" }));
+      ws.send(encodeAuthFrame({ kind }));
     });
     ws.on("message", (data) => {
       const buf = Buffer.isBuffer(data)
@@ -214,8 +216,12 @@ async function sendDeviceAuthOverWs(
       const msg = decodeServerControlFrame(buf);
       if (msg.type === "AUTH_OK" || msg.type === "AUTH_FAILED") {
         clearTimeout(timer);
-        ws.close();
-        resolve(msg);
+        if (holdOpenMs <= 0) {
+          ws.close();
+          resolve({ msg, close: () => {} });
+        } else {
+          resolve({ msg, close: () => ws.close() });
+        }
       }
     });
     ws.on("error", (err) => {
@@ -288,7 +294,10 @@ describe("仕様 01 AC-26 2 鍵 HttpOnly Cookie による PIN 省略ログイン
       expect(ineligibleStatus.devicePinlessEligible).toBe(false);
 
       // WS DEVICE authentication succeeds without PIN.
-      const okMsg = await sendDeviceAuthOverWs(address.port, `${carCookie}; ${trustCookie}`);
+      const { msg: okMsg } = await sendDeviceAuthOverWs(
+        address.port,
+        `${carCookie}; ${trustCookie}`,
+      );
       expect(okMsg.type).toBe("AUTH_OK");
       if (okMsg.type !== "AUTH_OK") return;
       expect(okMsg.role).toBe("PRIMARY");
@@ -302,7 +311,10 @@ describe("仕様 01 AC-26 2 鍵 HttpOnly Cookie による PIN 省略ログイン
       });
       expect(pinChange.statusCode).toBe(200);
 
-      const failMsg = await sendDeviceAuthOverWs(address.port, `${carCookie}; ${trustCookie}`);
+      const { msg: failMsg } = await sendDeviceAuthOverWs(
+        address.port,
+        `${carCookie}; ${trustCookie}`,
+      );
       expect(failMsg).toEqual({
         type: "AUTH_FAILED",
         reason: "DEVICE_NOT_TRUSTED",
@@ -352,7 +364,10 @@ describe("仕様 01 AC-27 端末別 pinless 切替による PIN 必須化", () =
       });
       expect(disablePinless.statusCode).toBe(200);
 
-      const failMsg = await sendDeviceAuthOverWs(address.port, `${carCookie}; ${trustCookie}`);
+      const { msg: failMsg } = await sendDeviceAuthOverWs(
+        address.port,
+        `${carCookie}; ${trustCookie}`,
+      );
       expect(failMsg).toEqual({
         type: "AUTH_FAILED",
         reason: "DEVICE_NOT_TRUSTED",
@@ -385,7 +400,7 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
     }
 
     try {
-      const { carDeviceId, carCookie } = await setupWithPinlessCar(app, "9876");
+      const { adminCookie, carDeviceId, carCookie } = await setupWithPinlessCar(app, "9876");
       const verifyRes = await app.inject({
         method: "POST",
         url: "/api/auth/verify",
@@ -407,6 +422,20 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
         headers: { authorization: `Bearer ${primaryToken}` },
         payload: { pin: "4321" },
       });
+      // Re-issue a trust token under the new PIN, then disable pinless to emit "revoked".
+      await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        remoteAddress: "203.0.113.42",
+        headers: { cookie: carCookie },
+        payload: { pin: "4321" },
+      });
+      await app.inject({
+        method: "PATCH",
+        url: `/pair/api/admin/devices/${carDeviceId}`,
+        headers: { cookie: adminCookie },
+        payload: { pinless: false },
+      });
 
       const events = logger.entries.filter((e) => e.event === "device_trust_lifecycle");
       expect(events.map((e) => e.fields.action)).toEqual([
@@ -414,6 +443,8 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
         "verified",
         "rejected",
         "revoked_all",
+        "issued",
+        "revoked",
       ]);
       const serialized = JSON.stringify(events);
       expect(serialized).not.toContain("9876");
@@ -422,6 +453,142 @@ describe("仕様 08 AC-12 device_trust_lifecycle の機密・IP 非出力", () =
       expect(serialized).not.toContain(trustSecret);
       expect(serialized).not.toContain(carDeviceId);
       expect(serialized).not.toContain("203.0.113.42");
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-31 POST /api/auth/verify-device による無 PIN トークン発行と未信頼時の非消費フォールバック", () => {
+  it("issues a PRIMARY Bearer token bound to the deviceId for trusted cookies and returns 401 DEVICE_NOT_TRUSTED without consuming attempts otherwise", async () => {
+    const dataDir = await makeTempDir("tesroid-pinless-ac31-");
+    const container = createAppContainer(makeEnv(dataDir), {
+      clock: new FakeClock(),
+      browser: makeFakeBrowser(),
+      encoder: makeFakeEncoder(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const { carCookie } = await setupWithPinlessCar(app, "1234");
+      const verifyRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        headers: { cookie: carCookie },
+        payload: { pin: "1234" },
+      });
+      const trustCookie = cookiePair(
+        findCookieRaw(verifyRes.headers["set-cookie"], "tesroid_trust") ?? "",
+      );
+
+      const untrustedRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify-device",
+        headers: { cookie: carCookie },
+        payload: {},
+      });
+      expect(untrustedRes.statusCode).toBe(401);
+      expect(untrustedRes.headers["cache-control"]).toBe("no-store");
+      expect(untrustedRes.json()).toMatchObject({ ok: false, code: "DEVICE_NOT_TRUSTED" });
+      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(0);
+
+      const okRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify-device",
+        headers: { cookie: `${carCookie}; ${trustCookie}` },
+        payload: {},
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(okRes.headers["cache-control"]).toBe("no-store");
+      const body = okRes.json() as { ok: boolean; token: string; role: string };
+      expect(body.ok).toBe(true);
+      expect(body.role).toBe("PRIMARY");
+
+      const settingsRes = await app.inject({
+        method: "GET",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${body.token}` },
+      });
+      expect(settingsRes.statusCode).toBe(200);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-32 WS SECONDARY_DEVICE による無 PIN セカンダリ接続と未信頼時フォールバック", () => {
+  it("authenticates as SECONDARY_STANDBY when no primary is active, SECONDARY_STREAMING when primary is active, and rejects untrusted cookies without consuming attempts", async () => {
+    const dataDir = await makeTempDir("tesroid-pinless-ac32-");
+    const container = createAppContainer(makeEnv(dataDir), {
+      clock: new FakeClock(),
+      browser: makeFakeBrowser(),
+      encoder: makeFakeEncoder(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Expected numeric server address");
+    }
+
+    try {
+      const { carCookie } = await setupWithPinlessCar(app, "1234");
+      const verifyRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        headers: { cookie: carCookie },
+        payload: { pin: "1234" },
+      });
+      const trustCookie = cookiePair(
+        findCookieRaw(verifyRes.headers["set-cookie"], "tesroid_trust") ?? "",
+      );
+
+      const { msg: untrustedMsg } = await sendDeviceAuthOverWs(
+        address.port,
+        carCookie,
+        "SECONDARY_DEVICE",
+      );
+      expect(untrustedMsg).toEqual({
+        type: "AUTH_FAILED",
+        reason: "DEVICE_NOT_TRUSTED",
+        remainingAttempts: null,
+      });
+      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(0);
+
+      const { msg: standbyMsg } = await sendDeviceAuthOverWs(
+        address.port,
+        `${carCookie}; ${trustCookie}`,
+        "SECONDARY_DEVICE",
+      );
+      expect(standbyMsg.type).toBe("AUTH_OK");
+      if (standbyMsg.type === "AUTH_OK") {
+        expect(standbyMsg.role).toBe("SECONDARY_STANDBY");
+      }
+
+      const primary = await sendDeviceAuthOverWs(
+        address.port,
+        `${carCookie}; ${trustCookie}`,
+        "DEVICE",
+        1_000,
+      );
+      try {
+        expect(primary.msg.type).toBe("AUTH_OK");
+        const { msg: streamingMsg } = await sendDeviceAuthOverWs(
+          address.port,
+          `${carCookie}; ${trustCookie}`,
+          "SECONDARY_DEVICE",
+        );
+        expect(streamingMsg.type).toBe("AUTH_OK");
+        if (streamingMsg.type === "AUTH_OK") {
+          expect(streamingMsg.role).toBe("SECONDARY_STREAMING");
+        }
+      } finally {
+        primary.close();
+      }
     } finally {
       await app.close();
       await container.dispose();

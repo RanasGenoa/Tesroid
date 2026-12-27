@@ -36,8 +36,8 @@ Tesroid は **「外部サービスゼロの 100% セルフホスト（WebSocket
 | :--- | :--- | :--- |
 | **Phase 0（本 PR）** | フル DDD 設計・仕様書・計画合意 | `docs/domain/transport.md`, `docs/plans/010-selectable-webrtc-transport.md`, `docs/specs/03`（§2.7, AC-32〜35）, `docs/specs/09`（AC-08）, `docs/architecture.md` |
 | **Phase 1（初期コミット版）** | 純粋コーデック・FSM・アダプタ境界・インメモリ結合検証 | `shared/src/transport/`（16 KiB 分割/再構成・クローズ封筒・`transitionSignalingState`）, `server/src/infra/env.ts`（`TRANSPORT_MODE` / `WEBRTC_*`）, `server/src/interfaces/transport/webrtc-data-channel-adapter.ts`, `client/src/transport/webrtc-client-adapter.ts`, 単体・結合テスト（既存ドメイン無変更で 256 KiB 映像・`4009`/`1008` 伝搬・バックプレッシャー検証） |
-| **Phase 2（実 WebRTC 疎通）** | 同一オリジン実ブラウザ WebRTC 疎通 | `werift` ベース `WebRtcPeerPort` 実装、クライアント `RTCPeerConnection` アダプタ、同一オリジン HTTPS シグナリング（`/api/webrtc/signal`）、実ブラウザ＋実サーバー E2E 検証・負荷計測 |
-| **Phase 3（外部リレー連携）** | ポート開放不要・自宅 IP 非公開モード（オプトイン） | 外向きシグナリング接続（`WEBRTC_SIGNALING_URL`）、`WEBRTC_ICE_SERVERS`（TURN）、Fastify `app.inject()` RPC 転送、薄い任意アドオンテンプレート（Windows/NAS も環境変数設定のみで利用可能） |
+| **Phase 2（実 WebRTC 疎通）** | 同一オリジン実ブラウザ WebRTC 疎通 | `werift` ベース `WebRtcPeerPort` 実装、クライアント `RTCPeerConnection` アダプタ、同一オリジン HTTPS シグナリング（`/api/webrtc/signal`）、実ブラウザ＋実サーバー E2E 検証・負荷計測（v2.3.0 セキュリティ同等性: `deviceGate`・`AuthRateLimiter`・`POST /api/auth/verify-device`・WS `DEVICE` / `SECONDARY_DEVICE`・`4401 DEVICE_REVOKED` 即時切断を維持） |
+| **Phase 3（外部リレー連携）** | ポート開放不要・自宅 IP 非公開モード（オプトイン） | 外向きシグナリング接続（`WEBRTC_SIGNALING_URL`）、`WEBRTC_ICE_SERVERS`（TURN）、Fastify `app.inject()` RPC 転送、薄い任意アドオンテンプレート（Windows/NAS も環境変数設定のみで利用可能。v2.3.0 の認証・デバイスゲート・レート制限・`4401` 失効を同一経路で維持） |
 
 ---
 

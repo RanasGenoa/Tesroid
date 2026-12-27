@@ -34,6 +34,7 @@ export interface TokenRecord {
   readonly role: SessionRole;
   readonly issuedAtMs: number;
   readonly expiresAtMs: number;
+  readonly deviceId?: string | null;
 }
 
 export type PinCheckResult =
@@ -61,11 +62,14 @@ export interface AuthServicePort {
   verifyPin(
     pin: string,
     role?: Extract<SessionRole, "PRIMARY" | "SECONDARY_STREAMING">,
+    deviceId?: string | null,
   ): Promise<PinVerifyResult>;
   verifyPinAgainstHash(pin: string, expectedHash: string | null): Promise<PinCheckResult>;
   verifyToken(token: string): TokenRecord | null;
-  issueToken(role: SessionRole): TokenRecord;
+  issueToken(role: SessionRole, deviceId?: string | null): TokenRecord;
   revokeToken(token: string): void;
+  revokeTokensByDeviceId?(deviceId: string): readonly string[];
+  bindTokenToDevice?(token: string, deviceId: string): void;
   revokeAllTokens(): void;
   resetLockout(): Promise<void>;
   startTokenSweep(): void;
@@ -102,10 +106,14 @@ export interface DeviceAuthPort {
     readonly code: string;
     readonly expiresAtMs: number;
   };
-  checkPairingStatus(id: string): {
+  checkPairingStatus(
+    id: string,
+    currentCarDeviceId?: string | null,
+  ): {
     readonly state: "pending" | "approved" | "rejected" | "expired" | "unknown";
     readonly cookieValue?: string;
   };
+  hasApprovedCarDevice?(deviceId: string): boolean;
   approvePairing(
     id: string,
     options?: { readonly name?: string; readonly pinless?: boolean },

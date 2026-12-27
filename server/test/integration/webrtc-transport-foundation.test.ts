@@ -286,6 +286,33 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
       expect(closes2).toHaveLength(1);
       expect(closes2[0]).toMatchObject({ code: WS_CLOSE_CODE.POLICY_VIOLATION, terminal: true });
       expect(client2.getStatus()).toBe("TERMINAL_CLOSED");
+
+      // Server-initiated DEVICE_REVOKED (4401) propagates accurately to both client and server close callback.
+      const pair3 = createInMemoryChannelPair();
+      const serverCloseCodes: number[] = [];
+      const adapter3 = attachWebRtcDataChannelToCoordinator({
+        connectionId: "rtc-3",
+        channel: pair3.server,
+        coordinator: {
+          handleWsOpen: (t) => container.coordinator.handleWsOpen(t),
+          handleWsBinaryMessage: (id, d) => container.coordinator.handleWsBinaryMessage(id, d),
+          handleWsClose: (_id, code) => {
+            serverCloseCodes.push(code);
+          },
+        },
+        logger: container.logger,
+      });
+      const closes3: WsCloseEventInfo[] = [];
+      const client3 = new WebRtcClientTransport({ createChannel: () => pair3.client });
+      client3.connect("rtc://local/session-3", {
+        onBinaryMessage: () => {},
+        onClose: (info) => closes3.push(info),
+      });
+      adapter3.close(WS_CLOSE_CODE.DEVICE_REVOKED, "Device revoked");
+      await flushAsync();
+      expect(closes3).toHaveLength(1);
+      expect(closes3[0]).toMatchObject({ code: WS_CLOSE_CODE.DEVICE_REVOKED, terminal: true });
+      expect(serverCloseCodes).toEqual([WS_CLOSE_CODE.DEVICE_REVOKED]);
     } finally {
       await container.dispose();
     }
@@ -316,6 +343,14 @@ describe("仕様 09 AC-08 TRANSPORT_MODE / WEBRTC_* 環境変数の厳密パー�
     expect(brokenJson.transportMode).toBe("ws");
     expect(brokenJson.webrtcSignalingUrl).toBeNull();
     expect(brokenJson.webrtcIceServersJson).toBeNull();
+
+    expect(parseServerEnv({ WEBRTC_ICE_SERVERS: "[123]" }).webrtcIceServersJson).toBeNull();
+    expect(parseServerEnv({ WEBRTC_ICE_SERVERS: "[{}]" }).webrtcIceServersJson).toBeNull();
+    expect(parseServerEnv({ WEBRTC_ICE_SERVERS: '[{"urls":[]}]' }).webrtcIceServersJson).toBeNull();
+    expect(
+      parseServerEnv({ WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","credential":123}]' })
+        .webrtcIceServersJson,
+    ).toBeNull();
 
     const valid = parseServerEnv({
       TRANSPORT_MODE: " BOTH ",

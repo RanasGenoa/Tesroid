@@ -94,10 +94,14 @@ export class WebRtcClientTransport implements WsTransportPort {
     }
     const frames = encodeDataChannelFrames(data, this.nextMessageId, this.maxChunkPayload);
     this.nextMessageId = (this.nextMessageId + 1) & 0xffff;
-    for (const frame of frames) {
-      this.channel.send(frame);
+    try {
+      for (const frame of frames) {
+        this.channel.send(frame);
+      }
+      return true;
+    } catch {
+      return false;
     }
-    return true;
   }
 
   disconnect(code: WsCloseCode = WS_CLOSE_CODE.NORMAL, reason = ""): void {
@@ -215,7 +219,11 @@ export class WebRtcClientTransport implements WsTransportPort {
   private sendCloseAndTeardown(code: number, reason: string): void {
     const channel = this.channel;
     if (channel !== null && channel.readyState === "open") {
-      channel.send(encodeTransportCloseFrame(code, reason));
+      try {
+        channel.send(encodeTransportCloseFrame(code, reason));
+      } catch {
+        // 切断処理中の送信エラーは無視し、直後の teardownChannel で確実に解放する。
+      }
     }
     this.teardownChannel();
   }
