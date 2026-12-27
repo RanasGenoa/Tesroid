@@ -1,0 +1,511 @@
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  type AdminInviteResponse,
+  type AdminPairStateResponse,
+  DEVICE_AUTH_CONSTANTS,
+  FACTORY_RESET_DATA_ENTRIES,
+  WS_CLOSE_CODE,
+} from "@tesroid/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import { createAppContainer } from "../../src/app/container.js";
+import type { SessionTransportPort } from "../../src/domains/session/ports.js";
+import { SERVER_ENV_DEFAULTS, type ServerEnvConfig } from "../../src/infra/env.js";
+import type { ServerLogEvent, ServerLogFields, StructuredLogger } from "../../src/infra/logger.js";
+import { createHttpServer } from "../../src/interfaces/http/server.js";
+import { FakeClock } from "../helpers/fakes.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+class RecordingLogger implements StructuredLogger {
+  readonly entries: Array<{ event: ServerLogEvent; fields: ServerLogFields }> = [];
+
+  info(event: ServerLogEvent, fields: ServerLogFields): void {
+    this.entries.push({ event, fields });
+  }
+}
+
+function makeEnv(dataDir: string, clientDistPath: string): ServerEnvConfig {
+  return {
+    port: SERVER_ENV_DEFAULTS.port,
+    dataDir,
+    display: SERVER_ENV_DEFAULTS.display,
+    locale: SERVER_ENV_DEFAULTS.locale,
+    timezone: SERVER_ENV_DEFAULTS.timezone,
+    encoderMode: "auto",
+    vaapiDevice: null,
+    libvaDriverName: null,
+    telemetryLogDir: path.join(dataDir, "telemetry"),
+    structuredLogDir: null,
+    trustProxy: "false",
+    clientDistPath,
+    bufferHoldExpireMinutes: SERVER_ENV_DEFAULTS.bufferHoldExpireMinutes,
+    playbackBufferSeconds: SERVER_ENV_DEFAULTS.playbackBufferSeconds,
+    playbackBufferMaxBytes: SERVER_ENV_DEFAULTS.playbackBufferMaxBytes,
+    allowFileUrl: false,
+  };
+}
+
+function extractCookiePair(setCookieHeader: string | string[] | undefined): string {
+  const raw = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
+  if (typeof raw !== "string") {
+    throw new Error("Missing Set-Cookie header");
+  }
+  return raw.split(";")[0] ?? "";
+}
+
+async function setupWithPrimaryToken(
+  app: ReturnType<typeof createHttpServer>,
+  pin = "1234",
+): Promise<string> {
+  await app.inject({ method: "POST", url: "/api/setup", payload: { pin } });
+  const verify = await app.inject({ method: "POST", url: "/api/auth/verify", payload: { pin } });
+  return (verify.json() as { token: string }).token;
+}
+
+async function enrollAdminAndEnableGate(
+  app: ReturnType<typeof createHttpServer>,
+  token: string,
+): Promise<{ adminCookie: string; adminSetCookieRaw: string }> {
+  const inviteRes = await app.inject({
+    method: "POST",
+    url: "/api/auth/admin-invite",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(inviteRes.statusCode).toBe(200);
+  const invite = inviteRes.json() as AdminInviteResponse;
+  const inviteToken = new URL(invite.inviteUrl).searchParams.get("invite") ?? "";
+
+  const enrollRes = await app.inject({
+    method: "POST",
+    url: "/pair/api/admin/enroll",
+    payload: { invite: inviteToken, name: "iPhone" },
+  });
+  expect(enrollRes.statusCode).toBe(201);
+  const adminSetCookieRaw = String(enrollRes.headers["set-cookie"]);
+  const adminCookie = extractCookiePair(enrollRes.headers["set-cookie"]);
+
+  const enableRes = await app.inject({
+    method: "PUT",
+    url: "/api/auth/device-gate",
+    headers: { authorization: `Bearer ${token}` },
+    payload: { enabled: true },
+  });
+  expect(enableRes.statusCode).toBe(200);
+  return { adminCookie, adminSetCookieRaw };
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("仕様 01 AC-22 端末承認ゲートの既定 OFF とオンデマンド QR 招待", () => {
+  it("defaults to gate OFF, rejects enabling without an admin device, and makes admin invites single-use with 10-min TTL", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac22-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const logger = new RecordingLogger();
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock,
+      logger,
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const status = await app.inject({
+        method: "GET",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(status.json()).toEqual({ enabled: false, adminCount: 0, carCount: 0 });
+
+      const enableWithoutAdmin = await app.inject({
+        method: "PUT",
+        url: "/api/auth/device-gate",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { enabled: true },
+      });
+      expect(enableWithoutAdmin.statusCode).toBe(400);
+
+      const inviteRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(inviteRes.statusCode).toBe(200);
+      const invite = inviteRes.json() as AdminInviteResponse;
+      expect(invite.qrSvg).toContain("<svg");
+      const inviteToken = new URL(invite.inviteUrl).searchParams.get("invite") ?? "";
+
+      const firstEnroll = await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: inviteToken },
+      });
+      expect(firstEnroll.statusCode).toBe(201);
+
+      const secondEnroll = await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: inviteToken },
+      });
+      expect(secondEnroll.statusCode).toBe(404);
+
+      const expiringInviteRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const expiringToken =
+        new URL((expiringInviteRes.json() as AdminInviteResponse).inviteUrl).searchParams.get(
+          "invite",
+        ) ?? "";
+      clock.advanceByMs(DEVICE_AUTH_CONSTANTS.adminInviteTtlMs);
+      const expiredEnroll = await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        payload: { invite: expiringToken },
+      });
+      expect(expiredEnroll.statusCode).toBe(404);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-23 端末承認ゲート有効時の未承認遮断とロックアウト DoS 防止", () => {
+  it("redirects GET / to /pair/ and rejects unapproved /api/auth/verify and /ws with 401 without incrementing lockout count", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac23-");
+    const distDir = await makeTempDir("tesroid-dist-ac23-");
+    await fs.writeFile(path.join(distDir, "index.html"), "<html><body>OK</body></html>", "utf8");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, distDir), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      await enrollAdminAndEnableGate(app, token);
+
+      const rootRes = await app.inject({ method: "GET", url: "/" });
+      expect(rootRes.statusCode).toBe(302);
+      expect(rootRes.headers.location).toBe("/pair/");
+
+      const healthRes = await app.inject({ method: "GET", url: "/api/health" });
+      expect(healthRes.statusCode).toBe(200);
+
+      for (let i = 0; i < 12; i++) {
+        const authRes = await app.inject({
+          method: "POST",
+          url: "/api/auth/verify",
+          payload: { pin: "9999" },
+        });
+        expect(authRes.statusCode).toBe(401);
+        expect((authRes.json() as { code: string }).code).toBe("DEVICE_UNAPPROVED");
+      }
+      expect(container.auth.getLockoutStatus().consecutiveFailures).toBe(0);
+
+      const wsRes = await app.inject({
+        method: "GET",
+        url: "/ws",
+        headers: { upgrade: "websocket", connection: "Upgrade" },
+      });
+      expect(wsRes.statusCode).toBe(401);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-24 6 桁確認コード発行と管理用スマホ承認", () => {
+  it("issues 6-digit code with browser hints, approves via admin cookie to set HttpOnly Secure SameSite=Strict cookie, and blocks expired codes", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac24-");
+    const distDir = await makeTempDir("tesroid-dist-ac24-");
+    await fs.writeFile(path.join(distDir, "index.html"), "<html><body>APP</body></html>", "utf8");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, distDir), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token);
+
+      const startRes = await app.inject({
+        method: "POST",
+        url: "/pair/api/start",
+        headers: { "user-agent": "Mozilla/5.0 Tesla/2026.12 Chrome/148.0.0.0" },
+      });
+      expect(startRes.statusCode).toBe(201);
+      const started = startRes.json() as { id: string; code: string; expiresAtMs: number };
+      expect(started.code).toMatch(/^\d{6}$/);
+
+      const stateRes = await app.inject({
+        method: "GET",
+        url: "/pair/api/admin/state",
+        headers: { cookie: adminCookie },
+      });
+      expect(stateRes.statusCode).toBe(200);
+      const state = stateRes.json() as AdminPairStateResponse;
+      expect(state.pending).toHaveLength(1);
+      expect(state.pending[0]).toMatchObject({
+        id: started.id,
+        code: started.code,
+        deviceLabel: "Tesla",
+        browserSummary: "Chrome 148",
+      });
+
+      const approveRes = await app.inject({
+        method: "POST",
+        url: `/pair/api/admin/pairings/${started.id}/approve`,
+        headers: { cookie: adminCookie },
+        payload: { name: "Model Y Front" },
+      });
+      expect(approveRes.statusCode).toBe(200);
+
+      const statusRes = await app.inject({
+        method: "GET",
+        url: `/pair/api/status/${started.id}`,
+      });
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.json()).toEqual({ state: "approved" });
+      const rawSetCookie = String(statusRes.headers["set-cookie"]);
+      expect(rawSetCookie).toContain("tesroid_device=");
+      expect(rawSetCookie).toContain("HttpOnly");
+      expect(rawSetCookie).toContain("Secure");
+      expect(rawSetCookie).toContain("SameSite=Strict");
+
+      const carCookie = extractCookiePair(statusRes.headers["set-cookie"]);
+      const appRes = await app.inject({
+        method: "GET",
+        url: "/",
+        headers: { cookie: carCookie },
+      });
+      expect(appRes.statusCode).toBe(200);
+
+      // Expired pairing cannot be approved.
+      const start2 = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+        id: string;
+      };
+      clock.advanceByMs(DEVICE_AUTH_CONSTANTS.pairingCodeTtlMs);
+      const approveExpired = await app.inject({
+        method: "POST",
+        url: `/pair/api/admin/pairings/${start2.id}/approve`,
+        headers: { cookie: adminCookie },
+      });
+      expect(approveExpired.statusCode).toBe(404);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 01 AC-25 端末遠隔解除・Factory Reset 連携・緊急復旧", () => {
+  it("revokes approved device immediately, includes device-auth.json in FACTORY_RESET_DATA_ENTRIES, and resets gate after deleting device-auth.json", async () => {
+    expect(FACTORY_RESET_DATA_ENTRIES).toContain("device-auth.json");
+
+    const dataDir = await makeTempDir("tesroid-gate-ac25-");
+    const distDir = await makeTempDir("tesroid-dist-ac25-");
+    await fs.writeFile(path.join(distDir, "index.html"), "<html><body>APP</body></html>", "utf8");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, distDir), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token);
+
+      const start = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+        id: string;
+      };
+      const approve = await app.inject({
+        method: "POST",
+        url: `/pair/api/admin/pairings/${start.id}/approve`,
+        headers: { cookie: adminCookie },
+        payload: { name: "Car" },
+      });
+      const deviceId = (approve.json() as { device: { id: string } }).device.id;
+      const carCookie = extractCookiePair(
+        (await app.inject({ method: "GET", url: `/pair/api/status/${start.id}` })).headers[
+          "set-cookie"
+        ],
+      );
+
+      expect(
+        (await app.inject({ method: "GET", url: "/", headers: { cookie: carCookie } })).statusCode,
+      ).toBe(200);
+
+      const revokeRes = await app.inject({
+        method: "DELETE",
+        url: `/pair/api/admin/devices/${deviceId}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(revokeRes.statusCode).toBe(200);
+      expect(
+        (await app.inject({ method: "GET", url: "/", headers: { cookie: carCookie } })).statusCode,
+      ).toBe(302);
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+
+    // Emergency recovery: deleting device-auth.json and restarting disables the gate.
+    await fs.rm(path.join(dataDir, "device-auth.json"), { force: true });
+    const recovered = createAppContainer(makeEnv(dataDir, distDir), { clock });
+    await recovered.coordinator.initialize();
+    try {
+      expect(recovered.deviceAuth.isGateEnabled()).toBe(false);
+    } finally {
+      await recovered.dispose();
+    }
+  });
+});
+
+describe("仕様 02 AC-15 複数承認済みディスプレイ共存時の対象 deviceId 限定切断", () => {
+  it("disconnects only the revoked deviceId with WS 4401 while keeping the other display connected", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac15-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), { clock });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    const closedA: Array<{ code: number; reason?: string }> = [];
+    const closedB: Array<{ code: number; reason?: string }> = [];
+
+    try {
+      const token = await setupWithPrimaryToken(app);
+      const { adminCookie } = await enrollAdminAndEnableGate(app, token);
+
+      const pair = async (name: string) => {
+        const s = (await app.inject({ method: "POST", url: "/pair/api/start" })).json() as {
+          id: string;
+        };
+        const a = await app.inject({
+          method: "POST",
+          url: `/pair/api/admin/pairings/${s.id}/approve`,
+          headers: { cookie: adminCookie },
+          payload: { name },
+        });
+        return (a.json() as { device: { id: string } }).device.id;
+      };
+
+      const deviceA = await pair("Front");
+      const deviceB = await pair("Rear");
+
+      const transportA: SessionTransportPort = {
+        id: "ws-a",
+        deviceId: deviceA,
+        sendBinary: () => {},
+        getBufferedAmount: () => 0,
+        close: (code, reason) => closedA.push({ code, reason }),
+      };
+      const transportB: SessionTransportPort = {
+        id: "ws-b",
+        deviceId: deviceB,
+        sendBinary: () => {},
+        getBufferedAmount: () => 0,
+        close: (code, reason) => closedB.push({ code, reason }),
+      };
+
+      expect((await container.session.authenticatePrimaryPin(transportA, "1234")).ok).toBe(true);
+      expect((await container.session.authenticateSecondaryPin(transportB, "1234")).ok).toBe(true);
+
+      const revoked = await container.coordinator.revokeApprovedDevice(deviceB);
+      expect(revoked).toBe(true);
+      expect(closedB).toEqual([{ code: WS_CLOSE_CODE.DEVICE_REVOKED, reason: "Device revoked" }]);
+      expect(closedA).toEqual([]);
+      expect(container.session.getSession("ws-a")).not.toBeNull();
+      expect(container.session.getSession("ws-b")).toBeNull();
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 08 AC-12 セキュリティ系構造化イベントの機密・IP 非出力", () => {
+  it("emits device_pairing_lifecycle events without leaking PIN, cookies, invite tokens, or IP addresses", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac12-");
+    const clock = new FakeClock(Date.parse("2026-12-27T04:00:00.000Z"));
+    const logger = new RecordingLogger();
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock,
+      logger,
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      const token = await setupWithPrimaryToken(app, "5678");
+      const inviteRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        remoteAddress: "198.51.100.55",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const inviteToken =
+        new URL((inviteRes.json() as AdminInviteResponse).inviteUrl).searchParams.get("invite") ??
+        "";
+      await app.inject({
+        method: "POST",
+        url: "/pair/api/admin/enroll",
+        remoteAddress: "198.51.100.55",
+        payload: { invite: inviteToken },
+      });
+
+      const events = logger.entries.filter((e) => e.event === "device_pairing_lifecycle");
+      expect(events.map((e) => e.fields.action)).toEqual(["invite_created", "invite_consumed"]);
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toContain("5678");
+      expect(serialized).not.toContain(token);
+      expect(serialized).not.toContain(inviteToken);
+      expect(serialized).not.toContain("198.51.100.55");
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});
+
+describe("仕様 07 AC-25 /pair/・/pair/admin/ のタッチ専用・localStorage 不使用", () => {
+  it("serves touch-only /pair/ and /pair/admin/ HTML with zero <video>, localStorage, prompt/confirm, or keydown handlers", async () => {
+    const dataDir = await makeTempDir("tesroid-gate-ac25-ui-");
+    const container = createAppContainer(makeEnv(dataDir, path.join(dataDir, "dist")), {
+      clock: new FakeClock(),
+    });
+    await container.coordinator.initialize();
+    const app = createHttpServer(container);
+
+    try {
+      for (const url of ["/pair/", "/pair/admin/"]) {
+        const res = await app.inject({ method: "GET", url });
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["cache-control"]).toBe("no-store");
+        expect(res.body).not.toMatch(/<video\b/i);
+        expect(res.body).not.toMatch(/\blocalStorage\b/);
+        expect(res.body).not.toMatch(/\b(?:prompt|confirm)\s*\(/);
+        expect(res.body).not.toMatch(/\bkeydown\b/i);
+      }
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});

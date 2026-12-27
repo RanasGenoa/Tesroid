@@ -1,5 +1,7 @@
 export * from "./auth-service.js";
 export * from "./crypto.js";
+export * from "./device-auth-store.js";
+export * from "./device-cookie.js";
 export * from "./errors.js";
 export * from "./lockout-store.js";
 export * from "./ports.js";

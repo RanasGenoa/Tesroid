@@ -292,6 +292,37 @@ export class SessionService implements SessionServicePort {
     return revokedIds;
   }
 
+  // Spec: docs/specs/02-session-multidisplay.md#2.4 / AC-15 (複数承認済みディスプレイ共存時の対象 deviceId 限定切断)
+  revokeSessionsByDeviceId(
+    deviceId: string,
+    reason: string,
+  ): { readonly revokedIds: readonly SessionConnectionId[]; readonly primaryLost: boolean } {
+    const hadPrimary = this.hasActivePrimaryOrActing();
+    const sessions = this.deps.registry.getAll();
+    const revokedIds: SessionConnectionId[] = [];
+    for (const session of sessions) {
+      if (session.transport.deviceId !== deviceId) {
+        continue;
+      }
+      this.deps.registry.remove(session.id);
+      if (this.activePrimaryToken === session.token) {
+        this.activePrimaryToken = null;
+      }
+      if (this.pendingGracePrimaryToken === session.token) {
+        this.pendingGracePrimaryToken = null;
+      }
+      this.revokeAndForgetToken(session.token);
+      revokedIds.push(session.id);
+      session.transport.close(WS_CLOSE_CODE.DEVICE_REVOKED, reason);
+    }
+    const primaryLost = hadPrimary && !this.hasActivePrimaryOrActing();
+    if (primaryLost) {
+      this.deps.registry.cancelReloadGrace();
+      this.deps.registry.clearPrimaryFeedback();
+    }
+    return { revokedIds, primaryLost };
+  }
+
   // Spec: docs/specs/10-power-lifecycle.md#2.3
   hasActivePrimaryOrActing(): boolean {
     return this.deps.registry.getPrimaryAuthority() !== null;

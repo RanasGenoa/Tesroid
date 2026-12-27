@@ -1,5 +1,7 @@
 import type {
+  AdminInviteResponse,
   ClientMetricsSample,
+  DeviceGateStatusResponse,
   HealthResponse,
   MetricsSummary,
   PowerActionResult,
@@ -130,4 +132,7 @@ export interface RestApiClientPort {
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>>;
   resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>>;
   factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>>;
+  getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;
+  setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>>;
+  createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>>;
 }

@@ -68,6 +68,15 @@ export class NullRestClient implements RestApiClientPort {
   factoryReset(): Promise<never> {
     return unusedAsync();
   }
+  getDeviceGateStatus(): Promise<never> {
+    return unusedAsync();
+  }
+  setDeviceGateEnabled(): Promise<never> {
+    return unusedAsync();
+  }
+  createAdminInvite(): Promise<never> {
+    return unusedAsync();
+  }
 }
 
 export class NullPlaybackController implements PlaybackControllerPort {

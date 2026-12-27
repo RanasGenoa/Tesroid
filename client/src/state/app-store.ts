@@ -1,5 +1,7 @@
 import type {
+  AdminInviteResponse,
   ClientControlMessage,
+  DeviceGateStatusResponse,
   PublicAppSettings,
   ResizeFrame,
   SettingsUpdateInput,
@@ -7,7 +9,7 @@ import type {
   SpecialKey,
   TouchFrame,
 } from "@tesroid/shared";
-import { type ClientClock, createBrowserClock } from "../transport/ports.js";
+import { type ClientClock, createBrowserClock, type RestApiResult } from "../transport/ports.js";
 import {
   type ActiveModalState,
   type AppAction,
@@ -287,6 +289,21 @@ export class AppStore {
   // Spec: docs/specs/03-streaming-transport.md#2.1
   sendResizeFrame(frame: ResizeFrame): void {
     this.ws.sendResizeFrame(frame);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.deps.rest.getDeviceGateStatus();
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  setDeviceGateEnabled(enabled: boolean): Promise<RestApiResult<DeviceGateStatusResponse>> {
+    return this.deps.rest.setDeviceGateEnabled(enabled);
+  }
+
+  // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.4 (AC-24)
+  createAdminInvite(): Promise<RestApiResult<AdminInviteResponse>> {
+    return this.deps.rest.createAdminInvite();
   }
 
   // Spec: docs/architecture.md#3.3

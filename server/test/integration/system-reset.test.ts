@@ -156,6 +156,7 @@ function createTrackingSubsystems() {
     }),
     closeAllWithPolicyViolation: () => {},
     revokeAllSessionsForReauth: () => [],
+    revokeSessionsByDeviceId: () => ({ revokedIds: [], primaryLost: false }),
     dispose: () => {},
   };
 

@@ -5,6 +5,10 @@ import { type RawData, WebSocket } from "ws";
 import type { AppContainer } from "../../app/index.js";
 import type { SessionConnectionId, SessionTransportPort } from "../../domains/session/ports.js";
 import { createAuthRateLimitHook } from "../http/auth-middleware.js";
+import {
+  createDeviceGateApiHook,
+  extractVerifiedCarDeviceId,
+} from "../http/device-gate-middleware.js";
 
 function toUint8Array(data: RawData): Uint8Array {
   if (data instanceof Uint8Array) {
@@ -19,12 +23,14 @@ function toUint8Array(data: RawData): Uint8Array {
 
 export class WsTransportAdapter implements SessionTransportPort {
   readonly id: SessionConnectionId;
+  readonly deviceId: string | null;
   private readonly socket: WebSocket;
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
-  constructor(id: SessionConnectionId, socket: WebSocket) {
+  constructor(id: SessionConnectionId, socket: WebSocket, deviceId: string | null = null) {
     this.id = id;
     this.socket = socket;
+    this.deviceId = deviceId;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
@@ -59,46 +65,52 @@ export function registerWebSocketGateway(app: FastifyInstance, container: AppCon
     logger: container.logger,
     surface: "ws_upgrade",
   });
+  const wsDeviceGate = createDeviceGateApiHook(container.deviceAuth);
 
   void app.register(fastifyWebsocket);
   void app.register(async (wsApp) => {
-    wsApp.get("/ws", { websocket: true, preHandler: wsRateLimit }, (socket, request) => {
-      request.raw.socket?.setNoDelay?.(true);
-      const connectionId = `ws-${nextConnectionSeq++}`;
-      const transport = new WsTransportAdapter(connectionId, socket);
-      container.coordinator.handleWsOpen(transport);
+    wsApp.get(
+      "/ws",
+      { websocket: true, preHandler: [wsRateLimit, wsDeviceGate] },
+      (socket, request) => {
+        request.raw.socket?.setNoDelay?.(true);
+        const connectionId = `ws-${nextConnectionSeq++}`;
+        const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
+        const transport = new WsTransportAdapter(connectionId, socket, deviceId);
+        container.coordinator.handleWsOpen(transport);
 
-      let messageChain = Promise.resolve();
-      socket.on("message", (raw) => {
-        const payload = toUint8Array(raw);
-        messageChain = messageChain
-          .then(() => container.coordinator.handleWsBinaryMessage(connectionId, payload))
-          .catch((error: unknown) => {
-            // 単一メッセージの例外で後続受信や close 時のセッション解放チェーンを停止させない。
-            container.logger.info("ws_handler_error", {
-              phase: "message",
-              message: error instanceof Error ? error.message : String(error),
+        let messageChain = Promise.resolve();
+        socket.on("message", (raw) => {
+          const payload = toUint8Array(raw);
+          messageChain = messageChain
+            .then(() => container.coordinator.handleWsBinaryMessage(connectionId, payload))
+            .catch((error: unknown) => {
+              // 単一メッセージの例外で後続受信や close 時のセッション解放チェーンを停止させない。
+              container.logger.info("ws_handler_error", {
+                phase: "message",
+                message: error instanceof Error ? error.message : String(error),
+              });
             });
-          });
-      });
+        });
 
-      socket.on("close", (code) => {
-        messageChain = messageChain
-          .then(() => {
-            container.coordinator.handleWsClose(connectionId, code);
-          })
-          .catch((error: unknown) => {
-            container.logger.info("ws_handler_error", {
-              phase: "close",
-              closeCode: code,
-              message: error instanceof Error ? error.message : String(error),
+        socket.on("close", (code) => {
+          messageChain = messageChain
+            .then(() => {
+              container.coordinator.handleWsClose(connectionId, code);
+            })
+            .catch((error: unknown) => {
+              container.logger.info("ws_handler_error", {
+                phase: "close",
+                closeCode: code,
+                message: error instanceof Error ? error.message : String(error),
+              });
             });
-          });
-      });
+        });
 
-      socket.on("error", () => {
-        // Transport errors are cleaned up on the subsequent close event.
-      });
-    });
+        socket.on("error", () => {
+          // Transport errors are cleaned up on the subsequent close event.
+        });
+      },
+    );
   });
 }
