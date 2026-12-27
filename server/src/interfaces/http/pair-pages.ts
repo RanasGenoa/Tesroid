@@ -219,7 +219,7 @@ export function renderAdminPairingHtml(): string {
           }).then(function (r) {
             if (!r.ok) { showBanner("承認に失敗しました。", false); return; }
             showBanner("端末を承認しました。", true);
-            loadState();
+            loadState(false);
           });
         });
         var rejectBtn = el("button", "btn btn-secondary btn-sm", "拒否");
@@ -228,7 +228,7 @@ export function renderAdminPairingHtml(): string {
           fetch("/pair/api/admin/pairings/" + encodeURIComponent(item.id) + "/reject", {
             method: "POST",
             credentials: "same-origin",
-          }).then(function () { loadState(); });
+          }).then(function () { loadState(false); });
         });
         row.appendChild(approveBtn);
         row.appendChild(rejectBtn);
@@ -267,7 +267,7 @@ export function renderAdminPairingHtml(): string {
           }).then(function (r) {
             if (!r.ok) { showBanner("名前の更新に失敗しました。", false); return; }
             showBanner("名前を更新しました。", true);
-            loadState();
+            loadState(false);
           });
         });
         row.appendChild(nameInput);
@@ -282,7 +282,7 @@ export function renderAdminPairingHtml(): string {
               credentials: "same-origin",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ pinless: !dev.pinless }),
-            }).then(function () { loadState(); });
+            }).then(function () { loadState(false); });
           });
           row.appendChild(pinlessBtn);
         }
@@ -294,7 +294,10 @@ export function renderAdminPairingHtml(): string {
           if (revokeArmedId !== dev.id) {
             revokeArmedId = dev.id;
             if (revokeTimer !== null) clearTimeout(revokeTimer);
-            revokeTimer = setTimeout(function () { revokeArmedId = null; loadState(); }, 5000);
+            revokeTimer = setTimeout(function () {
+              revokeArmedId = null;
+              if (!isEditingInput()) loadState(false);
+            }, 5000);
             revokeBtn.textContent = "もう一度押して解除";
             return;
           }
@@ -305,7 +308,7 @@ export function renderAdminPairingHtml(): string {
           }).then(function (r) {
             if (!r.ok) { showBanner("解除できませんでした（ゲート有効中の最後の管理端末は解除不可）。", false); return; }
             showBanner("端末を解除しました。", true);
-            loadState();
+            loadState(false);
           });
         });
         row.appendChild(revokeBtn);
@@ -314,7 +317,14 @@ export function renderAdminPairingHtml(): string {
       });
     }
 
-    function loadState() {
+    function isEditingInput() {
+      var active = document.activeElement;
+      if (!active || active.tagName !== "INPUT") return false;
+      return pendingEl.contains(active) || deviceEl.contains(active);
+    }
+
+    function loadState(skipIfEditing) {
+      if (skipIfEditing && isEditingInput()) return;
       fetch("/pair/api/admin/state", { credentials: "same-origin" })
         .then(function (r) {
           if (r.status === 401) {
@@ -329,6 +339,7 @@ export function renderAdminPairingHtml(): string {
         })
         .then(function (data) {
           if (!data) return;
+          if (skipIfEditing && isEditingInput()) return;
           gateBox.hidden = false;
           gateEnabled = Boolean(data.enabled);
           gateBadge.textContent = gateEnabled ? "ON（有効）" : "OFF（無効）";
@@ -350,11 +361,11 @@ export function renderAdminPairingHtml(): string {
         body: JSON.stringify({ enabled: !gateEnabled }),
       }).then(function (r) {
         if (!r.ok) { showBanner("ゲートの切替に失敗しました。", false); return; }
-        loadState();
+        loadState(false);
       });
     });
 
-    refreshBtn.addEventListener("click", loadState);
+    refreshBtn.addEventListener("click", function () { loadState(false); });
 
     var params = new URLSearchParams(location.search);
     var invite = params.get("invite");
@@ -368,14 +379,14 @@ export function renderAdminPairingHtml(): string {
       }).then(function (r) {
         if (r.ok) showBanner("このスマホを管理端末として登録しました。", true);
         else showBanner("招待コードが無効または期限切れです。", false);
-        loadState();
+        loadState(false);
       }).catch(function () {
         showBanner("登録処理に失敗しました。", false);
       });
     } else {
-      loadState();
+      loadState(false);
     }
-    setInterval(loadState, 5000);
+    setInterval(function () { loadState(true); }, 5000);
   })();
   </script>
 </body>

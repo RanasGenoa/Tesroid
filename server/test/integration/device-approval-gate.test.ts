@@ -502,6 +502,9 @@ describe("仕様 07 AC-25 /pair/・/pair/admin/ のタッチ専用・localStorag
         expect(res.body).not.toMatch(/\blocalStorage\b/);
         expect(res.body).not.toMatch(/\b(?:prompt|confirm)\s*\(/);
         expect(res.body).not.toMatch(/\bkeydown\b/i);
+        if (url === "/pair/admin/") {
+          expect(res.body).toContain("document.activeElement");
+        }
       }
     } finally {
       await app.close();
