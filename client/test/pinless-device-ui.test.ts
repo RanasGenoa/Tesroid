@@ -209,10 +209,15 @@ describe("仕様 07 AC-30 PIN 省略端末のログイン画面統合 UI・テ�
     await h2.store.bootstrap();
     h2.statusRoot.querySelector('[data-action="toggle-pin-menu"]')?.click();
     h2.statusRoot.querySelector('[data-action="open-settings-from-pin"]')?.click();
+    expect(h2.statusRoot.querySelector(".pin-menu-backdrop")).toBeNull();
+    expect(h2.statusRoot.querySelector('[data-testid="pin-menu-popover"]')).toBeNull();
     await Promise.resolve();
     await Promise.resolve();
     expect(h2.rest.calls).toContain("POST /api/auth/verify-device");
     expect(h2.store.getState().activeModal.kind).toBe("settings");
+    h2.store.closeModal();
+    expect(h2.statusRoot.querySelector(".pin-menu-backdrop")).toBeNull();
+    expect(h2.statusRoot.querySelector('[data-testid="pin-menu-popover"]')).toBeNull();
 
     // Rear standby menu item sends SECONDARY_DEVICE without PIN.
     installFakeLocation("#paused=1");
