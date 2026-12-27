@@ -55,7 +55,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 - **スマホのテザリングや毎回の接続操作から解放されたい方**
   - 乗車するたびにスマホを操作して画面を飛ばすのではなく、車載ディスプレイ単体・プレミアムコネクティビティ回線だけでサッと完結させたい方。
 - **ある程度のネットワーク / サーバー知識があり、自分で試してみたい方**
-  - 自宅の Linux マシン、ミニ PC、NAS、または Windows PC（Docker Desktop）などで Docker を動かしたり、Cloudflare Tunnel やリバースプロキシを使って自宅環境を HTTPS 公開したりする作業を試せる方（初心者向けの [かんたん導入ガイド](docs/QUICKSTART.md) も用意しています）。
+  - 自宅の Linux マシン、ミニ PC、NAS、または Windows PC（Docker Desktop）などで Docker を動かしたり、リバースプロキシ（Caddy / Nginx）や VPS を使って自宅環境を HTTPS 公開したりする作業を試せる方（初心者向けの [かんたん導入ガイド](docs/QUICKSTART.md) も用意しています）。
 
 ### MCU2（Intel Atom 搭載車）でのデバッグ・最適化仲間を募集中
 
@@ -190,25 +190,25 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 ## クイックスタート (Docker Compose)
 
-公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）と **Cloudflare Tunnel（`TUNNEL_TOKEN`）** を使うことで、**ビルド不要・ポート開放不要・SSL 証明書の手動取得なし** で最短構築できます（初回起動時にコンテナが Google Chrome を自動取得します）。
+公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）を使うことで、**ビルド不要** で最短構築でき、リバースプロキシ（Caddy / Nginx）または VPS 経由でテスラ車載ブラウザ向けに HTTPS 公開できます（初回起動時にコンテナが Google Chrome を自動取得します）。
 
 > [!TIP]
-> Cloudflare の登録〜独自ドメイン取得（または完全無料で試せる Quick Tunnel）〜起動までを一通り行う場合は、**[かんたん導入ガイド (docs/QUICKSTART.md)](docs/QUICKSTART.md)** をご覧ください。`git` をインストールしていない環境でも `curl` で必要ファイルだけ取得して始められます。
+> 公開済みイメージの起動〜HTTPS 公開（Caddy / Nginx / VPS 中継）までの全体手順は、**[かんたん導入ガイド (docs/QUICKSTART.md)](docs/QUICKSTART.md)** をご覧ください。`git` をインストールしていない環境でも必要ファイルだけ取得して始められます。
 
 - **方法 A: 自動判定スクリプト（おすすめ・GPU を意識せず 1 コマンド導入）**
-  [`docker-compose.yml`](docker-compose.yml) を配置したフォルダで以下を実行すると、GPU を自動判定して `.env`（`COMPOSE_PROFILES` / `ENCODER_MODE=auto`）を生成・起動します（`git` 不要の取得コマンドを含む詳細手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-6-docker-compose-で-tesroid-を起動する)）：
+  [`docker-compose.yml`](docker-compose.yml) を配置したフォルダで以下を実行すると、GPU を自動判定して `.env`（`COMPOSE_PROFILES` / `ENCODER_MODE=auto`）を生成・起動します（`git` 不要の取得コマンドを含む詳細手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-2-docker-compose-で-tesroid-を起動する)）：
   - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`（[`scripts/install.ps1`](scripts/install.ps1)）
   - **Linux (Ubuntu / Debian 等)**: `bash scripts/install.sh`（[`scripts/install.sh`](scripts/install.sh)）
 - **方法 B: 手動で `.env` を書いて起動する場合**
-  [`docker-compose.yml`](docker-compose.yml) を取得し、`.env` に `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）と `TUNNEL_TOKEN` を設定して `docker compose up -d` を実行します。
+  [`docker-compose.yml`](docker-compose.yml) を取得し、`.env` に `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定して `docker compose up -d` を実行します。
 - **NAS の Docker GUI（UGREEN NAS / QNAP Container Station / Portainer 等）の場合**
   GUI に Compose YAML を貼り付けて運用する場合は、環境変数に `COMPOSE_PROFILES=vaapi` を指定するか、[docs/DEPLOYMENT.md の NAS GUI 向け手順](docs/DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) の最小 YAML 例をご利用ください。
 
 ### 高度なセットアップ（ローカルビルド・自前リバースプロキシ・NAS 運用向け）
 
-ソースコードからのローカルイメージビルド、NAS 環境（UGREEN / QNAP / TrueNAS SCALE）での構築、ローカルメディア再生（`ALLOW_FILE_URL`）、Caddy / Nginx / DuckDNS / VPS を用いた公開構成については、以下の詳細ガイドを参照してください：
+ソースコードからのローカルイメージビルド、NAS 環境（UGREEN / QNAP / TrueNAS SCALE）での構築、ローカルメディア再生（`ALLOW_FILE_URL`）、Caddy / Nginx / DDNS 分離構成 / VPS 中継を用いた公開構成については、以下の詳細ガイドを参照してください：
 - **デプロイ・NAS GUI / TrueNAS・ローカルメディア・トラブルシューティング**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **外部公開・リバースプロキシ（Caddy / Nginx / DDNS 分離構成 / Quick Tunnel）**: [docs/NETWORK.md](docs/NETWORK.md)
+- **外部公開・リバースプロキシ（Caddy / Nginx / DDNS 分離構成 / VPS 中継）**: [docs/NETWORK.md](docs/NETWORK.md)
 
 > [!IMPORTANT]
 > 本リポジトリの `Dockerfile` からビルドした Google Chrome 同梱イメージは、Google Chrome の利用規約に基づきパブリックレジストリへ再配布しないでください。配布済みの `ghcr.io/ranasgenoa/tesroid:latest` は Chrome 非同梱のベースイメージであり、ユーザー環境での初回起動時に公式パッケージを取得します。
@@ -222,7 +222,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 | `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`） |
 | `VAAPI_DEVICE` | *(自動検出)* | 使用する VAAPI レンダーノード（未指定時は `/dev/dri/renderD*` を走査し Intel/AMD を優先選択） |
 | `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi`） |
-| `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（設定時は内蔵 `cloudflared` を自動起動） |
+| `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（**非推奨・検証/互換用**。Public Hostname 経由の動画配信は Cloudflare CDN 規約制限の対象。詳細は [docs/NETWORK.md](docs/NETWORK.md)） |
 | `ALLOW_FILE_URL` | `false` | コンテナにマウントしたローカルメディア / HTML プレイヤー向けに `file://` URL を許可するか（`true` / `1` で有効化） |
 
 ---
@@ -233,9 +233,11 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 環境に応じた推奨構築手順と設定テンプレートは **[docs/NETWORK.md](docs/NETWORK.md)** を参照してください：
 
-- **Cloudflare Tunnels (推奨・ポート開放不要)**: CGNAT 回線や自宅ルーターのポート開放なしで安全に HTTPS/WSS 公開
-- **Caddy / Nginx リバースプロキシ**: 独自ドメイン + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
-- **クラウド VM / VPS**: ファイアウォール（UFW）とリバースプロキシの組み合わせ
+- **Caddy / Nginx リバースプロキシ（第 1 推奨・無料）**: 独自ドメインまたは無料 DDNS + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
+- **クラウド VM / VPS（第 2 推奨・CGNAT 対策）**: 自宅サーバーから外向きトンネル（SSH / WireGuard）で VPS へ中継（自宅ポート開放不要）、または VPS 上での直接ホスト
+
+> [!WARNING]
+> Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は、Cloudflare CDN 利用規約上の動画配信制限対象となるため **常用非推奨** です（詳細は [docs/NETWORK.md](docs/NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
 
 ### PC ブラウザでのローカル検証
 LAN 内の別 PC から HTTPS 構成前に動作テストを行う場合は、付属のローカルプロキシを使用することで `http://localhost:9001`（セキュアコンテキスト扱い）として検証できます：
@@ -250,7 +252,7 @@ TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
 
 ```text
 [ Tesla In-Car Browser (Client) ]
-        │  HTTPS / WSS (Port 443 via Reverse Proxy / Cloudflare Tunnel)
+        │  HTTPS / WSS (Port 443 via Reverse Proxy / VPS)
         │  - WebCodecs VideoDecoder -> <canvas> zero-copy rendering
         │  - Web Audio API (Opus low-latency playback & A/V sync)
         ▼
@@ -319,9 +321,9 @@ COMPOSE_PROFILES=vaapi docker compose up -d --remove-orphans
 
 ## ドキュメント一覧
 
-- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Cloudflare 登録〜ドメイン購入〜Docker Compose ＋ `TUNNEL_TOKEN` 起動）
+- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Docker Compose 起動 〜 リバースプロキシ / VPS での HTTPS 公開）
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**: 高度なデプロイメント・運用・保守ガイド（ローカルビルド / NAS / ロックアウト解除 / VAAPI 診断）
-- **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Cloudflare Tunnel 技術仕様 / Caddy / Nginx / VPS）
+- **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Caddy / Nginx / VPS 中継・直接ホスト / Cloudflare 規約上の注意）
 - **[CONTRIBUTING.md](CONTRIBUTING.md)**: コントリビューション・ブランチ運用 & バージョニングガイド
 - **[docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md)**: 描画最適化・ヒステリシス制御・CDP ネイティブタッチ技術仕様書
 - **[AGENTS.md](AGENTS.md)**: 開発者・コントリビューター・AI エージェント向け設計ガイド

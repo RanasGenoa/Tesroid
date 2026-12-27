@@ -1,10 +1,10 @@
-# かんたん導入ガイド（Docker Compose ＋ Cloudflare Tunnel）
+# かんたん導入ガイド（Docker Compose 起動 〜 HTTPS 公開）
 
-**ビルド不要・ルーターのポート開放不要**で、Tesroid を Linux サーバーまたは Windows PC（Docker Desktop for Windows）に起動し、テスラ車載ブラウザから HTTPS で接続できる状態までセットアップする手順です。
+**ビルド不要**で Tesroid を Linux サーバーまたは Windows PC（Docker Desktop for Windows）に起動し、リバースプロキシ（Caddy / Nginx）または VPS を通じてテスラ車載ブラウザから HTTPS で接続できる状態までセットアップする手順です。
 
 > [!TIP]
 > - **UGREEN NAS / QNAP（Container Station）/ Portainer 等の NAS Docker GUI** で Compose YAML を貼り付けて構築したい場合は、[docs/DEPLOYMENT.md の NAS GUI 手順](DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) をご覧ください。
-> - 自前のリバースプロキシ（Caddy / Nginx）、無料 DDNS（DuckDNS 等）、またはソースからのローカルビルドを使いたい場合は、[docs/DEPLOYMENT.md](DEPLOYMENT.md) / [docs/NETWORK.md](NETWORK.md) をご覧ください。
+> - リバースプロキシ（Caddy / Nginx）、無料 DDNS（DuckDNS 等）、CGNAT 環境向けの VPS 中継構成、およびソースからのローカルビルドについては、[docs/NETWORK.md](NETWORK.md) / [docs/DEPLOYMENT.md](DEPLOYMENT.md) をご覧ください。
 
 ---
 
@@ -13,9 +13,13 @@
 1. **サーバー PC（Linux または Windows PC、`x86_64` 専用）**
    - Linux (`Ubuntu / Debian` 等) または Windows 10 / 11（**Docker Desktop for Windows** / WSL2 バックエンド有効・別途 WSL2 ディストリビューション導入不要）。ARM 機（Raspberry Pi 等）は非対応。
    - メモリ 2 GB 以上推奨、Docker Engine 24.0+ / Docker Compose v2.0+ をあらかじめ導入してください（**`git` のインストールは不要** です）。
-2. **Cloudflare アカウント（無料）と独自ドメイン（固定 URL で日常運用する場合）**
-   - DuckDNS などの無料 DDNS は Cloudflare Tunnel で使えないため、固定 URL で運用する場合は独自ドメインを 1 つ用意します（Cloudflare 上で年 \$4〜\$5 前後から購入できます）。
-   - **まず完全無料で試したい場合（ドメイン購入なし・アカウント登録不要）**: Step 2〜5 をスキップし、`TUNNEL_TOKEN` を空欄のまま Step 6 で起動したあと、[Cloudflare Quick Tunnels（`*.trycloudflare.com`）](NETWORK.md#補足ドメイン購入前の動作確認や完全無料運用quick-tunnels-trycloudflarecom) で一時的な HTTPS URL を発行して動作確認することもできます（起動ごとに URL が変わるため、常用には独自ドメイン推奨）。
+2. **HTTPS 公開環境（テスラ車載ブラウザの WebCodecs に公的 CA の HTTPS が必須）**
+   - **自宅ルーターでポート 80 / 443 を開放できる場合**: 独自ドメインまたは無料 DDNS（DuckDNS 等）＋ Caddy / Nginx（**[docs/NETWORK.md パターン A](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)**）
+   - **CGNAT・二重ルーター等でポート開放できない場合**: 安価な VPS ＋ Caddy / Nginx による中継（自宅から SSH / WireGuard の外向きトンネル）または VPS 直接ホスト（**[docs/NETWORK.md パターン B](NETWORK.md#パターン-b-クラウド-vm--vps)**）
+
+> [!WARNING]
+> **Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）について**:
+> Cloudflare の CDN 利用規約上、動画や大容量ファイルを CDN プロキシ経由で配信する行為は制限対象となります（キャッシュ無効化でも回避不可）。Quick Tunnels もテスト・開発用途専用のため、日常運用には上記の Caddy / Nginx 直結または VPS 構成をご利用ください（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
 
 ---
 
@@ -50,73 +54,7 @@
 
 ---
 
-## Step 2: Cloudflare 無料アカウントを作成する
-
-1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) にアクセスし、無料アカウントを作成してサインインします。
-2. 画面が英語の場合は、右上の言語メニューから **日本語** に切り替えられます。
-
----
-
-## Step 3: 独自ドメインを購入する（Cloudflare Registrar）
-
-他社で購入済みのドメインも利用できますが、**Cloudflare 上で直接購入するとドメインとトンネルの連携が自動で行われるため最も簡単** です。
-
-1. Cloudflare ダッシュボードの左メニューから **ドメイン登録（Domain Registration）** ➔ **ドメインを登録（Register Domains）** を開きます。
-2. 検索欄に希望するドメイン名（任意の英数字）を入力して検索します。末尾（`.com` や `.stream` など）ごとに **初年度価格** と **更新価格** が表示されます。
-
-   > [!IMPORTANT]
-   > **価格選びの注意点（必ず「更新価格」も確認してください）**:
-   > - 初年度だけ安く、2 年目以降の更新費用が高くなるドメインがあります（例: `.fun`、`.online`、`.site` などでは更新価格が \$25〜\$30 以上になる場合があります）。
-   > - コストを抑えたい場合は更新価格の安いものを選ぶのがおすすめです（価格は時期により変動します）:
-   >   - **最安クラス目安**: `.bid` / `.date` / `.download` / `.loan` / `.men` / `.party` / `.stream` / `.trade` / `.win`（初年度 約 \$4 前後 / 更新 約 \$5 前後）
-   >   - **`.top`**: 約 \$5 前後（※ 文字列によっては登録できない場合があります）
-
-3. 購入したいドメインを **カートに追加** し、チェックアウトへ進みます。
-4. 連絡先の入力画面が表示された場合は、案内に従って入力します（アカウントに未登録の場合のみ）:
-   - **名（First Name）・姓（Last Name）**: ローマ字で入力（例: `Taro` / `Yamada`）
-   - **電話番号**: 国番号 **`+81`**（日本）を選択して入力
-   - **国・都道府県・市区町村・住所・郵便番号**: 案内に従って入力して保存（※ 登録情報は非公開設定で保護されます）
-5. 支払いを確定すると登録が完了し、ドメインのステータスが **「アクティブ」** になります。
-
----
-
-## Step 4: トンネルを作成して `TUNNEL_TOKEN` を取得する
-
-1. [Cloudflare Zero Trust ダッシュボード](https://one.dash.cloudflare.com/) を開きます。
-   - ※ 初めて開く場合は任意のチーム名（英数字）を入力し、プラン選択画面で **Free プラン（\$0）** を選んで初期設定を完了してください（\$0 でも支払い方法の確認を求められる場合があります）。
-2. 左メニューの **Networks** ➔ **Tunnels** ➔ **Create a tunnel** をクリックします。
-3. 任意のトンネル名（例: `tesroid`）を入力して作成します。
-   - ※ 種別選択の画面が出た場合は **Cloudflared** を選択してください。
-4. 作成直後に **「コネクタのインストール（Install connector）」** 画面が表示されます。画面内のコマンド（例: `cloudflared service install eyJh...`）の中から、**`eyJh...` で始まる長い文字列だけ** をコピーして控えます。これが **`TUNNEL_TOKEN`** です。
-
-   > [!CAUTION]
-   > - コマンド全体ではなく、**`eyJh...` 以降のトークン文字列のみ** をコピーしてください。
-   > - **`TUNNEL_TOKEN` は外部に公開しないでください。** GitHub やスクリーンショットに含めないようご注意ください。
-   > - コピーし忘れた場合は、後から **Networks** ➔ **Tunnels** で対象トンネルを開き、設定画面（コネクタのインストール手順）からいつでも再表示できます。
-
----
-
-## Step 5: 公開 URL を設定する
-
-トンネル作成画面に続いて、Tesroid にアクセスするための URL を設定します（後からトンネル詳細画面でも変更できます）。
-
-1. **Public Hostname**（または **Published application routes**）の追加画面を開きます。
-2. 以下のように入力して保存します:
-   - **Subdomain**: `tesroid` など任意の文字（例: `https://tesroid.example.stream`）。購入したドメインそのもの（例: `https://example.stream`）で公開したい場合は **空欄** のままにします。
-   - **Domain**: Step 3 で購入したドメイン（例: `example.stream`）を選択
-   - **Service Type**: **`HTTP`**
-   - **URL**: **`localhost:8080`**（または `http://localhost:8080`）
-     > [!NOTE]
-     > HTTP を指定するため、追加の TLS 検証設定（`No TLS Verify` 等）は不要です。
-3. 保存すると「ルートが正常に追加されました」と表示され、公開用のアドレス設定が完了します。
-4. （念のため）Cloudflare ダッシュボード側の **Network** 設定で **WebSockets** がオン（デフォルトでオン）になっていることを確認します。
-
-> [!NOTE]
-> この時点ではまだ Tesroid を起動していないため、トンネル一覧のステータスは **「非アクティブ（Inactive）」** と表示されますが正常です。次の Step 6 でコンテナを起動すると **「正常（HEALTHY）」** に変わります。
-
----
-
-## Step 6: Docker Compose で Tesroid を起動する
+## Step 2: Docker Compose で Tesroid を起動する
 
 Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境（Linux / Windows / NVIDIA / CPU）に対応しています。
 
@@ -125,7 +63,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 
 ### 方法 A: ワンショット導入スクリプトを使う場合（推奨）
 
-展開したフォルダ（または `git clone` したリポジトリ直下）で OS に合わせたスクリプトを実行すると、GPU を自動判定して `.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定し、コンテナを起動します。
+展開したフォルダ（または `git clone` したリポジトリ直下）で OS に合わせたスクリプトを実行すると、GPU を自動判定して `.env` の `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定し、コンテナを起動します（`TUNNEL_TOKEN` の入力プロンプトは **そのまま Enter でスキップ** してください）。
 
 - **Windows（Docker Desktop / PowerShell）**:
   ```powershell
@@ -141,7 +79,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 ### 方法 B: 手動で `.env` を作成して起動する場合
 
 1. 展開した Tesroid フォルダへ移動します（[`docker-compose.yml`](../docker-compose.yml) だけ保存した空フォルダでも動作します）。
-2. 同じフォルダに `.env` を作成し、環境に合わせて **`COMPOSE_PROFILES`** と Step 4 でコピーした **`TUNNEL_TOKEN`** を設定します（Quick Tunnel で試す場合は `TUNNEL_TOKEN=` のまま空欄）：
+2. 同じフォルダに `.env` を作成し、環境に合わせて **`COMPOSE_PROFILES`** を設定します：
    - **`vaapi`**: Linux（Intel / AMD GPU）
    - **`nvidia`**: Linux（NVIDIA Container Toolkit 導入済み）/ Windows（Docker Desktop + NVIDIA GPU）
    - **`cpu`**: Windows（非 NVIDIA）/ GPU なし VPS
@@ -152,7 +90,6 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
      COMPOSE_PROFILES=cpu
      TESROID_PORT=9001
      ENCODER_MODE=auto
-     TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
      "@ -replace "`r`n", "`n"
      [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))
      ```
@@ -162,7 +99,6 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
      COMPOSE_PROFILES=vaapi
      TESROID_PORT=9001
      ENCODER_MODE=auto
-     TUNNEL_TOKEN=eyJh...ここにコピーしたトークンを貼り付け
      EOF
      chmod 600 .env
      ```
@@ -180,14 +116,34 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
    ```
    `/api/health` が `{"ok":true,...}` を返したら起動完了です（`encoder.backend` で `vaapi` / `nvenc` / `software` のどれが動作中か確認できます）。
 
+5. （任意）HTTPS 公開前のローカル動作テスト：
+   LAN 内の別 PC から `http://localhost:9001`（セキュアコンテキスト扱い）で事前確認したい場合は、付属のプロキシスクリプトを使用できます。
+   ```bash
+   TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
+   ```
+
 ---
 
-## Step 7: 初回 PIN 設定とテスラ車載ブラウザでの接続
+## Step 3: テスラ車載ブラウザ向けに HTTPS 公開する
 
-1. Cloudflare Zero Trust の **Tunnels** 一覧で、トンネルのステータスが **「正常（HEALTHY）」** になったことを確認します。
-2. Step 5 で設定した URL（例: `https://example.stream` または `https://tesroid.example.stream`）をブラウザで開きます。
-3. 初回セットアップ画面（オンボードガイド Step 1 → 初期設定 Step 2）が表示されるので、**半角数字 4〜8 桁の PIN コード（0〜9 の数字のみ）**、タイムゾーン、サーバー負荷プリセット、およびクライアント負荷プロファイル（MCU3 向け標準 / MCU2 向け軽量）を設定します。
-4. テスラ車載ブラウザで同じ URL を開き、PIN を入力して接続します。接続方法として **メインとして接続**（操作権を取得）／ **セカンダリとして接続**（2 台目）／ **後席待機モードで接続** から選べます。車載ディスプレイ単体での利用では「メインとして接続」で問題ありません。
+テスラ車載ブラウザで WebCodecs を有効にするため、**[docs/NETWORK.md](NETWORK.md)** の手順に沿って有効な公的 CA 証明書付き HTTPS/WSS で公開します。
+
+- **ポート 80 / 443 を開放できる自宅環境**: [パターン A: 自宅サーバー + リバースプロキシ (Caddy / Nginx)](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
+  - 独自ドメインまたは無料 DDNS（DuckDNS 等）＋ Caddy なら数行の設定で自動 HTTPS 化できます。
+  - 同じ NAS 上の他サービスと隔離したい場合は [セキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) を参照してください。
+- **CGNAT・二重ルーター等でポート開放できない環境**: [パターン B: クラウド VM / VPS](NETWORK.md#パターン-b-クラウド-vm--vps)
+  - 自宅サーバーの GPU を活かすなら **B-1（VPS リバースプロキシ中継）**、自宅にサーバーを置かないなら **B-2（VPS 直接ホスト）** を選択してください。
+
+> [!NOTE]
+> 公的 CA 証明書は公開ログ（Certificate Transparency）に記録されるため、サブドメインには `tesroid` のようなサービス名そのものではなく、他者から推測されにくい名称を選ぶことを推奨します。
+
+---
+
+## Step 4: 初回 PIN 設定とテスラ車載ブラウザでの接続
+
+1. Step 3 で設定した URL（例: `https://<your-subdomain>.your-domain.com`）をブラウザで開き、鍵マーク（SSL 証明書が有効）が表示されることを確認します。
+2. 初回セットアップ画面（オンボードガイド Step 1 → 初期設定 Step 2）が表示されるので、**半角数字 4〜8 桁の PIN コード（0〜9 の数字のみ）**、タイムゾーン、サーバー負荷プリセット、およびクライアント負荷プロファイル（MCU3 向け標準 / MCU2 向け軽量）を設定します。
+3. テスラ車載ブラウザで同じ URL を開き、PIN を入力して接続します。接続方法として **メインとして接続**（操作権を取得）／ **セカンダリとして接続**（2 台目）／ **後席待機モードで接続** から選べます。車載ディスプレイ単体での利用では「メインとして接続」で問題ありません。
 
 ---
 
@@ -212,4 +168,4 @@ docker compose up -d --remove-orphans
 ## 関連ドキュメント
 
 - **ローカルビルド・NAS 運用・PIN ロックアウト解除・VAAPI 診断**: [docs/DEPLOYMENT.md](DEPLOYMENT.md)
-- **その他の公開方法（Caddy / Nginx / DuckDNS / VPS）**: [docs/NETWORK.md](NETWORK.md)
+- **外部公開・リバースプロキシ・VPS 中継の詳細設定**: [docs/NETWORK.md](NETWORK.md)

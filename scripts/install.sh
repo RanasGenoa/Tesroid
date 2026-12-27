@@ -142,7 +142,7 @@ prompt_inputs() {
     read -r -p "Browser locale [ja-JP]: " input_locale
     LOCALE="${input_locale:-${default_locale}}"
 
-    read -r -s -p "Cloudflare TUNNEL_TOKEN (optional, input hidden): " input_token
+    read -r -s -p "Cloudflare TUNNEL_TOKEN (deprecated/testing only, press Enter to skip): " input_token
     echo ""
     TUNNEL_TOKEN="${input_token:-}"
   fi

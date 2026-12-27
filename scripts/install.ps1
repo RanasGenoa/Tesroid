@@ -85,7 +85,7 @@ function Get-GpuProfile {
 }
 
 function Read-TunnelToken {
-  $secure = Read-Host "Cloudflare TUNNEL_TOKEN (optional, input hidden)" -AsSecureString
+  $secure = Read-Host "Cloudflare TUNNEL_TOKEN (deprecated/testing only, press Enter to skip)" -AsSecureString
   if ($null -eq $secure -or $secure.Length -eq 0) {
     return ""
   }

@@ -4,7 +4,7 @@
 
 > [!TIP]
 > **初めて導入される方へ（かんたんセットアップ）**:
-> 公開済みイメージ（`docker-compose.yml`）と **Cloudflare Tunnel (`TUNNEL_TOKEN`)** を使って、ビルド不要・ポート開放なしで最短構築する手順は **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
+> 公開済みイメージ（`docker-compose.yml`）を使ってビルド不要で導入・起動する手順は **[かんたん導入ガイド (docs/QUICKSTART.md)](QUICKSTART.md)** をご覧ください。
 
 > [!NOTE]
 > リバースプロキシ（Caddy / Nginx / VPS）等のネットワーク公開手順は [docs/NETWORK.md](NETWORK.md) をご参照ください。
@@ -24,7 +24,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
 
 ## 2. ローカルビルドによるデプロイ（開発者・カスタマイズ向け）
 
-ビルド不要の最短導入（Cloudflare 登録〜`TUNNEL_TOKEN` 取得〜起動）は **[docs/QUICKSTART.md](QUICKSTART.md)** に一本化しています。ここではソースコードからイメージをローカルビルドする手順を説明します。
+ビルド不要の最短導入（公開済みイメージの起動〜HTTPS 公開）は **[docs/QUICKSTART.md](QUICKSTART.md)** に一本化しています。ここではソースコードからイメージをローカルビルドする手順を説明します。
 
 1. **リポジトリのクローン**:
    ```bash
@@ -42,7 +42,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
    - `DISPLAY` / `LOCALE` / `TZ`: 仮想画面・ロケール・タイムゾーン（既定 `:99` / `ja-JP` / `Asia/Tokyo`）
    - `ENCODER_MODE`: `auto`（既定）/ `nvenc` / `vaapi` / `software`
    - `VAAPI_DEVICE` / `LIBVA_DRIVER_NAME`: 空欄または `auto` で自動判定
-   - `TUNNEL_TOKEN`: Cloudflare Tunnel トークン（設定時は内蔵 `cloudflared` を自動起動）
+   - `TUNNEL_TOKEN`: Cloudflare Tunnel トークン（非推奨・検証/互換用。詳細は [docs/NETWORK.md](NETWORK.md)）
    - `ALLOW_FILE_URL`: マウントしたローカルメディア等の `file://` URL 許可（`true` / `false`、既定 `false`）
    - `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・既定 `10`）
 3. **ローカルイメージのビルドと起動**:
@@ -96,7 +96,7 @@ services:
       LOCALE: "ja-JP"
       TZ: "Asia/Tokyo"
       ENCODER_MODE: "auto"
-      TUNNEL_TOKEN: "" # Cloudflare Tunnel を使う場合は eyJh... を設定
+      # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
       ALLOW_FILE_URL: "false"
       TINI_KILL_PROCESS_GROUP: "1"
 
@@ -236,9 +236,11 @@ curl -s http://127.0.0.1:9001/api/status
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
 ネットワーク構成パターン別の詳細設定手順については、**[docs/NETWORK.md](NETWORK.md)** をご確認ください：
-- **パターン A (推奨)**: [Cloudflare Tunnels によるポート開放不要の安全な公開](NETWORK.md#パターン-a-cloudflare-tunnels-ポート開放不要最も推奨)
-- **パターン B**: [Caddy / Nginx による独自ドメイン + Let's Encrypt 自動SSL](NETWORK.md#パターン-b-自宅サーバー--リバースプロキシ-caddy--nginx)
-- **パターン C**: [クラウド VM / VPS での構成とファイアウォール設定](NETWORK.md#パターン-c-クラウド-vm--vps-conoha-さくらのvps-aws-linode等)
+- **パターン A (第 1 推奨)**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
+- **パターン B (第 2 推奨・CGNAT 対策)**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#パターン-b-クラウド-vm--vps)
+
+> [!WARNING]
+> Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は Cloudflare CDN 利用規約上の動画配信制限対象となるため非推奨です（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
 
 ---
 

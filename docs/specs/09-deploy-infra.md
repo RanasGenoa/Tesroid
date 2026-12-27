@@ -2,7 +2,7 @@
 
 ## 1. 概要と目的
 
-Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA GPU 搭載機など多様なセルフホスト環境において、ホストの Linux カーネルバージョンへ過度に依存せず、Google Chrome の再配布規約を遵守したまま、ビルド不要・ルーターポート開放不要で安全に導入・公開・継続検証できるインフラ基盤を提供する。
+Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA GPU 搭載機など多様なセルフホスト環境において、ホストの Linux カーネルバージョンへ過度に依存せず、Google Chrome の再配布規約を遵守したまま、ビルド不要で安全に導入・公開・継続検証できるインフラ基盤を提供する。
 
 ---
 
@@ -24,9 +24,9 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 - 公開レジストリ（GHCR 等）へ配布する事前ビルドイメージはビルド引数 `INSTALL_CHROME=false` とし、Google Chrome パッケージを一切同梱しない。
 - コンテナ初回起動時、未導入であれば公式パッケージ（`google-chrome-stable_current_amd64.deb`）を TLS 1.2+ で自動取得し、`dpkg-deb` でパッケージ妥当性を検証した上で導入・キャッシュ削除する（ローカルソースビルド時は `INSTALL_CHROME=true` での事前同梱を許容）。
 
-### 2.3 内蔵 Cloudflare Tunnel & トークン秘匿
+### 2.3 内蔵 Cloudflare Tunnel & トークン秘匿（後方互換・非推奨）
 - バージョン固定（`2026.11.1`）および SHA256 ハッシュ検証済み `cloudflared` をコンテナへ内蔵する。
-- 環境変数 `TUNNEL_TOKEN` が設定されている場合のみバックグラウンド起動し、ポート開放・手動 SSL 証明書管理なしでテスラ車載ブラウザ必須の HTTPS/WSS 公開を実現する。
+- 環境変数 `TUNNEL_TOKEN` が設定されている場合のみバックグラウンド起動する（未設定・空欄時は起動しない）。なお、Cloudflare Tunnel の Public Hostname 経由で動画を配信する運用は Cloudflare の CDN 利用規約（Service-Specific Terms）上の制限対象となり、Quick Tunnels もテスト・開発用途専用であるため、**本機能は後方互換・一時検証用途に限定し、日常運用は非推奨**とする（推奨構成は [`docs/NETWORK.md`](../NETWORK.md) の Caddy / Nginx 直結および VPS 中継・直接ホスト）。
 - **秘匿性**: トークンはコマンドライン引数へ渡さず（`/proc/<pid>/cmdline` 露出防止）環境変数経由で `cloudflared` サブシェルへ渡し、起動直後に親環境から `unset TUNNEL_TOKEN` を実行してアプリケーションおよび Chrome ブラウザの子プロセスへ継承させない。
 
 ### 2.4 エンコーダ指定・環境変数・GPU 検出の責務分離
@@ -114,4 +114,4 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 ## 6. 要確認事項
 
-本仕様書に関する未解決の確認事項はありません（すべて方針確定済み）。
+- **内蔵 `cloudflared` / `TUNNEL_TOKEN` の将来的な廃止判断**: Cloudflare Tunnel（Public Hostname）は CDN 利用規約上の動画配信制限対象となるため、現在は後方互換・一時検証用途として残しつつドキュメント上で非推奨としている。代替構成（Caddy / Nginx 直結・VPS 中継）への移行案内の定着状況を踏まえ、次期メジャーバージョン等で `cloudflared` 同梱および `TUNNEL_TOKEN` 受理を廃止するか継続検討する。
