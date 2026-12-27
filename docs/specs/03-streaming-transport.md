@@ -118,6 +118,16 @@
 - **RTT 鮮度**: クライアントの瞬間 RTT（EWMA `0.7 * prev + 0.3 * raw`、最小値履歴窓 8）は LIVE かつ**映像キュー滞留ゼロ**時のサンプルのみで更新し（音声スケジュールのクッション滞留はサンプリングを阻害しない。音声滞留は Hold・輻輳判定側で扱う）、有効計測から **5 秒超過** した場合は鮮度切れとして破棄（`0` / `接続中`）する。
 - **統一フィードバック**: クライアントは `250 ms` ごと（またはフレーム進行・滞留変化 `>= 250 ms` 時）に映像・音声双方の滞留量を報告し、サーバーは `max(PTS 差分, 映像滞留, 音声滞留)` を用いてフロー制御する。
 
+### 2.7 選択式トランスポート（WebSocket 既定・WebRTC DataChannel オプトイン / Plan 010）
+- **トランスポートモード（`TRANSPORT_MODE`）**: 既定は `ws`（外部サービス依存ゼロの完全セルフホスト）。将来のオプトイン構成として `webrtc` / `both` を定義し、コアドメイン（`server/src/domains/*`・`client/src/media`・`client/src/ui`）には WebRTC 固有分岐を持ち込まず、`SessionTransportPort` / `WsTransportPort` アダプタ境界のみで差し替える（[docs/domain/transport.md](../domain/transport.md)）。
+- **DataChannel 16 KiB チャンクフレーミング（`shared/src/transport/dc-framing.ts`）**:
+  - 既存の多重化バイナリフレームを **8 バイトヘッダ**（`magic: u8 = 0xDC`, `flags: u8` [`0x01=DATA`, `0x02=CLOSE`], `messageId: u16BE`, `chunkIndex: u16BE`, `totalChunks: u16BE`）＋最大 **16 KiB（`16,384` bytes）** のペイロードチャンクへ分割・再構成する。
+  - 受信再構成（`DataChannelReassembler`）は不正マジック・未知フラグ・`totalChunks === 0`・`chunkIndex >= totalChunks`・同一 `messageId` での `totalChunks` 不一致・合計サイズ **`8 MiB`** 超過をすべて安全に拒否（`{ kind: "invalid" }`）し、未完了メッセージ同時滞留上限を **`8` 件**（超過時は最古エントリを破棄）として DoS を防ぐ。
+- **クローズコード封筒**:
+  - DataChannel の標準 `close()` は WebSocket アプリ層クローズコードを保持できないため、切断前に `flags = 0x02` の専用フレーム（`[code: u16BE, reasonUtf8...]`）を送信し、`1000` / `1008` / `4009` / `4401` 等の切断セマンティクスを無欠落で伝搬する。
+- **シグナリング状態機械（`shared/src/transport/webrtc-signaling-fsm.ts`）**:
+  - 接続確立・再接続・終端閉鎖の状態を排他的判別ユニオン `SignalingState`（`IDLE | OFFERING | ANSWERING | CONNECTED | RECONNECTING | CLOSED`）で保持し、すべての遷移を `assertNever` 網羅性チェック付きの単一純粋遷移関数 `transitionSignalingState(state, event)` に集約する。`CLOSED` は吸収終端状態とし、いかなる後続イベントでも状態・副作用を発生させない。
+
 ---
 
 ## 3. 非機能要件・制約条件
@@ -266,6 +276,22 @@
   - **Given** 起動時にビューポートへ `ViewportResizeReporter` が接続済みで、未認証中の初回 `ResizeObserver` 発火が権限不在により破棄された状態のクライアント
   - **When** （a）`AUTH_OK` で `PRIMARY` として初回ログインまたは再接続する、（b）`SESSION_ROLE_CHANGED` で `SECONDARY_STREAMING` から `ACTING_PRIMARY` へ昇格する、（c）`SECONDARY_STREAMING` / `SECONDARY_STANDBY` として認証・状態更新される
   - **Then** （a）（b）では後続のウィンドウリサイズを待たずデバウンスなしで現在ビューポート寸法の `RESIZE` フレーム（`0x11`）が即時送信され、（c）では `RESIZE` フレームは一切送信されない。
+- **AC-32 (DataChannel 16 KiB チャンク分割・再構成と過大・破損入力の安全拒否)**:
+  - **Given** `encodeDataChannelFrames` および `DataChannelReassembler`（上限 `8 MiB`・同時未完了上限 `8` 件）
+  - **When** 16 KiB 超のバイナリフレームを分割・再構成（順不同到着含む）する／不正マジック・未知フラグ・範囲外 `chunkIndex`・矛盾 `totalChunks`・`8 MiB` 超過・9 件目の同時未完了メッセージを投入する
+  - **Then** 正常フレームはビット完全一致で復元され、破損・矛盾・過大入力は `{ kind: "invalid" }`（またはエンコード時 `RangeError`）として安全に拒否され、同時滞留超過時は最古の未完了エントリが退避される。
+- **AC-33 (DataChannel クローズコード封筒による `1000` / `1008` / `4009` / `4401` の厳密伝搬)**:
+  - **Given** `encodeTransportCloseFrame`・`decodeTransportCloseFrame` および `DataChannelReassembler`
+  - **When** 各クローズコード（`1000` / `1008` / `4009` / `4401`）と UTF-8 理由文字列をエンコードして再構成器へ投入する
+  - **Then** `{ kind: "close", code, reason }` としてコードと理由文字列が完全一致で復元される。
+- **AC-34 (WebRTC シグナリング状態機械の単一遷移関数と終端 `CLOSED` 吸収)**:
+  - **Given** `createInitialSignalingState` および `transitionSignalingState(state, event)`
+  - **When** オファー・アンサー・開通・切断・再試行・終了要求イベントを順に投入し、`CLOSED` 状態へ到達後に任意イベントを投入する
+  - **Then** 規定の排他的状態と宣言的副作用（`CREATE_OFFER` / `SCHEDULE_RECONNECT` / `NOTIFY_OPEN` 等）が返り、`CLOSED` 到達後は常に `CLOSED` のまま副作用ゼロで吸収される。
+- **AC-35 (DataChannel アダプタ経由の既存配信・セッション奪取・輻輳バックプレッシャー等価性)**:
+  - **Given** 16 KiB チャンク上限のインメモリ DataChannel ペアで `WebRtcClientTransport` と `WebRtcDataChannelAdapter` を介し、既存の `AppContainer`（`ServerCoordinator` / `SessionService` / `StreamingService`）へ接続した構成
+  - **When** プライマリ PIN 認証・256 KiB 映像フレーム往復・別プライマリ奪取（`4009`）・ロックアウト相当クローズ（`1008`）・高 `bufferedAmount` 観測を実行する
+  - **Then** コアドメイン無変更のまま全フレームがビット完全一致で往復し、`4009` / `1008` クローズコードがクライアントへ無欠落伝搬し、送信残量が `getBufferedAmount()` に正しく反映される。
 
 ---
 

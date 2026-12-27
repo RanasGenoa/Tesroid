@@ -72,7 +72,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 - **サードパーティ再配布禁止**: Google Chrome 同梱イメージのパブリックレジストリ公開を禁止する。
 - **機密非コミット原則**: 平文パスワード・API トークン・SSH 鍵・プライベート固定 IP・開発者ローカルパスをリポジトリへコミットしない。
-- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `TESROID_LOG_DIR` (既定空), `TRUST_PROXY` (`false` / `loopback` / `true`, 既定 `false`), `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`)。
+- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `TESROID_LOG_DIR` (既定空), `TRUST_PROXY` (`false` / `loopback` / `true`, 既定 `false`), `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`), `TRANSPORT_MODE` (`ws` / `webrtc` / `both`, 既定 `ws`), `WEBRTC_SIGNALING_URL` (既定空), `WEBRTC_ICE_SERVERS` (JSON 配列, 既定空)。
 
 ---
 
@@ -116,6 +116,10 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `TESROID_LOG_DIR`（未設定・空白・有効パス）および `TRUST_PROXY`（未設定・空・不正値・`loopback`・`TRUE`）
   - **When** `parseServerEnv` でサーバー環境設定を解析する
   - **Then** `TESROID_LOG_DIR` の未設定・空白は OFF 扱いとなり、`TRUST_PROXY` の未設定・空・不正値はすべて安全側 `"false"` へフォールバックし、`"loopback"` / `"true"` のみそのまま受理される。
+- **AC-08 (`TRANSPORT_MODE` / `WEBRTC_*` 環境変数の厳密パースと既定 `ws` フォールバック)**:
+  - **Given** `TRANSPORT_MODE`（未設定・空・不正値・`webrtc`・`BOTH`）、`WEBRTC_SIGNALING_URL`（未設定・非 HTTP/WS URL・有効 HTTPS/WSS URL）、および `WEBRTC_ICE_SERVERS`（未設定・不正 JSON・オブジェクト JSON・配列 JSON）
+  - **When** `parseServerEnv` でサーバー環境設定を解析する
+  - **Then** `TRANSPORT_MODE` の未設定・空・不正値は `"ws"` へフォールバックし有効値のみ小文字正規化して受理され、不正な `WEBRTC_SIGNALING_URL` は `null`、配列以外または破損した `WEBRTC_ICE_SERVERS` は `null` となる。
 
 ---
 

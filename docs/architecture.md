@@ -47,6 +47,7 @@ Tesroid/
 │       ├── settings/                # 設定スキーマ, 単一既定値, 品質3択/プリセット展開, 検証ロジック
 │       ├── geometry/                # レイアウト/エンコード寸法アライメント, 水位ヒステリシス計算
 │       ├── state/                   # [Stub-First] ストリーミング状態機械 (判別ユニオン・単一遷移関数・純粋セレクタ)
+│       ├── transport/               # [Plan 010] DataChannel 16KiB 分割/再構成・クローズ封筒・シグナリング状態機械 (ランタイム依存ゼロ)
 │       ├── auth/                    # [Plan 009 Phase 2 予定] ペアリング状態機械・検証正典 (ランタイム依存ゼロ)
 │       └── types/                   # ライフサイクル状態, セッションロール, メトリクス, テレメトリ型
 ├── server/                          # [Workspace] バックエンド (Modular Monolith)
@@ -62,7 +63,7 @@ Tesroid/
 │       │   ├── power/               # 単一ライフサイクル状態機械・排他タイマー・ドメイン間Port定義
 │       │   └── observability/       # 360件メトリクス集計・オプトインJSONLテレメトリ(10MiB/15世代)
 │       ├── app/                     # DI コンテナ配線 & ストリーム世代/イベント調停 (Coordinator)
-│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)
+│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)・選択式 WebRTC アダプタ (transport/)
 └── client/                          # [Workspace] フロントエンド (ステートレス・タッチ専用)
     └── src/
         ├── transport/               # WS 自動再接続・排他的接続状態機械(ws-client-state)・バイナリ送受信・REST API クライアント
@@ -169,6 +170,7 @@ flowchart LR
 | **`PowerEncoderPort`** | `domains/encoder` → `domains/power` | `ensureDualRunning()` (V/A 片肺防止保証), `stopAll()`, `advanceEpochAndResetClock()`, `pauseWithTimelineComp()`, `clearTimelineComp()` |
 | **`PowerStreamingPort`** | `domains/streaming` → `domains/power` | `clearBufferAndQueues()`, `broadcastPowerState(state, epoch)` |
 | **`PowerSessionPort`** | `domains/session` → `domains/power` | プライマリ有無・代理有無の照会、`demoteAllStreamingToStandby()`, `promoteStandbyToStreaming()`, `clearPrimaryFeedback()` |
+| **`SessionTransportPort` / `WebRtcPeerPort`** | `interfaces/ws`, `interfaces/transport` → `app` / `domains/session` / `domains/streaming` | バイト列送受信・送信バッファ残量・クローズコード付き切断を抽象化し、既定 WS とオプトイン WebRTC DataChannel をコアドメイン無変更で差し替える（[docs/domain/transport.md](domain/transport.md)） |
 
 ---
 
