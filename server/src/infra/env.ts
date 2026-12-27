@@ -4,6 +4,9 @@ import { ENCODER_MODES, type EncoderMode } from "@tesroid/shared";
 export const TRUST_PROXY_MODES = ["false", "loopback", "true"] as const;
 export type TrustProxyMode = (typeof TRUST_PROXY_MODES)[number];
 
+export const TRANSPORT_MODES = ["ws", "webrtc", "both"] as const;
+export type TransportMode = (typeof TRANSPORT_MODES)[number];
+
 export interface ServerEnvConfig {
   readonly port: number;
   readonly dataDir: string;
@@ -16,6 +19,9 @@ export interface ServerEnvConfig {
   readonly telemetryLogDir: string;
   readonly structuredLogDir?: string | null;
   readonly trustProxy?: TrustProxyMode;
+  readonly transportMode?: TransportMode;
+  readonly webrtcSignalingUrl?: string | null;
+  readonly webrtcIceServersJson?: string | null;
   readonly clientDistPath: string;
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
@@ -32,6 +38,9 @@ export const SERVER_ENV_DEFAULTS = {
   encoderMode: "auto" as EncoderMode,
   structuredLogDir: null as string | null,
   trustProxy: "false" as TrustProxyMode,
+  transportMode: "ws" as TransportMode,
+  webrtcSignalingUrl: null as string | null,
+  webrtcIceServersJson: null as string | null,
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
@@ -44,6 +53,7 @@ export interface EnvReader {
 
 const ENCODER_MODE_SET = new Set<string>(ENCODER_MODES);
 const TRUST_PROXY_MODE_SET = new Set<string>(TRUST_PROXY_MODES);
+const TRANSPORT_MODE_SET = new Set<string>(TRANSPORT_MODES);
 const STRICT_INT_PATTERN = /^\d+$/;
 
 function readTrimmedString(value: string | undefined): string | null {
@@ -118,6 +128,52 @@ function parseTrustProxy(value: string | undefined): TrustProxyMode {
   return SERVER_ENV_DEFAULTS.trustProxy;
 }
 
+function parseTransportMode(value: string | undefined): TransportMode {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return SERVER_ENV_DEFAULTS.transportMode;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (TRANSPORT_MODE_SET.has(normalized)) {
+    return normalized as TransportMode;
+  }
+  return SERVER_ENV_DEFAULTS.transportMode;
+}
+
+function parseSignalingUrl(value: string | undefined): string | null {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "ws:" ||
+      parsed.protocol === "wss:"
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseIceServersJson(value: string | undefined): string | null {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? JSON.stringify(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Spec: docs/specs/09-deploy-infra.md#2.4
 export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>): ServerEnvConfig {
   const dataDir = readTrimmedString(raw.DATA_DIR) ?? SERVER_ENV_DEFAULTS.dataDir;
@@ -136,6 +192,9 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
     telemetryLogDir,
     structuredLogDir: readTrimmedString(raw.TESROID_LOG_DIR),
     trustProxy: parseTrustProxy(raw.TRUST_PROXY),
+    transportMode: parseTransportMode(raw.TRANSPORT_MODE),
+    webrtcSignalingUrl: parseSignalingUrl(raw.WEBRTC_SIGNALING_URL),
+    webrtcIceServersJson: parseIceServersJson(raw.WEBRTC_ICE_SERVERS),
     // 既定はイメージ/開発の作業ディレクトリ基準（/app/client/dist、repo ルート client/dist）で単一の配置規約とする。
     clientDistPath: path.resolve("client/dist"),
     bufferHoldExpireMinutes: parseBoundedInt(
