@@ -39,7 +39,7 @@
 | 管理スマホ招待発行・消費 | command | 設定 UI（プライマリ権威） / `/pair/admin/` | 招待トークン（ハッシュ照合） | `DeviceAuthStore` | 不可（オンデマンド生成・1 回限り消費） |
 | ペアリング申請・承認・拒否・期限切れ | event | `/pair/` / `/pair/admin/` / `Clock` | 6 桁コード, 申請元ヒント, 端末名 | `DeviceAuthStore` | `shared/src/auth/pairing-fsm.ts` の単一純粋遷移関数 `transitionPairingState` に集約（Plan 009 Phase 2） |
 | 端末遠隔解除 | command | `/pair/admin/` | `deviceId` | `DeviceAuthStore` | 不可（解除後は `app` 層経由で対象 `deviceId` の WS 接続のみ `4401` 切断） |
-| 端末記憶トークン発行・検証・全失効 | command | WS `PRIMARY` / `DEVICE` 認証・PIN 変更 | `deviceId`, `trustToken` | `DeviceAuthStore` | 不可（SHA-256 ハッシュ比較・PIN 変更時に全失効） |
+| 端末記憶トークン発行・検証・全失効 | command | WS `PRIMARY` / `DEVICE` / `SECONDARY_DEVICE`・`POST /api/auth/verify-device`・PIN 変更 | `deviceId`, `trustToken` | `DeviceAuthStore` | 不可（SHA-256 ハッシュ比較・PIN 変更時に全失効） |
 
 ## 4. 集約と不変条件
 
@@ -62,7 +62,7 @@
   2. ゲート有効時、未承認リクエストは PIN 照合や `lockout.json` 更新へ到達させず HTTP `401` で遮断する。
   3. `cookieSecret` および `trustToken` の平文はログ・ステータス応答へ出力せず、サーバー永続化は `trustTokenSha256` のみとする（招待トークンもハッシュのみインメモリ保持）。
   4. PIN 変更時はメモリ上の全 `trustTokenSha256` を同期クリアした上で永続化し、次回接続時の PIN 省略ログインを即座に失効させる。
-  5. デバイス認証の ON / OFF 操作は車載設定エンドポイント（`PUT /api/auth/device-gate`・`completeOnboarding`）に一元化し、管理用スマホ画面（`/pair/admin/`）には切替 API を公開しない。OFF 化およびオンボーディング途中キャンセル時の `setGateEnabled(false)` は全登録端末・保留中ペアリング申請・未使用招待をクリアして `cookieSecret` を再生成し、残存データ有無にかかわらず PIN 省略ログイン（発行・判定・検証）は `enabled === true` のときのみ許可する。
+  5. デバイス認証の ON / OFF 操作は車載設定エンドポイント（`PUT /api/auth/device-gate`・`completeOnboarding`）に一元化し、管理用スマホ画面（`/pair/admin/`）には切替 API および状態確認カードを公開しない。また「ホーム画面に追加（Web アプリ化）」は OS の Cookie 領域分離により非対応とし、標準ブラウザのブックマーク運用のみを案内する。OFF 化およびオンボーディング途中キャンセル時の `setGateEnabled(false)` は全登録端末・保留中ペアリング申請・未使用招待をクリアして `cookieSecret` を再生成し、残存データ有無にかかわらず PIN 省略ログイン（HTTP `verify-device` / WS `DEVICE` / `SECONDARY_DEVICE` の発行・判定・検証）は `enabled === true` のときのみ許可する。
   6. 端末解除（`revoke`）時は当該 `deviceId` のみ無効化し、`app` 層経由でその `deviceId` に紐づく発行済みセッショントークン・保留中およびアクティブ WS 接続を同時失効・`4401` で切断する（`PRIMARY` 解除時は他の承認済み `SECONDARY_STREAMING` の先頭 1 台を `ACTING_PRIMARY` へ昇格させ視聴を継続）。
   7. `device-auth.json` は `FACTORY_RESET_DATA_ENTRIES` に含める。スマホ紛失時は `/data/device-auth.json` を削除してコンテナ再起動すればゲートのみ安全解除できる。
 - 状態変更経路: `DeviceAuthStore` の公開メソッドおよび `transitionPairingState` 経由のみ。

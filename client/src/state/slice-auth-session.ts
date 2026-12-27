@@ -18,6 +18,11 @@ import {
   navigateToPairingPage,
   triggerLocationReload,
 } from "./device-trust-pause.js";
+import {
+  openSettingsWithAuthCheck as openSettingsWithAuthCheckImpl,
+  openSettingsWithDeviceAuth as openSettingsWithDeviceAuthImpl,
+  submitPinReauth as submitPinReauthImpl,
+} from "./slice-auth-reauth.js";
 import { applyPrimarySessionStatus, applySessionRoleChanged } from "./slice-auth-role-frames.js";
 import type {
   AuthFailedFrame,
@@ -138,6 +143,14 @@ export class AuthSessionSlice {
     this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
     this.connectWithAuthPayload({ kind: "DEVICE" });
   }
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-32)
+  async loginSecondaryDevice(): Promise<void> {
+    clearPausedLocationHash();
+    this.autoDeviceAuthInFlight = false;
+    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
+    this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
+    this.connectWithAuthPayload({ kind: "SECONDARY_DEVICE" });
+  }
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   disconnectExplicit(): void {
     markPausedLocationHash();
@@ -168,50 +181,15 @@ export class AuthSessionSlice {
   }
   // Spec: docs/specs/01-auth-security.md#2.1
   openSettingsWithAuthCheck(initialPin = ""): void {
-    if (!this.ctx.getState().isAuthenticated) {
-      this.ctx.openModal({ kind: "pin_reauth", initialPin });
-      return;
-    }
-    this.ctx.openModal({ kind: "settings", activeTab: "browser" });
-    void this.ctx.fetchHealth();
-    void this.ctx.refreshSettings();
+    openSettingsWithAuthCheckImpl(this.ctx, initialPin);
+  }
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31)
+  openSettingsWithDeviceAuth(): Promise<boolean> {
+    return openSettingsWithDeviceAuthImpl(this.ctx);
   }
   // Spec: docs/specs/01-auth-security.md#2.1
-  async submitPinReauth(pin: string): Promise<boolean> {
-    this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
-    const result = await this.ctx.deps.rest.verifyPin(pin);
-    if (this.ctx.isDisposed()) {
-      return false;
-    }
-    if (!result.ok || !result.data.ok || typeof result.data.token !== "string") {
-      const remaining =
-        !result.ok && typeof result.data?.remainingAttempts === "number"
-          ? result.data.remainingAttempts
-          : this.ctx.getState().remainingPinAttempts;
-      this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: remaining });
-      const message = !result.ok ? result.error : (result.data.error ?? "PIN 認証に失敗しました");
-      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message });
-      if (remaining <= 0) {
-        this.ctx.clearOperationalTimers();
-        this.ctx.deps.transport.disconnect();
-        this.ctx.dispatch({ type: "CLOSE_MODAL" });
-        this.ctx.dispatch({ type: "SET_ROUTE", route: "LOCKED" });
-      }
-      return false;
-    }
-
-    const role = result.data.role ?? this.ctx.getState().role ?? "PRIMARY";
-    this.ctx.deps.rest.setToken(result.data.token);
-    this.ctx.deps.sessionStorage.save({ token: result.data.token, role });
-    this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: true });
-    this.ctx.dispatch({
-      type: "SET_PIN_ATTEMPTS",
-      remainingAttempts: AUTH_SECURITY_CONSTANTS.maxConsecutiveFailures,
-    });
-    this.ctx.openModal({ kind: "settings", activeTab: "browser" });
-    void this.ctx.fetchHealth();
-    void this.ctx.refreshSettings();
-    return true;
+  submitPinReauth(pin: string): Promise<boolean> {
+    return submitPinReauthImpl(this.ctx, pin);
   }
   // Spec: docs/specs/02-session-multidisplay.md#2.2
   reconnectFromSuperseded(): void {
@@ -447,7 +425,7 @@ export class AuthSessionSlice {
     if (message.remainingAttempts !== null) {
       this.ctx.dispatch({ type: "SET_PIN_ATTEMPTS", remainingAttempts: message.remainingAttempts });
     }
-    if (failedKind === "DEVICE") {
+    if (failedKind === "DEVICE" || failedKind === "SECONDARY_DEVICE") {
       const currentStatus = this.ctx.getState().systemStatus;
       if (currentStatus !== null) {
         this.ctx.dispatch({

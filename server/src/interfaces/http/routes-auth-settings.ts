@@ -16,6 +16,7 @@ import {
   buildTrustCookieHeader,
   createDeviceGateApiHook,
   extractVerifiedCarDeviceId,
+  extractVerifiedPinlessDeviceId,
   isRequestPinlessEligible,
 } from "./device-gate-middleware.js";
 
@@ -113,6 +114,43 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
         error: PIN_VERIFY_FAILURE_MESSAGES[result.reason],
         remainingAttempts: result.remainingAttempts,
       });
+    },
+  );
+
+  // Spec: docs/specs/01-auth-security.md#2.5 (AC-31) — 記憶済み 2 鍵 Cookie から無 PIN で PRIMARY Bearer トークンを発行
+  app.post(
+    "/api/auth/verify-device",
+    { preHandler: [rateLimitAuth, deviceGate] },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      if (!container.settings.getCurrent().isSetupCompleted) {
+        return reply.code(401).send({
+          ok: false,
+          code: "NOT_SETUP",
+          error: PIN_VERIFY_FAILURE_MESSAGES.NOT_SETUP,
+        });
+      }
+      if (container.auth.getLockoutStatus().isLocked) {
+        return reply.code(401).send({
+          ok: false,
+          code: "LOCKED",
+          error: PIN_VERIFY_FAILURE_MESSAGES.LOCKED,
+        });
+      }
+      const deviceId = extractVerifiedPinlessDeviceId(request, container.deviceAuth);
+      if (deviceId === null) {
+        return reply.code(401).send({
+          ok: false,
+          code: "DEVICE_NOT_TRUSTED",
+          error: "Device trust verification failed",
+        });
+      }
+      const issued = container.auth.issueToken("PRIMARY", deviceId);
+      return {
+        ok: true,
+        token: issued.token,
+        role: issued.role,
+      };
     },
   );
 

@@ -1,6 +1,6 @@
 import { PAIR_BASE_STYLE } from "./pair-pages.js";
 
-// Spec: docs/specs/07-ui-hud-settings.md#2.6 / AC-25・AC-26 (タッチ専用・localStorage 不使用・<video> 不使用)
+// Spec: docs/specs/07-ui-hud-settings.md#2.6 / AC-25・AC-26・AC-29 (タッチ専用・localStorage 不使用・<video> 不使用)
 export function renderAdminPairingHtml(): string {
   return `<!doctype html>
 <html lang="ja">
@@ -16,7 +16,7 @@ export function renderAdminPairingHtml(): string {
     <p>管理用スマホから車の承認申請と登録済み端末を管理します。</p>
     <div id="banner"></div>
 
-    <section id="bookmark-guide" class="item guide-box">
+    <section id="bookmark-guide" class="item guide-box" hidden>
       <div class="item-head">
         <strong>この画面を必ずブックマークしてください</strong>
       </div>
@@ -26,28 +26,21 @@ export function renderAdminPairingHtml(): string {
         <button id="share-url-btn" class="btn btn-secondary btn-sm" type="button">共有 / ブックマーク</button>
       </div>
       <div id="bookmark-steps" class="notice-list">
-        <div><strong>iOS Safari:</strong> 共有ボタン →「ブックマークを追加」または「ホーム画面に追加」</div>
-        <div><strong>Android Chrome:</strong> 右上メニュー ⋮ →「☆」または「ホーム画面に追加」</div>
+        <div><strong>iOS Safari:</strong> 共有ボタン →「ブックマークを追加」</div>
+        <div><strong>Android Chrome:</strong> 右上メニュー ⋮ →「☆（ブックマーク）」</div>
       </div>
       <ul class="notice-list">
+        <li><strong>「ホーム画面に追加（アプリ化）」は非対応</strong>です。OS 仕様で Cookie 領域が標準ブラウザと分離され未登録扱いになるため、必ず標準ブラウザのブックマークから開いてください。</li>
         <li><strong>固定ドメインの HTTPS URL が必須</strong>です（再起動等で URL が変わる環境では Cookie が引き継がれず非対応）。</li>
         <li>端末識別は <strong>Cookie</strong> で行うため、別ブラウザ・シークレットモード・Cookie 削除・機種変更では未承認扱いになります。</li>
         <li>万一スマホ紛失等で入れなくなった場合は、サーバーの <code>device-auth.json</code> を削除して再起動すると、設定や Chrome ログインを保持したまま解除できます。</li>
       </ul>
     </section>
 
-    <section id="gate-box" class="item" hidden>
-      <div class="item-head">
-        <strong>デバイス認証</strong>
-        <span id="gate-badge" class="badge">OFF</span>
-      </div>
-      <p class="notice-list">デバイス認証の ON / OFF は車載ブラウザの設定画面から行えます。</p>
-      <div class="row">
-        <button id="refresh-btn" class="btn btn-secondary btn-sm" type="button">更新</button>
-      </div>
-    </section>
-
-    <h2>承認待ちの申請</h2>
+    <div class="item-head">
+      <h2>承認待ちの申請</h2>
+      <button id="refresh-btn" class="btn btn-secondary btn-sm" type="button" hidden>更新</button>
+    </div>
     <div id="pending-list"><div class="empty">読み込み中...</div></div>
     <h2>登録済み端末</h2>
     <div id="device-list"><div class="empty">読み込み中...</div></div>
@@ -55,11 +48,10 @@ export function renderAdminPairingHtml(): string {
   <script>
   (function () {
     var bannerEl = document.getElementById("banner");
+    var bookmarkGuideEl = document.getElementById("bookmark-guide");
     var adminUrlEl = document.getElementById("admin-url-display");
     var copyUrlBtn = document.getElementById("copy-url-btn");
     var shareUrlBtn = document.getElementById("share-url-btn");
-    var gateBox = document.getElementById("gate-box");
-    var gateBadge = document.getElementById("gate-badge");
     var refreshBtn = document.getElementById("refresh-btn");
     var pendingEl = document.getElementById("pending-list");
     var deviceEl = document.getElementById("device-list");
@@ -109,7 +101,7 @@ export function renderAdminPairingHtml(): string {
         navigator.share({ title: "Tesroid デバイス認証管理", url: adminUrl }).catch(function () {});
         return;
       }
-      showBanner("ブラウザの共有／メニューから「ブックマーク」または「ホーム画面に追加」を選択してください。", true);
+      showBanner("標準ブラウザの共有／メニューから「ブックマーク」へ保存してください（ホーム画面のアプリ化は Cookie 分離のため非対応）。", true);
     });
 
     function formatTime(ms) {
@@ -276,10 +268,10 @@ export function renderAdminPairingHtml(): string {
       fetch("/pair/api/admin/state", { credentials: "same-origin" })
         .then(function (r) {
           if (r.status === 401) {
-            gateBox.hidden = true;
+            refreshBtn.hidden = true;
             pendingEl.textContent = "";
             deviceEl.textContent = "";
-            showBanner("管理用スマホとして登録されていません。Tesroid 設定画面の「デバイス認証」から招待 QR を発行して読み取ってください。", false);
+            showBanner("管理用スマホとして登録されていません。ホーム画面のアプリから開いている場合は標準ブラウザのブックマークから開いてください。未登録の場合は Tesroid 設定画面の「デバイス認証」から招待 QR を発行して読み取ってください。", false);
             return null;
           }
           if (!r.ok) throw new Error("state_failed");
@@ -288,10 +280,7 @@ export function renderAdminPairingHtml(): string {
         .then(function (data) {
           if (!data) return;
           if (skipIfEditing && isEditingInput()) return;
-          gateBox.hidden = false;
-          var enabled = Boolean(data.enabled);
-          gateBadge.textContent = enabled ? "ON（有効）" : "OFF（無効）";
-          gateBadge.className = enabled ? "badge badge-on" : "badge";
+          refreshBtn.hidden = false;
           renderPending(data.pending);
           renderDevices(data.devices);
         })
@@ -312,8 +301,12 @@ export function renderAdminPairingHtml(): string {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ invite: invite }),
       }).then(function (r) {
-        if (r.ok) showBanner("このスマホを管理端末として登録しました。上のボタンからこの画面をブックマークし、車載画面の案内に従って車両登録を完了してください。", true);
-        else showBanner("招待コードが無効または期限切れです。", false);
+        if (r.ok) {
+          bookmarkGuideEl.hidden = false;
+          showBanner("このスマホを管理端末として登録しました。上のボタンから標準ブラウザのブックマークへ保存し、車載画面の案内に従って車両登録を完了してください。", true);
+        } else {
+          showBanner("招待コードが無効または期限切れです。", false);
+        }
         loadState(false);
       }).catch(function () {
         showBanner("登録処理に失敗しました。", false);

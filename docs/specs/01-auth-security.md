@@ -119,8 +119,9 @@
 - **端末別 `pinless` 設定**: 管理用スマホの `/pair/admin/` で承認済み車載端末ごとに `pinless`（ON / OFF）を切り替えられる（点検・修理預け時に一時的に `false` へ戻す運用を想定）。
 - **二重鍵発行と認証**:
   - `pinless: true` の承認済み端末が初回 PIN 認証に成功すると、32 バイトランダム記憶トークンを発行し `tesroid_trust` Cookie（`HttpOnly; Secure; SameSite=Strict; Path=/`）として保存する。サーバーは SHA-256 ハッシュのみ `/data/device-auth.json` に永続化する。
-  - 次回接続時は WS ハンドシェイクヘッダーの 2 つの `HttpOnly` Cookie（`tesroid_device` + `tesroid_trust`）と `DEVICE` 認証フレームでプライマリ認証する（JS から秘密値は読めない）。
-  - 未信頼・無効・`pinless: false` の場合は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）を返し、`lockout.json` の失敗回数を消費せず PIN 画面へフォールバックする。
+  - 次回接続時は WS ハンドシェイクヘッダーの 2 つの `HttpOnly` Cookie（`tesroid_device` + `tesroid_trust`）と `DEVICE`（プライマリ接続）または `SECONDARY_DEVICE`（セカンダリ接続、`ACTING_PRIMARY` 稼働時は `4009` 拒否）認証フレームで認証する（JS から秘密値は読めない）。
+  - 設定画面を PIN 画面から直接開く場合は、`POST /api/auth/verify-device` で同じ 2 鍵 Cookie を検証し、セットアップ完了済みかつ未ロック状態に限り当該 `deviceId` に紐づく `PRIMARY` Bearer トークンを `Cache-Control: no-store` 付きで発行する。
+  - 未信頼・無効・`pinless: false` の場合は WS で `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）、HTTP で `401 DEVICE_NOT_TRUSTED` を返し、`lockout.json` の失敗回数を消費せず PIN 画面へフォールバックする。
 - **失効と明示停止時の抑止**:
   - PIN 変更時（`PUT /api/settings`）は全端末の記憶トークンを同期クリアして永続化する。端末解除時は当該端末の記憶トークンを即時削除する。
   - HUD「停止」による明示切断時はタブ内フラグ（`#paused=1`）で自動ログインを抑止し、PIN 画面の「PIN なしで接続」ボタンで手動再開できるようにする。
@@ -268,6 +269,14 @@
   - **Given** デバイス認証が `enabled: false` の状態で Step 2 の招待 QR を発行したサーバー（管理スマホが `/pair/api/admin/enroll` で仮登録済み、または未消費の状態）
   - **When** `PUT /api/auth/device-gate { enabled: false }` を実行する
   - **Then** `adminCount` は `0` に戻り、`cookieSecret` 再生成により仮登録スマホの `tesroid_admin` Cookie は `/pair/api/admin/state` で即座に HTTP `401` となり、未使用の招待トークンは `/pair/api/admin/enroll` で HTTP `404` となる。
+- **AC-31 (`POST /api/auth/verify-device` による記憶済み端末の無 PIN トークン発行と未信頼時の非消費フォールバック)**:
+  - **Given** セットアップ完了済み・未ロック状態で、`pinless: true` の記憶済み 2 鍵 Cookie を持つ端末および未信頼（または `pinless: false`）端末
+  - **When** `POST /api/auth/verify-device` を呼び出す
+  - **Then** 記憶済み端末には `Cache-Control: no-store` 付きで `deviceId` 束縛の `PRIMARY` Bearer トークンが HTTP `200` で発行され（`GET /api/settings` で受理）、未信頼端末には HTTP `401`（`code: "DEVICE_NOT_TRUSTED"`）が返り `lockout.json` の失敗回数は加算されない。
+- **AC-32 (WS `SECONDARY_DEVICE` による記憶済み端末の無 PIN セカンダリ接続と未信頼時フォールバック)**:
+  - **Given** セットアップ完了済み・未ロック状態で、`pinless: true` の記憶済み 2 鍵 Cookie を持つ端末（プライマリ不在時および稼働時）および未信頼端末
+  - **When** WS へ `SECONDARY_DEVICE:` 認証フレームを送信する
+  - **Then** 記憶済み端末はプライマリ不在時に `SECONDARY_STANDBY`・稼働時に `SECONDARY_STREAMING` で認証され（`ACTING_PRIMARY` 稼働時は `4009` 拒否）、未信頼端末は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）となり失敗回数を消費しない。
 
 ---
 

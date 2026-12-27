@@ -33,7 +33,7 @@ export interface DeviceSecurityState {
 export const DEVICE_AUTH_NOTICES: readonly string[] = [
   "固定ドメインの HTTPS URL が必須です（再起動等で URL が動的に変わる環境では Cookie が引き継がれず使用できません）。",
   "端末識別は Cookie で行います。別ブラウザへの切替・シークレットモード・Cookie 削除・機種変更をすると未承認扱いとなりログインできなくなります。",
-  "管理用スマホで開いた /pair/admin/ を必ずブックマーク（またはホーム画面に追加）してください。",
+  "管理用スマホで開いた /pair/admin/ を標準ブラウザのブックマークに必ず保存してください（「ホーム画面に追加」によるアプリ化は OS 仕様で Cookie 領域が分離されるため非対応です）。",
   "万一スマホ紛失や Cookie 消失で入れなくなった場合は、サーバー永続データ内の device-auth.json を削除して再起動すると、設定や Chrome ログインを保持したまま解除できます。",
 ];
 

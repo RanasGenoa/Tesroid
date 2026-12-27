@@ -23,6 +23,7 @@ import type { SessionAuthKernel } from "./session-auth-kernel.js";
 import {
   authenticatePrimaryDevice,
   authenticatePrimaryPin,
+  authenticateSecondaryDevice,
   authenticateSecondaryPin,
   authenticateToken,
 } from "./session-authenticate.js";
@@ -79,6 +80,10 @@ export class SessionService implements SessionServicePort {
 
   authenticatePrimaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
     return authenticatePrimaryDevice(this.kernel, transport);
+  }
+
+  authenticateSecondaryDevice(transport: SessionTransportPort): Promise<SessionAuthOutcome> {
+    return authenticateSecondaryDevice(this.kernel, transport);
   }
 
   authenticateSecondaryPin(
