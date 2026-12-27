@@ -128,7 +128,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 
 テスラ車載ブラウザで WebCodecs を有効にするため、**[docs/NETWORK.md](NETWORK.md)** の手順に沿って有効な公的 CA 証明書付き HTTPS/WSS で公開します。
 
-- **ポート 80 / 443 を開放できる自宅環境**: [パターン A: 自宅サーバー + リバースプロキシ (Caddy / Nginx)](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
+- **ポート 80 / 443 を開放できる自宅環境**: [パターン A: 自宅サーバー + リバースプロキシ (Caddy / Nginx)](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)（自宅グローバル IP が DNS に公開される点、および Cloudflare DNS 併用時はプロキシ OFF の DNS only 必須である点に注意）
   - 独自ドメインまたは無料 DDNS（DuckDNS 等）＋ Caddy なら数行の設定で自動 HTTPS 化できます。
   - 同じ NAS 上の他サービスと隔離したい場合は [セキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) を参照してください。
 - **CGNAT・二重ルーター等でポート開放できない環境**: [パターン B: クラウド VM / VPS](NETWORK.md#パターン-b-クラウド-vm--vps)
