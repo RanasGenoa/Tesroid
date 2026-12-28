@@ -290,12 +290,12 @@ sudo ufw enable
 - **完全 BYO 原則**: Tesroid 公式が共有リレーサーバーや共有 TURN サーバーを提供することはありません。ユーザー自身が自分の Cloudflare アカウント等へリレーをデプロイして運用します。
 
 #### 導入手順
-1. **自前リレーのデプロイ**: 同梱のオプションテンプレート **[`deploy/relay-worker/`](../deploy/relay-worker/README.md)** を使い、ご自身の Cloudflare アカウントに Worker + Durable Object をデプロイし、共有シークレット `RELAY_TOKEN` を設定します。
+1. **自前リレーのデプロイ**: 同梱のオプションテンプレート **[`deploy/relay-worker/`](../deploy/relay-worker/README.md)** を使い、ご自身の Cloudflare アカウントに Worker + Durable Object をデプロイし、共有シークレット `WEBRTC_RELAY_TOKEN` を設定します。
 2. **Tesroid 側 `.env` の設定**:
    ```dotenv
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<your-relay-worker>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<RELAY_TOKEN と同じランダム文字列>
+   WEBRTC_RELAY_TOKEN=<Worker の WEBRTC_RELAY_TOKEN と同じランダム文字列>
    # 厳格な Symmetric NAT / キャリア NAT 環境で P2P が張れない場合は自前 TURN を追加
    # WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.example.com:3478","username":"...","credential":"..."}]
    ```
