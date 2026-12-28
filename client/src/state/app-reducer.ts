@@ -13,6 +13,10 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
       return state.transportKind === action.transportKind
         ? state
         : { ...state, transportKind: action.transportKind };
+    case "SET_WEBRTC_ICE_PATH":
+      return state.webrtcIcePath === action.icePath
+        ? state
+        : { ...state, webrtcIcePath: action.icePath };
     case "SET_POWER_STATE":
       return state.powerState === action.powerState
         ? state

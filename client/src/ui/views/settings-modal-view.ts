@@ -309,7 +309,7 @@ export class SettingsModalView {
       enc === undefined
         ? "null"
         : `${enc.running ? "1" : "0"}:${enc.backend}:${enc.vaapiDriver ?? ""}:${enc.x264Preset ?? ""}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
-    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${state.transportKind}|${encSig}|${JSON.stringify(state.metricsSummary)}`;
+    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${state.transportKind}|${state.webrtcIcePath}|${encSig}|${JSON.stringify(state.metricsSummary)}`;
   }
 
   private async handleSaveGeneralPatch(

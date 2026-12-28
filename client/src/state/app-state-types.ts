@@ -17,6 +17,7 @@ import type { ClientTelemetryReporter } from "../observability/telemetry-client.
 import type {
   ClientClock,
   RestApiClientPort,
+  WebRtcIcePath,
   WsConnectionStatus,
   WsTransportPort,
 } from "../transport/ports.js";
@@ -71,6 +72,7 @@ export interface AppState {
   readonly route: AppRoute;
   readonly wsStatus: WsConnectionStatus;
   readonly transportKind: ClientTransportKind;
+  readonly webrtcIcePath: WebRtcIcePath;
   readonly powerState: PowerState;
   readonly streamingState: StreamingState;
   readonly role: SessionRole | null;
@@ -93,6 +95,7 @@ export type AppAction =
   | { readonly type: "SET_SYSTEM_STATUS"; readonly status: SystemStatusResponse }
   | { readonly type: "SET_WS_STATUS"; readonly wsStatus: WsConnectionStatus }
   | { readonly type: "SET_TRANSPORT_KIND"; readonly transportKind: ClientTransportKind }
+  | { readonly type: "SET_WEBRTC_ICE_PATH"; readonly icePath: WebRtcIcePath }
   | { readonly type: "SET_POWER_STATE"; readonly powerState: PowerState }
   | { readonly type: "SET_STREAMING_STATE"; readonly streamingState: StreamingState }
   | { readonly type: "SET_ROLE"; readonly role: SessionRole | null }
@@ -224,6 +227,7 @@ export function createInitialAppState(): AppState {
     route: "CONNECTING",
     wsStatus: "DISCONNECTED",
     transportKind: "ws",
+    webrtcIcePath: "unknown",
     powerState: "STOPPED",
     streamingState: createInitialStreamingState(),
     role: null,

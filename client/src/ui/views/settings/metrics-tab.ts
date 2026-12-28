@@ -1,4 +1,8 @@
-import type { EncoderHealthStatus, ServerDiagnosticsSnapshot } from "@tesroid/shared";
+import {
+  assertNever,
+  type EncoderHealthStatus,
+  type ServerDiagnosticsSnapshot,
+} from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
@@ -6,12 +10,23 @@ import { type SettingsTabContext, TWO_TAP_WINDOW_MS } from "./context.js";
 
 function formatConnectionStatus(
   transportKind: AppState["transportKind"],
+  webrtcIcePath: AppState["webrtcIcePath"],
   server: ServerDiagnosticsSnapshot | undefined,
 ): string {
-  if (transportKind === "webrtc") {
-    return server?.requestViaRelay === true ? "WebRTCリレー経由" : "WebRTC直結";
+  if (transportKind !== "webrtc") {
+    return "WebSocket直結";
   }
-  return "WebSocket直結";
+  const viaRelay = server?.requestViaRelay === true;
+  switch (webrtcIcePath) {
+    case "p2p":
+      return viaRelay ? "WebRTCリレー (P2P)" : "WebRTC直結 (P2P)";
+    case "turn":
+      return viaRelay ? "WebRTCリレー (TURN)" : "WebRTC直結 (TURN)";
+    case "unknown":
+      return viaRelay ? "WebRTCリレー経由" : "WebRTC直結";
+    default:
+      return assertNever(webrtcIcePath);
+  }
 }
 
 function formatEncoderStatus(encoder: EncoderHealthStatus | undefined): string {
@@ -87,7 +102,7 @@ export function renderMetricsTab(
   const statusCards: readonly [string, string, string][] = [
     [
       "接続状況",
-      formatConnectionStatus(state.transportKind, summary?.server),
+      formatConnectionStatus(state.transportKind, state.webrtcIcePath, summary?.server),
       "metric-value metric-value--blue",
     ],
     [

@@ -1,6 +1,11 @@
 import type { ClientTransportKind, TransportMode, WsCloseCode } from "@tesroid/shared";
 import { createBrowserWebRtcChannelFactory } from "./browser-webrtc-channel.js";
-import type { WsClientHandlers, WsConnectionStatus, WsTransportPort } from "./ports.js";
+import type {
+  WebRtcIcePath,
+  WsClientHandlers,
+  WsConnectionStatus,
+  WsTransportPort,
+} from "./ports.js";
 import { WebRtcClientTransport } from "./webrtc-client-adapter.js";
 import { ReconnectingWsClient } from "./ws-client.js";
 
@@ -81,6 +86,13 @@ export class SelectableClientTransport implements WsTransportPort {
 
   getTransportKind(): ClientTransportKind {
     return this.activeKind;
+  }
+
+  async getWebRtcIcePath(): Promise<WebRtcIcePath> {
+    if (this.activeKind !== "webrtc") {
+      return "unknown";
+    }
+    return (await this.webrtcTransport.getWebRtcIcePath?.()) ?? "unknown";
   }
 
   connect(url: string, handlers: WsClientHandlers): void {
