@@ -75,7 +75,7 @@
   1. `TRANSPORT_MODE=webrtc | both` かつ `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` の双方が有効設定された場合のみ接続を開始し、片方欠落時は fail-closed で起動しない。
   2. `WEBRTC_RELAY_TOKEN` は `Authorization: Bearer` ヘッダーのみへ設定し、URL クエリ・構造化ログ・`GET /api/status` へ一切露出させない。
   3. リクエストボディ `256 KiB`（`262,144` bytes）超過時は `app.inject()` 前に HTTP `413`、同時実行 RPC 上限 `16` 超過時は HTTP `503`、1 リクエスト `15,000 ms` 超過時は HTTP `504` の応答封筒を返す。
-  4. `app.inject()` 注入時はリレー報告の `clientIp` を `AuthRateLimiter` へ連携し、`/api/metrics/*`・`/api/telemetry/*` のループバック免除を決して発動させない。
+  4. `app.inject()` 注入時はリレー報告の `clientIp`（未指定時も非ループバック扱い）を `AuthRateLimiter` へ連携し、`/api/metrics/*`・`/api/telemetry/*` のループバック免除を決して発動させない。
   5. 再接続ライフサイクルは単一純粋遷移関数 `transitionRelayConnectionState`（`IDLE | CONNECTING | CONNECTED | BACKOFF | CLOSED`、`assertNever` 網羅）に集約し、サーバー終了時（Fastify `onClose`）に `CLOSED` へ遷移して保留タイマーと外向きソケットを確実に解放する。
 
 ### 全体不変条件（アーキテクチャ境界）

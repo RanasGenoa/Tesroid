@@ -317,10 +317,18 @@
   - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
   - **When** `transportMode` ごとに通常 URL または `?transport=webrtc` 付き URL でブートストラップ・接続を実行する
   - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では通常 URL で WebSocket・`?transport=webrtc` 指定時のみ WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
-- **AC-39 (外向き外部リレー RPC 転送・256 KiB 上限・`Set-Cookie` 透過・指数バックオフ再接続と終了時解放)**:
-  - **Given** `TRANSPORT_MODE=both` かつ有効な `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` を設定してインメモリ模擬リレーサーバーへ接続したサーバー（注入 `Clock` 付き）
-  - **When** （a）模擬リレー経由で `GET /api/status`・Cookie 発行を伴うエンドポイント・`POST /api/webrtc/signal` を転送する、（b）`256 KiB` 超のリクエストボディを送信する、（c）リレー接続を一時切断してバックオフ待機後に再接続させる、（d）サーバーを終了する
-  - **Then** （a）外向き接続は `Authorization: Bearer <token>` ヘッダーで認証され、`app.inject()` 経由で `Set-Cookie` 配列および Answer SDP が無欠落返却される、（b）`256 KiB` 超は `app.inject()` を呼ばず HTTP `413` が返る、（c）`transitionRelayConnectionState` に従い指数バックオフで自動再接続する、（d）サーバー終了時に `CLOSED` へ遷移しタイマーと外向きソケットがすべて解放される。
+- **AC-39 (外向き外部リレー正常 RPC 転送・Bearer 認証・`Set-Cookie` / Answer SDP 透過)**:
+  - **Given** `TRANSPORT_MODE=both` かつ有効な `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` でインメモリ模擬リレーへ接続したサーバー
+  - **When** 模擬リレー経由で Cookie 発行を伴うエンドポイントおよび `POST /api/webrtc/signal` の RPC 封筒を転送する
+  - **Then** 外向き接続は `Authorization: Bearer <token>` ヘッダーで認証され、`app.inject()` 経由で `Set-Cookie` 複数値配列と Answer SDP が無欠落で返却される。
+- **AC-40 (外向き外部リレー RPC のボディ上限 `413`・同時実行上限 `503`・タイムアウト `504`)**:
+  - **Given** `TRANSPORT_MODE=both` で模擬リレーへ接続したサーバー（上限: ボディ `256 KiB`・同時 RPC `16`・タイムアウト `15,000 ms`、注入 `Clock` 付き）
+  - **When** `256 KiB` 超のリクエストボディ送信、17 件目の同時 RPC 投入、または `15,000 ms` 超の未完了リクエストを発生させる
+  - **Then** ボディ超過は `app.inject()` を呼ばず HTTP `413`、同時実行超過は HTTP `503`、タイムアウト超過は HTTP `504` の応答封筒がそれぞれ返却される。
+- **AC-41 (`transitionRelayConnectionState` の指数バックオフ再接続と終了時 `CLOSED` 解放)**:
+  - **Given** 模擬リレーへ接続中のサーバーと単一純粋遷移関数 `transitionRelayConnectionState`（注入 `Clock` 付き）
+  - **When** 外向きリレー接続が一時切断してバックオフ待機（初期 `1,000 ms`・最大 `30,000 ms`）を経た後、サーバー終了（`onClose`）を実行する
+  - **Then** 切断時は `BACKOFF` を経て指数バックオフ間隔で自動再接続し、終了時は終端 `CLOSED` へ遷移して保留タイマーと外向きソケットがすべて解放され、以降のイベントを副作用ゼロで吸収する。
 
 ---
 
