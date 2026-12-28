@@ -482,6 +482,24 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     }
   });
 
+  it("Spec 09 AC-08: local builds select matching Chrome and cloudflared artifacts", () => {
+    const dockerfile = fs.readFileSync(path.join(rootDir, "Dockerfile"), "utf8");
+    const entrypoint = fs.readFileSync(path.join(rootDir, "docker/entrypoint.sh"), "utf8");
+    for (const script of [dockerfile, entrypoint]) {
+      expect(script).toContain('arch="$(dpkg --print-architecture)"');
+      expect(script).toContain(`google-chrome-stable_current_\${arch}.deb`);
+      expect(script).not.toContain("current_amd64.deb");
+    }
+    expect(dockerfile).toContain(`"\${pkg_arch}" = "$arch"`);
+    expect(entrypoint).toContain(`"\${pkg_arch}" != "$arch"`);
+    expect(dockerfile).toContain('arm64) intel_drivers=""');
+    expect(dockerfile).toContain(`cloudflared-linux-\${arch}`);
+    expect(dockerfile).toContain('CLOUDFLARED_SHA256="$CLOUDFLARED_SHA256_ARM64"');
+    expect(dockerfile).toContain(
+      "ARG CLOUDFLARED_SHA256_ARM64=b155cec3e48e489cfb8e5c602769fb8c771083018d8881d68b4d18a791567c5a",
+    );
+  });
+
   it("Spec 09 AC-01/02/05: Dockerfile preserves no-systemd APT pinning, dbus-x11, --no-install-recommends, INSTALL_CHROME=false, Node 22, and valid scripts/workflows", async () => {
     const dockerfile = fs.readFileSync(path.join(rootDir, "Dockerfile"), "utf8");
     const entrypoint = fs.readFileSync(path.join(rootDir, "docker/entrypoint.sh"), "utf8");
@@ -493,8 +511,8 @@ describe("Architecture & Specification Invariant Guardrails", () => {
       "utf8",
     );
 
-    expect(dockerfile).toContain("FROM --platform=linux/amd64 node:22-slim AS builder");
-    expect(dockerfile).toContain("FROM --platform=linux/amd64 ubuntu:24.04 AS runtime");
+    expect(dockerfile).toContain("FROM node:22-slim AS builder");
+    expect(dockerfile).toContain("FROM ubuntu:24.04 AS runtime");
     expect(dockerfile).toContain("node_22.x");
     expect(dockerfile).toContain("ARG INSTALL_CHROME=false");
     expect(dockerfile).toContain("ARG CLOUDFLARED_VERSION=2026.11.1");

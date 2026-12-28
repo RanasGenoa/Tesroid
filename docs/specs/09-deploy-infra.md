@@ -9,7 +9,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 ## 2. 機能要件（入力・処理・出力・状態遷移）
 
 ### 2.1 単一コンテナ基盤 & ホストカーネル非依存原則
-- **対象プラットフォーム**: `linux/amd64` (`x86_64`) 専用（推奨メモリ 2 GB 以上、ARM64 / Raspberry Pi 等は非対応を明示）。
+- **対象プラットフォーム**: `linux/amd64` (`x86_64`) を公開イメージ・自動導入の対象とする（推奨メモリ 2 GB 以上）。ローカルビルドでは linux/arm64 の CPU モードも対象とする。
 - **マルチステージコンテナ構成 & Node.js 22 LTS 統一**:
   - ビルドステージ・ランタイムステージ・CI 実行環境すべてを **Node.js 22 LTS** へ統一する。
   - Ubuntu 24.04 ランタイム上に Node.js 22、マルチ GPU VAAPI ドライバ群（`libva2`, `libva-drm2`, `intel-media-va-driver-non-free`, `i965-va-driver-shaders`, `mesa-va-drivers`, `libdrm-amdgpu1`, `vainfo`）、仮想ディスプレイ/音声/エンコーダ（Xvfb, Openbox, wmctrl, PulseAudio, FFmpeg）、日本語・絵文字フォント（Noto CJK / Color Emoji）を集約する。
@@ -22,7 +22,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 ### 2.2 Google Chrome ライセンス準拠の配布契約
 - 公開レジストリ（GHCR 等）へ配布する事前ビルドイメージはビルド引数 `INSTALL_CHROME=false` とし、Google Chrome パッケージを一切同梱しない。
-- コンテナ初回起動時、未導入であれば公式パッケージ（`google-chrome-stable_current_amd64.deb`）を TLS 1.2+ で自動取得し、`dpkg-deb` でパッケージ妥当性を検証した上で導入・キャッシュ削除する（ローカルソースビルド時は `INSTALL_CHROME=true` での事前同梱を許容）。
+- コンテナ初回起動時、未導入であれば公式パッケージ（`google-chrome-stable_current_<arch>.deb`）を TLS 1.2+ で自動取得し、`dpkg-deb` でパッケージ妥当性を検証した上で導入・キャッシュ削除する（ローカルソースビルド時は `INSTALL_CHROME=true` での事前同梱を許容）。
 
 ### 2.3 内蔵 Cloudflare Tunnel & トークン秘匿（後方互換・非推奨）
 - バージョン固定（`2026.11.1`）および SHA256 ハッシュ検証済み `cloudflared` をコンテナへ内蔵する。
@@ -120,11 +120,15 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `TESROID_LOG_DIR`（未設定・空白・有効パス）および `TRUST_PROXY`（未設定・空・不正値・`loopback`・`TRUE`）
   - **When** `parseServerEnv` でサーバー環境設定を解析する
   - **Then** `TESROID_LOG_DIR` の未設定・空白は OFF 扱いとなり、`TRUST_PROXY` の未設定・空・不正値はすべて安全側 `"false"` へフォールバックし、`"loopback"` / `"true"` のみそのまま受理される。
-- **AC-08 (`TRANSPORT_MODE` / `WEBRTC_*` 環境変数の厳密パースと既定 `ws` フォールバック)**:
+- **AC-08 (ローカル CPU ビルドのアーキテクチャ選択)**:
+  - **Given** amd64 または arm64 をターゲットにビルドする。
+  - **When** ビルド時または初回起動時に Chrome を取得する。
+  - **Then** 対象に合う公式 deb のパッケージ名とアーキテクチャを検証し、不一致なら導入しない。cloudflared は同じ対象の SHA-256 で検証し、Intel 専用ドライバは amd64 に限定する。
+- **AC-09 (`TRANSPORT_MODE` / `WEBRTC_*` 環境変数の厳密パースと既定 `ws` フォールバック)**:
   - **Given** `TRANSPORT_MODE`（未設定・空・不正値・`webrtc`・`BOTH`）、`WEBRTC_SIGNALING_URL`（未設定・非 HTTP/WS URL・有効 HTTPS/WSS URL）、および `WEBRTC_ICE_SERVERS`（未設定・不正 JSON・オブジェクト JSON・配列 JSON）
   - **When** `parseServerEnv` でサーバー環境設定を解析する
   - **Then** `TRANSPORT_MODE` の未設定・空・不正値は `"ws"` へフォールバックし有効値のみ小文字正規化して受理され、不正な `WEBRTC_SIGNALING_URL` は `null`、配列以外または破損した `WEBRTC_ICE_SERVERS` は `null` となる。
-- **AC-09 (`WEBRTC_RELAY_TOKEN` の厳密パース・fail-closed 起動条件・機密非露出)**:
+- **AC-10 (`WEBRTC_RELAY_TOKEN` の厳密パース・fail-closed 起動条件・機密非露出)**:
   - **Given** `WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の組合せ（両方未設定・片方のみ設定・空白のみ・両方有効設定）
   - **When** `parseServerEnv` で解析し、外向きリレークライアント初期化・`GET /api/status`・構造化ログ出力を実行する
   - **Then** 空白のみのトークンは `null` へ正規化され、URL とトークンの双方が有効でない限り外向きリレー接続は開始されず（fail-closed）、接続時はトークンが `Authorization: Bearer` ヘッダーのみに送出されて URL クエリ・構造化ログ・`GET /api/status` のいずれにも露出しない。

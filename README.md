@@ -132,7 +132,7 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 
 ## 動作要件
 
-- **アーキテクチャ**: `x86_64` (`amd64`) 専用（ARM64 / Raspberry Pi 等は非対応）
+- **アーキテクチャ**: `x86_64` (`amd64`) 向けに公開。ARM64 は [CPU 版のローカルビルド](docs/DEPLOYMENT.md#arm64-で-cpu-版をローカルビルドする場合) で利用可能
 - **OS**: Linux (`Ubuntu / Debian / TrueNAS SCALE` 等)、Windows 10 / 11（Docker Desktop for Windows / WSL2 バックエンド）
 - **メモリ / ソフトウェア**: 2 GB 以上推奨 / Docker Engine 24.0+ & Docker Compose v2.0+
 - **ネットワーク**: テスラ車載ブラウザ接続には **公的 CA による HTTPS (SSL/TLS)** が必須（[docs/NETWORK.md](docs/NETWORK.md)）

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=linux/amd64 node:22-slim AS builder
+FROM node:22-slim AS builder
 
 WORKDIR /app
 
@@ -17,10 +17,11 @@ COPY client ./client
 
 RUN npm run build && npm prune --omit=dev
 
-FROM --platform=linux/amd64 ubuntu:24.04 AS runtime
+FROM ubuntu:24.04 AS runtime
 
 ARG INSTALL_CHROME=false
 ARG CLOUDFLARED_VERSION=2026.11.1
+ARG CLOUDFLARED_SHA256_ARM64=b155cec3e48e489cfb8e5c602769fb8c771083018d8881d68b4d18a791567c5a
 ARG CLOUDFLARED_SHA256=97bb3b02d23a5980fc9c15a1a270e692da1923f103f920d5b16d4931d5ab55e7
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -37,6 +38,11 @@ RUN set -eux; \
     sed -i 's/^Components: main$/Components: main universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources; \
     sed -i 's/^Components: main restricted$/Components: main restricted universe multiverse/' /etc/apt/sources.list.d/ubuntu.sources; \
   fi; \
+  case "$(dpkg --print-architecture)" in \
+    amd64) intel_drivers="intel-media-va-driver-non-free i965-va-driver-shaders" ;; \
+    arm64) intel_drivers="" ;; \
+    *) echo "Unsupported architecture" >&2; exit 1 ;; \
+  esac; \
   apt-get update; \
   apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -57,8 +63,7 @@ RUN set -eux; \
     ffmpeg \
     libva2 \
     libva-drm2 \
-    intel-media-va-driver-non-free \
-    i965-va-driver-shaders \
+    $intel_drivers \
     mesa-va-drivers \
     libdrm-amdgpu1 \
     vainfo \
@@ -116,25 +121,28 @@ RUN mkdir -p /etc/xdg/openbox && printf '%s\n' \
   > /etc/xdg/openbox/rc.xml
 
 RUN set -eux; \
+  arch="$(dpkg --print-architecture)"; \
+  if [ "$arch" = "arm64" ]; then CLOUDFLARED_SHA256="$CLOUDFLARED_SHA256_ARM64"; fi; \
   curl --proto '=https' --tlsv1.2 -fsSL \
-    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
+    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
     -o /usr/local/bin/cloudflared; \
   echo "${CLOUDFLARED_SHA256}  /usr/local/bin/cloudflared" | sha256sum -c -; \
   chmod 0755 /usr/local/bin/cloudflared
 
 RUN set -eux; \
   if [ "${INSTALL_CHROME}" = "true" ]; then \
+    arch="$(dpkg --print-architecture)"; \
     tmp_dir="$(mktemp -d)"; \
     trap 'rm -rf "${tmp_dir}"' EXIT; \
-    deb_file="${tmp_dir}/google-chrome-stable_current_amd64.deb"; \
+    deb_file="${tmp_dir}/google-chrome-stable_current_${arch}.deb"; \
     curl --proto '=https' --tlsv1.2 -fsSL \
-      https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+      https://dl.google.com/linux/direct/google-chrome-stable_current_${arch}.deb \
       -o "${deb_file}"; \
     dpkg-deb --info "${deb_file}" >/dev/null; \
     pkg_name="$(dpkg-deb --field "${deb_file}" Package)"; \
     pkg_arch="$(dpkg-deb --field "${deb_file}" Architecture)"; \
     [ "${pkg_name}" = "google-chrome-stable" ]; \
-    [ "${pkg_arch}" = "amd64" ]; \
+    [ "${pkg_arch}" = "$arch" ]; \
     apt-get update; \
     apt-get install -y --no-install-recommends "${deb_file}"; \
     rm -rf /var/lib/apt/lists/*; \

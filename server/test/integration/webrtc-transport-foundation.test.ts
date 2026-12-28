@@ -319,7 +319,7 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
   });
 });
 
-describe("仕様 09 AC-08 TRANSPORT_MODE / WEBRTC_* 環境変数の厳密パースと既定 ws フォールバック", () => {
+describe("仕様 09 AC-09 TRANSPORT_MODE / WEBRTC_* 環境変数の厳密パースと既定 ws フォールバック", () => {
   it("parses TRANSPORT_MODE, WEBRTC_SIGNALING_URL, and WEBRTC_ICE_SERVERS strictly with safe defaults", () => {
     const empty = parseServerEnv({});
     expect(empty.transportMode).toBe("ws");

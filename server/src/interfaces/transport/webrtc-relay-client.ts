@@ -67,7 +67,7 @@ export interface WebRtcRelayClientDeps {
   readonly options?: WebRtcRelayClientOptions;
 }
 
-// Spec: docs/specs/09-deploy-infra.md#2.4 (AC-09)
+// Spec: docs/specs/09-deploy-infra.md#2.4 (AC-10)
 export function resolveWebRtcRelayConfig(
   env: Pick<ServerEnvConfig, "transportMode" | "webrtcSignalingUrl" | "webrtcRelayToken">,
 ): WebRtcRelayResolvedConfig | null {
