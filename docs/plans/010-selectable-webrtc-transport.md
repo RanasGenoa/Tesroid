@@ -36,16 +36,16 @@ Tesroid は **「外部サービスゼロの 100% セルフホスト（WebSocket
 
 | フェーズ | 到達点 | 主な成果物 |
 | :--- | :--- | :--- |
-| **Phase 0（完了）** | フル DDD 設計・仕様書・計画合意 | `docs/domain/transport.md`, `docs/plans/010-selectable-webrtc-transport.md`, `docs/specs/03`（§2.7, AC-32〜35）, `docs/specs/09`（AC-08）, `docs/architecture.md` |
+| **Phase 0（完了）** | フル DDD 設計・仕様書・計画合意 | `docs/domain/transport.md`, `docs/plans/010-selectable-webrtc-transport.md`, `docs/specs/03`（§2.7, AC-32〜35）, `docs/specs/09`（AC-09）, `docs/architecture.md` |
 | **Phase 1（完了）** | 純粋コーデック・FSM・アダプタ境界・インメモリ結合検証 | `shared/src/transport/`（16 KiB 分割/再構成・クローズ封筒・`transitionSignalingState`）, `server/src/infra/env.ts`（`TRANSPORT_MODE` / `WEBRTC_*`）, `server/src/interfaces/transport/webrtc-data-channel-adapter.ts`, `client/src/transport/webrtc-client-adapter.ts`, 単体・結合テスト（既存ドメイン無変更で 256 KiB 映像・`4009`/`1008` 伝搬・バックプレッシャー検証） |
 | **Phase 2（完了: PR #286〜#289）** | 同一オリジン実ブラウザ WebRTC 疎通 & 負荷 Go/No-Go 検証 | **PR #286**: 仕様・ドメイン更新（仕様 01 AC-33〜34・仕様 03 AC-36〜38・仕様 09・`domain/transport.md`）<br>**PR #287**: `werift@0.29.4` 隔離アダプタ（`werift-peer-adapter.ts`）、`WebRtcPeerRegistry`、`POST /api/webrtc/signal`（Vanilla ICE 1 往復・`AuthRateLimiter`・`deviceGate`・2 鍵 Cookie 引き継ぎ・`4401` 切断）、`GET /api/status` `transportMode`、結合テスト<br>**PR #288 / #289**: クライアント `RTCPeerConnection`・`SelectableClientTransport`（`both` 時は既定 WS ＋ `?transport=webrtc` 切替）、同期例外ガード修正、TrueNAS 一時コンテナ実 Chrome E2E・2.0 Mbps / 60 fps 負荷計測 Go 判定 |
-| **Phase 3（完了: PR #290・PR #294・PR-3）** | ポート開放不要・自宅 IP 非公開モード（オプトイン・完全 BYO） | **PR #290**: 仕様・ドメイン更新（仕様 01 AC-35〜36・仕様 03 §2.7 / AC-39〜41・仕様 09 §2.4 / AC-09・`domain/transport.md`・本計画書）<br>**PR #294**: `shared/src/transport/relay-rpc.ts`（純粋 RPC 封筒検証＋単一純粋再接続 FSM）、`server/src/infra/env.ts`（`WEBRTC_RELAY_TOKEN`）、`server/src/interfaces/transport/webrtc-relay-client.ts`（外向き WS クライアント＋`app.inject()` ブリッジ＋`onClose` 解放）、インメモリ模擬リレーによる AC-39〜41 / AC-35〜36 / AC-09 結合テスト<br>**PR-3**: 薄い任意 BYO リレーテンプレート（`deploy/relay-worker/`、Cloudflare Workers + Durable Objects 向け参考実装・コア SDK 依存ゼロ）、`.env.example` および `docs/NETWORK.md` 導入ガイド |
+| **Phase 3（完了: PR #290・PR #294・PR #295）** | ポート開放不要・自宅 IP 非公開モード（オプトイン・完全 BYO） | **PR #290**: 仕様・ドメイン更新（仕様 01 AC-35〜36・仕様 03 §2.7 / AC-39〜41・仕様 09 §2.4 / AC-10・`domain/transport.md`・本計画書）<br>**PR #294**: `shared/src/transport/relay-rpc.ts`（純粋 RPC 封筒検証＋単一純粋再接続 FSM）、`server/src/infra/env.ts`（`WEBRTC_RELAY_TOKEN`）、`server/src/interfaces/transport/webrtc-relay-client.ts`（外向き WS クライアント＋`app.inject()` ブリッジ＋`onClose` 解放）、インメモリ模擬リレーによる AC-39〜41 / AC-35〜36 / AC-10 結合テスト<br>**PR #295**: 薄い任意 BYO リレーテンプレート（`deploy/relay-worker/`、Cloudflare Workers + Durable Objects 向け参考実装・コア SDK 依存ゼロ）、`.env.example` および `docs/NETWORK.md` 導入ガイド |
 
 ---
 
 ## 5. Phase 1 の検証基準（達成済み）
 
-- 仕様 03 AC-32〜AC-35 および仕様 09 AC-08 に対応する `1 AC = 1 describe` のテストがすべて PASS すること。
+- 仕様 03 AC-32〜AC-35 および仕様 09 AC-09 に対応する `1 AC = 1 describe` のテストがすべて PASS すること。
 - `npm run check`（Biome + `tsc --noEmit`）・`npm test`（`test/guardrails/invariants.test.ts` 含む）・`npm run build` がすべて PASS すること。
 - `server/src/domains/*` および `client/src/media` / `client/src/ui` への差分がゼロであること。
 
@@ -63,6 +63,6 @@ Tesroid は **「外部サービスゼロの 100% セルフホスト（WebSocket
 
 ## 7. Phase 3 の検証基準（達成済み）
 
-- **仕様 AC 網羅**: 仕様 01 AC-35〜AC-36・仕様 03 AC-39〜AC-41・仕様 09 AC-09 に対応する `1 AC = 1 describe` テスト（インメモリ模擬リレー使用・実クラウド依存ゼロ）が全 PASS（PR #294 マージ済み）。
+- **仕様 AC 網羅**: 仕様 01 AC-35〜AC-36・仕様 03 AC-39〜AC-41・仕様 09 AC-10 に対応する `1 AC = 1 describe` テスト（インメモリ模擬リレー使用・実クラウド依存ゼロ）が全 PASS（PR #294 マージ済み）。
 - **品質ゲート & 非汚染**: `npm run check` / `npm test`（75 ファイル・548 テスト）/ `npm run build` が全 PASS し、`server/src/domains/*`・`client/src/media`・`client/src/ui` への差分ゼロを維持。
 - **完全 BYO & 既定 `ws` 不変**: Tesroid コアに特定クラウド SDK 依存を追加せず、任意テンプレートを `deploy/relay-worker/` へ分離。`TRANSPORT_MODE=ws`（既定）および URL / トークン片方欠落時は fail-closed で外向き接続を開始しない。

@@ -43,7 +43,7 @@ afterEach(async () => {
   }
 });
 
-describe("仕様 09 AC-09 WEBRTC_RELAY_TOKEN の厳密パース・fail-closed 起動条件・機密非露出", () => {
+describe("仕様 09 AC-10 WEBRTC_RELAY_TOKEN の厳密パース・fail-closed 起動条件・機密非露出", () => {
   it("normalizes blank tokens to null, stays fail-closed unless both URL and token are present, and never leaks the token in query, logs, or /api/status", async () => {
     expect(parseServerEnv({}).webrtcRelayToken).toBeNull();
     expect(parseServerEnv({ WEBRTC_RELAY_TOKEN: "   " }).webrtcRelayToken).toBeNull();
@@ -75,7 +75,7 @@ describe("仕様 09 AC-09 WEBRTC_RELAY_TOKEN の厳密パース・fail-closed �
     ).toBeNull();
 
     const secretToken = "relay-super-secret-token-xyz";
-    const dataDir = await makeTempDir("tesroid-relay-ac09-", tempDirs);
+    const dataDir = await makeTempDir("tesroid-relay-ac10-", tempDirs);
     const logger = new RecordingLogger();
     const container = createAppContainer(makeRelayEnv(dataDir, "both", relay.wsUrl, secretToken), {
       clock: new FakeClock(),

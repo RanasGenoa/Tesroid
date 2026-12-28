@@ -114,10 +114,12 @@ install_chrome_if_missing() {
   }
   trap cleanup_chrome_tmp RETURN
 
-  local deb_file="${tmp_dir}/google-chrome-stable_current_amd64.deb"
-  echo "Downloading Google Chrome Stable (amd64) over TLS..."
+  local arch
+  arch="$(dpkg --print-architecture)"
+  local deb_file="${tmp_dir}/google-chrome-stable_current_${arch}.deb"
+  echo "Downloading Google Chrome Stable (${arch}) over TLS..."
   curl --proto '=https' --tlsv1.2 -fsSL \
-    "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" \
+    "https://dl.google.com/linux/direct/google-chrome-stable_current_${arch}.deb" \
     -o "${deb_file}"
 
   if ! dpkg-deb --info "${deb_file}" >/dev/null 2>&1; then
@@ -128,7 +130,7 @@ install_chrome_if_missing() {
   local pkg_name pkg_arch
   pkg_name="$(dpkg-deb --field "${deb_file}" Package || true)"
   pkg_arch="$(dpkg-deb --field "${deb_file}" Architecture || true)"
-  if [[ "${pkg_name}" != "google-chrome-stable" || "${pkg_arch}" != "amd64" ]]; then
+  if [[ "${pkg_name}" != "google-chrome-stable" || "${pkg_arch}" != "$arch" ]]; then
     echo "Unexpected Chrome package metadata: Package=${pkg_name} Architecture=${pkg_arch}" >&2
     return 1
   fi

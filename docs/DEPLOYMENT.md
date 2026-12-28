@@ -50,7 +50,7 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
 3. **ローカルイメージのビルドと起動**:
    ```bash
    # Chrome 同梱イメージをローカルビルド（パブリックレジストリへの再配布は禁止）
-   docker build --build-arg INSTALL_CHROME=true -t ghcr.io/ranasgenoa/tesroid:latest .
+   docker build --platform linux/amd64 --build-arg INSTALL_CHROME=true -t ghcr.io/ranasgenoa/tesroid:latest .
 
    # 設定した COMPOSE_PROFILES で起動
    docker compose up -d
@@ -61,6 +61,19 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
    docker compose logs -f
    ```
    起動後、リバースプロキシ経由（またはローカル検証プロキシ `npm run proxy`）でアクセスし、初期 PIN コード（半角数字 4〜8 桁）を登録してください。
+
+### ARM64 で CPU 版をローカルビルドする場合
+
+ARM64 ホストでは上記の手順 3 の代わりに、リポジトリ直下で以下を実行します。公開イメージと自動インストーラーは amd64 向けです。GPU 支援や個別のボードでの性能は対象外です。
+
+```bash
+docker build --platform linux/arm64 -t tesroid:local-arm64 .
+docker run -d --name tesroid-arm64 --platform linux/arm64 --shm-size=1g \
+  -p 127.0.0.1:9001:8080 -v tesroid-arm64-data:/data \
+  -e ENCODER_MODE=software tesroid:local-arm64
+```
+
+初回起動時に ARM64 版の Google Chrome を取得します。ログは `docker logs -f tesroid-arm64`、動作確認は `http://127.0.0.1:9001/api/health` で行います。この例はローカル限定で、Compose の `.env` は読み込みません。
 
 ---
 
