@@ -4,7 +4,7 @@ import { TouchInputProcessor, ViewportResizeReporter } from "./input/index.js";
 import { type CanvasElementLike, PlaybackController } from "./media/index.js";
 import { ClientMetricsCollector, ClientTelemetryReporter } from "./observability/index.js";
 import { AppStore, BrowserTabSessionStorage } from "./state/index.js";
-import { FetchRestApiClient, ReconnectingWsClient } from "./transport/index.js";
+import { FetchRestApiClient, SelectableClientTransport } from "./transport/index.js";
 import {
   AppModalsView,
   HudBarView,
@@ -30,7 +30,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const modalRoot = root.querySelector("#modal-root") as HTMLElement | null;
 
   const rest = new FetchRestApiClient();
-  const transport = new ReconnectingWsClient();
+  const transport = new SelectableClientTransport();
   const sessionStorage = new BrowserTabSessionStorage();
   const metrics = new ClientMetricsCollector({ transport });
   const telemetry = new ClientTelemetryReporter({ transport });
@@ -173,6 +173,13 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const unsubscribe = store.subscribe((nextState) => {
     const prev = prevState;
     prevState = nextState;
+
+    if (
+      prev.systemStatus !== nextState.systemStatus &&
+      nextState.systemStatus?.transportMode !== undefined
+    ) {
+      transport.setServerTransportMode(nextState.systemStatus.transportMode);
+    }
 
     if (
       prev.route !== nextState.route ||
