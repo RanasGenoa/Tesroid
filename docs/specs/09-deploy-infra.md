@@ -9,7 +9,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 ## 2. 機能要件（入力・処理・出力・状態遷移）
 
 ### 2.1 単一コンテナ基盤 & ホストカーネル非依存原則
-- **対象プラットフォーム**: `linux/amd64` (`x86_64`) 専用（推奨メモリ 2 GB 以上、ARM64 / Raspberry Pi 等は非対応を明示）。
+- **対象プラットフォーム**: `linux/amd64` (`x86_64`) を公開イメージ・自動導入の対象とする（推奨メモリ 2 GB 以上）。ローカルビルドでは linux/arm64 の CPU モードも対象とする。
 - **マルチステージコンテナ構成 & Node.js 22 LTS 統一**:
   - ビルドステージ・ランタイムステージ・CI 実行環境すべてを **Node.js 22 LTS** へ統一する。
   - Ubuntu 24.04 ランタイム上に Node.js 22、マルチ GPU VAAPI ドライバ群（`libva2`, `libva-drm2`, `intel-media-va-driver-non-free`, `i965-va-driver-shaders`, `mesa-va-drivers`, `libdrm-amdgpu1`, `vainfo`）、仮想ディスプレイ/音声/エンコーダ（Xvfb, Openbox, wmctrl, PulseAudio, FFmpeg）、日本語・絵文字フォント（Noto CJK / Color Emoji）を集約する。
@@ -22,7 +22,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 ### 2.2 Google Chrome ライセンス準拠の配布契約
 - 公開レジストリ（GHCR 等）へ配布する事前ビルドイメージはビルド引数 `INSTALL_CHROME=false` とし、Google Chrome パッケージを一切同梱しない。
-- コンテナ初回起動時、未導入であれば公式パッケージ（`google-chrome-stable_current_amd64.deb`）を TLS 1.2+ で自動取得し、`dpkg-deb` でパッケージ妥当性を検証した上で導入・キャッシュ削除する（ローカルソースビルド時は `INSTALL_CHROME=true` での事前同梱を許容）。
+- コンテナ初回起動時、未導入であれば公式パッケージ（`google-chrome-stable_current_<arch>.deb`）を TLS 1.2+ で自動取得し、`dpkg-deb` でパッケージ妥当性を検証した上で導入・キャッシュ削除する（ローカルソースビルド時は `INSTALL_CHROME=true` での事前同梱を許容）。
 
 ### 2.3 内蔵 Cloudflare Tunnel & トークン秘匿（後方互換・非推奨）
 - バージョン固定（`2026.11.1`）および SHA256 ハッシュ検証済み `cloudflared` をコンテナへ内蔵する。
@@ -118,6 +118,11 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Then** `TESROID_LOG_DIR` の未設定・空白は OFF 扱いとなり、`TRUST_PROXY` の未設定・空・不正値はすべて安全側 `"false"` へフォールバックし、`"loopback"` / `"true"` のみそのまま受理される。
 
 ---
+
+- **AC-08 (ローカル CPU ビルドのアーキテクチャ選択)**:
+  - **Given** amd64 または arm64 をターゲットにビルドする。
+  - **When** ビルド時または初回起動時に Chrome を取得する。
+  - **Then** 対象に合う公式 deb のパッケージ名とアーキテクチャを検証し、不一致なら導入しない。cloudflared は同じ対象の SHA-256 で検証し、Intel 専用ドライバは amd64 に限定する。
 
 ## 6. 要確認事項
 
