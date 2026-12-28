@@ -18,3 +18,13 @@ export interface WebRtcSignalAnswerResponse {
   readonly type: "answer";
   readonly sdp: string;
 }
+
+export interface WebRtcIceServerConfig {
+  readonly urls: string | readonly string[];
+  readonly username?: string;
+  readonly credential?: string;
+}
+
+export interface WebRtcIceConfigResponse {
+  readonly iceServers: readonly WebRtcIceServerConfig[];
+}

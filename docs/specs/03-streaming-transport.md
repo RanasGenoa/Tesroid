@@ -132,6 +132,11 @@
   - **Vanilla ICE（1 往復完結）**: クライアントは `ordered: true`・ラベル `"tesroid"` の DataChannel を作成し、ICE gathering 完了（上限 `3,000 ms` タイムアウト）後の Offer SDP を `{ type: "offer", sdp: string }` として `credentials: "same-origin"` 付きで送信する。サーバーは `WebRtcPeerPort`（Pure TypeScript `werift` を単一アダプタへ隔離）で受理し、ICE gathering 完了後の Answer SDP を `{ type: "answer", sdp: string }`（`Cache-Control: no-store`）で返却する。
   - **セキュリティ同等性（v2.3.0）**: `AuthRateLimiter`（`surface: "webrtc_signal"`、60 秒 20 回上限・`429`）と `deviceGate`（未承認 `401`・Answer SDP 非返却）を `preHandler` へ必須適用し、リクエスト Cookie から `deviceId`・`trustToken` を抽出して `WebRtcDataChannelAdapter` へ引き継ぐ（[01-auth-security.md](01-auth-security.md) AC-33 / AC-34）。
   - **DoS・リソースリーク防御**: Offer SDP は最大 **`64 KiB`（`65,536` bytes）** かつ必須形式に限定（超過・不正は HTTP `400`）、同時アクティブ PeerConnection 上限は **`8`**（超過は HTTP `503`）、Offer 受理から **`15,000 ms`** 以内に DataChannel が開通しない場合は自動クローズし、サーバー終了時（`onClose` / `dispose`）に残存 PeerConnection をすべて解放する。
+- **クライアント ICE 設定配布 API（`GET /api/webrtc/ice-config`）**:
+  - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。応答は `Cache-Control: no-store`・`{ iceServers: readonly WebRtcIceServerConfig[] }`（未設定時は `[]`）。
+  - `POST /api/webrtc/signal` と同じ `AuthRateLimiter`（`surface: "webrtc_signal"`）および `deviceGate`（未承認 `401`・非露出）を `preHandler` へ必須適用する（認証前公開の `GET /api/status` へは引き続き一切露出しない）。
+  - **TURN 資格情報の fail-safe 保護**: `username` または `credential` を含むエントリは `deviceGate` 有効かつ承認済み端末（有効な端末 Cookie 検証済み）のときのみ返却し、`deviceGate` 無効時は資格情報を持たないエントリ（公開 STUN 等）のみを返却する。
+  - クライアントは `iceServers` 明示未指定時、`RTCPeerConnection` 生成前に `GET /api/webrtc/ice-config`（`credentials: "same-origin"`）を 1 回取得して `RTCConfiguration.iceServers` へ適用する（取得失敗・不正応答時は空配列へ安全フォールバックする）。
 - **クライアント接続切替（`GET /api/status` + クエリ選択）**:
   - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
   - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は既定 WebSocket とし URL クエリ `?transport=webrtc` 指定時のみ WebRTC を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
@@ -329,6 +334,10 @@
   - **Given** 模擬リレーへ接続中のサーバーと単一純粋遷移関数 `transitionRelayConnectionState`（注入 `Clock` 付き）
   - **When** 外向きリレー接続が一時切断してバックオフ待機（初期 `1,000 ms`・最大 `30,000 ms`）を経た後、サーバー終了（`onClose`）を実行する
   - **Then** 切断時は `BACKOFF` を経て指数バックオフ間隔で自動再接続し、終了時は終端 `CLOSED` へ遷移して保留タイマーと外向きソケットがすべて解放され、以降のイベントを副作用ゼロで吸収する。
+- **AC-42 (`GET /api/webrtc/ice-config` によるクライアント ICE 設定配布と TURN 資格情報の fail-safe 保護)**:
+  - **Given** `WEBRTC_ICE_SERVERS` に公開 STUN と資格情報付き TURN を設定したサーバー、および `iceServers` 未指定のクライアント
+  - **When** `TRANSPORT_MODE=ws`・`both`（`deviceGate` OFF / ON 未承認 / ON 承認済み）で `GET /api/webrtc/ice-config` を呼び出し、クライアントで WebRTC チャネルを開通させる
+  - **Then** `ws` 時は `404`、`deviceGate` ON 未承認は `401` で遮断、`deviceGate` OFF 時は STUN のみを返して TURN 資格情報を除外、`deviceGate` ON 承認済み時は STUN・TURN 双方を `cache-control: no-store` で返し、クライアントは取得値を `RTCPeerConnection` へ適用する（取得失敗時は空配列へフォールバック）。
 
 ---
 

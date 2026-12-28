@@ -129,6 +129,70 @@ function parseAnswerResponse(raw: unknown): WebRtcSignalAnswerResponse | null {
   return { type: "answer", sdp: record.sdp };
 }
 
+function parseIceConfigResponse(raw: unknown): RTCIceServer[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return [];
+  }
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.iceServers)) {
+    return [];
+  }
+  const result: RTCIceServer[] = [];
+  for (const item of record.iceServers) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      continue;
+    }
+    const entry = item as Record<string, unknown>;
+    let urls: string | string[] | null = null;
+    if (typeof entry.urls === "string" && entry.urls.trim().length > 0) {
+      urls = entry.urls.trim();
+    } else if (Array.isArray(entry.urls)) {
+      const list = entry.urls
+        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+        .map((u) => u.trim());
+      if (list.length > 0) {
+        urls = list;
+      }
+    }
+    if (urls === null) {
+      continue;
+    }
+    const server: RTCIceServer = {
+      urls,
+      ...(typeof entry.username === "string" && entry.username.length > 0
+        ? { username: entry.username }
+        : {}),
+      ...(typeof entry.credential === "string" && entry.credential.length > 0
+        ? { credential: entry.credential }
+        : {}),
+    };
+    result.push(server);
+  }
+  return result;
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42) — 取得失敗時は空配列へ安全フォールバックする
+async function fetchIceServers(
+  baseUrl: string,
+  fetchImpl: FetchLike,
+  signal?: AbortSignal,
+): Promise<RTCIceServer[]> {
+  try {
+    const response = await fetchImpl(`${baseUrl}/api/webrtc/ice-config`, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      ...(signal !== undefined ? { signal } : {}),
+    });
+    if (!response.ok) {
+      return [];
+    }
+    return parseIceConfigResponse(await response.json());
+  } catch {
+    return [];
+  }
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-36, AC-38)
 export function createBrowserWebRtcChannelFactory(
   options?: BrowserWebRtcChannelFactoryOptions,
@@ -225,11 +289,16 @@ export function createBrowserWebRtcChannelFactory(
         if (closed) {
           return;
         }
+        const resolvedIceServers =
+          iceServers !== undefined
+            ? [...iceServers]
+            : await fetchIceServers(baseUrl, fetchImpl, abortController?.signal);
+        if (closed) {
+          return;
+        }
         const rtcConfig: RTCConfiguration = {
           iceTransportPolicy,
-          ...(iceServers !== undefined && iceServers.length > 0
-            ? { iceServers: [...iceServers] }
-            : {}),
+          ...(resolvedIceServers.length > 0 ? { iceServers: resolvedIceServers } : {}),
         };
         const peer = createPeerConnection(rtcConfig);
         if (closed) {

@@ -616,3 +616,94 @@ describe("仕様 01 AC-34 WebRTC DataChannel 上の 2 鍵 Cookie 無 PIN 認証�
     }
   });
 });
+
+describe("仕様 03 AC-42 GET /api/webrtc/ice-config のモード制御・deviceGate 保護・TURN 資格情報の fail-safe フィルタ", () => {
+  it("returns 404 in ws mode, filters TURN credentials when deviceGate is OFF, blocks unapproved devices with 401, and returns STUN+TURN to approved cars with no-store", async () => {
+    const iceServersJson = JSON.stringify([
+      { urls: "stun:stun.example.test:3478" },
+      {
+        urls: "turn:turn.example.test:3478",
+        username: "turn-user",
+        credential: "turn-secret",
+      },
+      {
+        urls: "turn:partial.example.test:3478",
+        credential: "partial-secret",
+      },
+    ]);
+
+    const wsDir = await makeTempDir("tesroid-ice-ws-");
+    const wsContainer = createAppContainer(
+      { ...makeEnv(wsDir, "ws"), webrtcIceServersJson: iceServersJson },
+      { clock: new FakeClock(), browser: makeFakeBrowser(), encoder: makeFakeEncoder() },
+    );
+    await wsContainer.coordinator.initialize();
+    const wsApp = createHttpServer(wsContainer);
+    try {
+      const wsRes = await wsApp.inject({ method: "GET", url: "/api/webrtc/ice-config" });
+      expect(wsRes.statusCode).toBe(404);
+    } finally {
+      await wsApp.close();
+      await wsContainer.dispose();
+    }
+
+    const bothDir = await makeTempDir("tesroid-ice-both-");
+    const bothContainer = createAppContainer(
+      { ...makeEnv(bothDir, "both"), webrtcIceServersJson: iceServersJson },
+      { clock: new FakeClock(), browser: makeFakeBrowser(), encoder: makeFakeEncoder() },
+    );
+    await bothContainer.coordinator.initialize();
+    const bothApp = createHttpServer(bothContainer);
+    try {
+      // deviceGate OFF: STUN only, TURN credentials stripped fail-safe
+      const offRes = await bothApp.inject({ method: "GET", url: "/api/webrtc/ice-config" });
+      expect(offRes.statusCode).toBe(200);
+      expect(offRes.headers["cache-control"]).toBe("no-store");
+      expect(offRes.json()).toEqual({
+        iceServers: [{ urls: "stun:stun.example.test:3478" }],
+      });
+      expect(offRes.body).not.toContain("turn-user");
+      expect(offRes.body).not.toContain("turn-secret");
+      expect(offRes.body).not.toContain("partial-secret");
+
+      // /api/status never exposes ICE servers
+      const statusRes = await bothApp.inject({ method: "GET", url: "/api/status" });
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.body).not.toContain("stun.example.test");
+      expect(statusRes.body).not.toContain("turn-secret");
+
+      // deviceGate ON: unapproved blocked with 401, approved car gets STUN + TURN
+      const { carCookie } = await setupWithPinlessCar(bothApp, "1234");
+      const unapprovedRes = await bothApp.inject({ method: "GET", url: "/api/webrtc/ice-config" });
+      expect(unapprovedRes.statusCode).toBe(401);
+      expect(unapprovedRes.json()).toMatchObject({ code: "DEVICE_UNAPPROVED" });
+      expect(unapprovedRes.body).not.toContain("stun.example.test");
+      expect(unapprovedRes.body).not.toContain("turn-secret");
+
+      const approvedRes = await bothApp.inject({
+        method: "GET",
+        url: "/api/webrtc/ice-config",
+        headers: { cookie: carCookie },
+      });
+      expect(approvedRes.statusCode).toBe(200);
+      expect(approvedRes.headers["cache-control"]).toBe("no-store");
+      expect(approvedRes.json()).toEqual({
+        iceServers: [
+          { urls: "stun:stun.example.test:3478" },
+          {
+            urls: "turn:turn.example.test:3478",
+            username: "turn-user",
+            credential: "turn-secret",
+          },
+          {
+            urls: "turn:partial.example.test:3478",
+            credential: "partial-secret",
+          },
+        ],
+      });
+    } finally {
+      await bothApp.close();
+      await bothContainer.dispose();
+    }
+  });
+});

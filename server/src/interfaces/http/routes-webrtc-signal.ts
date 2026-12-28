@@ -1,4 +1,8 @@
-import { WEBRTC_SIGNALING_LIMITS } from "@tesroid/shared";
+import {
+  WEBRTC_SIGNALING_LIMITS,
+  type WebRtcIceConfigResponse,
+  type WebRtcIceServerConfig,
+} from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
 import {
@@ -35,6 +39,59 @@ function validateOfferBody(body: unknown): string | null {
     return null;
   }
   return sdp;
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42)
+export function parseClientIceServers(
+  json: string | null | undefined,
+  includeCredentials: boolean,
+): WebRtcIceServerConfig[] {
+  if (typeof json !== "string" || json.trim().length === 0) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  const out: WebRtcIceServerConfig[] = [];
+  for (const raw of parsed) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    let normalizedUrls: string | string[] | null = null;
+    if (typeof raw.urls === "string" && raw.urls.trim().length > 0) {
+      normalizedUrls = raw.urls.trim();
+    } else if (Array.isArray(raw.urls)) {
+      const list = raw.urls
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim());
+      if (list.length > 0) {
+        normalizedUrls = list;
+      }
+    }
+    if (normalizedUrls === null) {
+      continue;
+    }
+    const username =
+      typeof raw.username === "string" && raw.username.length > 0 ? raw.username : undefined;
+    const credential =
+      typeof raw.credential === "string" && raw.credential.length > 0 ? raw.credential : undefined;
+    const hasCredentials = username !== undefined || credential !== undefined;
+    if (hasCredentials && !includeCredentials) {
+      continue;
+    }
+    out.push({
+      urls: normalizedUrls,
+      ...(username !== undefined ? { username } : {}),
+      ...(credential !== undefined ? { credential } : {}),
+    });
+  }
+  return out;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-36, AC-37) / docs/specs/01-auth-security.md (AC-33, AC-34)
@@ -75,6 +132,21 @@ export function registerWebRtcSignalRoutes(
     surface: "webrtc_signal",
   });
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
+
+  // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42)
+  app.get(
+    "/api/webrtc/ice-config",
+    { preHandler: [rateLimitSignal, deviceGate] },
+    (request, reply): WebRtcIceConfigResponse => {
+      reply.header("cache-control", "no-store");
+      const includeCredentials =
+        container.deviceAuth.isGateEnabled() &&
+        extractVerifiedCarDeviceId(request, container.deviceAuth) !== null;
+      return {
+        iceServers: parseClientIceServers(container.env.webrtcIceServersJson, includeCredentials),
+      };
+    },
+  );
 
   app.post(
     "/api/webrtc/signal",

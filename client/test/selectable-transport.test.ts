@@ -184,6 +184,7 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
 
     const factory = createBrowserWebRtcChannelFactory({
       clock: makeManualClock(),
+      iceServers: [],
       createPeerConnection: (cfg) => {
         configs.push(cfg);
         const peer = new FakeBrowserRtcPeer();
@@ -237,6 +238,7 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     const failPeers: FakeBrowserRtcPeer[] = [];
     const failFactory = createBrowserWebRtcChannelFactory({
       clock: makeManualClock(),
+      iceServers: [],
       createPeerConnection: () => {
         const peer = new FakeBrowserRtcPeer();
         failPeers.push(peer);
@@ -264,6 +266,7 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
   it("delivers onerror and onclose even when createPeerConnection throws synchronously", async () => {
     const syncThrowFactory = createBrowserWebRtcChannelFactory({
       clock: makeManualClock(),
+      iceServers: [],
       createPeerConnection: () => {
         throw new Error("RTCPeerConnection is unavailable");
       },
@@ -283,5 +286,81 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     expect(errors).toHaveLength(1);
     expect(closeCount).toBe(1);
     expect(channel.readyState).toBe("closed");
+  });
+});
+
+describe("仕様 03 AC-42 クライアントの GET /api/webrtc/ice-config 取得とフォールバック", () => {
+  it("fetches iceServers from GET /api/webrtc/ice-config with same-origin credentials before creating RTCPeerConnection, and falls back to empty array on failure", async () => {
+    const configs: RTCConfiguration[] = [];
+    const requests: Array<{ input: string; init?: RequestInit }> = [];
+
+    const factory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      createPeerConnection: (cfg) => {
+        configs.push(cfg);
+        return new FakeBrowserRtcPeer();
+      },
+      fetchImpl: async (input, init) => {
+        requests.push({ input, init });
+        if (input === "/api/webrtc/ice-config") {
+          return new Response(
+            JSON.stringify({
+              iceServers: [
+                { urls: "stun:stun.example.test:3478" },
+                {
+                  urls: "turn:turn.example.test:3478",
+                  username: "u",
+                  credential: "p",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ type: "answer", sdp: "v=0\r\ns=answer\r\n" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    const channel = factory("ws://localhost:3000/ws");
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(requests.map((r) => r.input)).toEqual(["/api/webrtc/ice-config", "/api/webrtc/signal"]);
+    expect(requests[0]?.init?.method).toBe("GET");
+    expect(requests[0]?.init?.credentials).toBe("same-origin");
+    expect(configs[0]?.iceServers).toEqual([
+      { urls: "stun:stun.example.test:3478" },
+      { urls: "turn:turn.example.test:3478", username: "u", credential: "p" },
+    ]);
+    channel.close();
+
+    // Error fallback: GET /api/webrtc/ice-config returns 500 -> proceeds with no iceServers
+    const fallbackConfigs: RTCConfiguration[] = [];
+    const fallbackRequests: string[] = [];
+    const fallbackFactory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      createPeerConnection: (cfg) => {
+        fallbackConfigs.push(cfg);
+        return new FakeBrowserRtcPeer();
+      },
+      fetchImpl: async (input) => {
+        fallbackRequests.push(input);
+        if (input === "/api/webrtc/ice-config") {
+          return new Response("server error", { status: 500 });
+        }
+        return new Response(JSON.stringify({ type: "answer", sdp: "v=0\r\ns=answer\r\n" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    const fallbackChannel = fallbackFactory("ws://localhost:3000/ws");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fallbackRequests).toEqual(["/api/webrtc/ice-config", "/api/webrtc/signal"]);
+    expect(fallbackConfigs[0]?.iceServers).toBeUndefined();
+    fallbackChannel.close();
   });
 });
