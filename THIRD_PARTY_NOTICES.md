@@ -44,6 +44,7 @@ Direct runtime and development dependencies specified in root `package.json`, `s
 | `@fastify/static` | MIT |
 | `@fastify/websocket` | MIT |
 | `ws` | MIT |
+| `werift` | MIT |
 | `bcryptjs` | MIT |
 | `qrcode` | MIT |
 | `vite` | MIT |

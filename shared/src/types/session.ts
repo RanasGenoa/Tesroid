@@ -1,3 +1,4 @@
+import type { TransportMode } from "../transport/webrtc-signaling-limits.js";
 import type { PowerState } from "./power.js";
 
 export const SESSION_ROLES = [
@@ -58,6 +59,7 @@ export interface SystemStatusResponse {
   readonly legacyDataDetected?: boolean;
   readonly legacyPinRequired?: boolean;
   readonly devicePinlessEligible?: boolean;
+  readonly transportMode?: TransportMode;
 }
 
 export interface SystemResetResponse {

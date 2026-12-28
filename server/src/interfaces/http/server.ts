@@ -10,10 +10,21 @@ import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
 import { registerObservabilityRoutes } from "./routes-observability.js";
 import { registerPairingRoutes } from "./routes-pairing.js";
 import { registerPowerAndStreamRoutes } from "./routes-power-stream.js";
+import {
+  registerWebRtcSignalRoutes,
+  type WebRtcSignalRouteOptions,
+} from "./routes-webrtc-signal.js";
 import { registerStaticFrontend } from "./static.js";
 
+export interface CreateHttpServerOptions {
+  readonly webrtc?: WebRtcSignalRouteOptions;
+}
+
 // Spec: docs/architecture.md#1.3
-export function createHttpServer(container: AppContainer): FastifyInstance {
+export function createHttpServer(
+  container: AppContainer,
+  options?: CreateHttpServerOptions,
+): FastifyInstance {
   const app = Fastify({ logger: false });
 
   app.setErrorHandler((error, _request, reply) => {
@@ -49,7 +60,10 @@ export function createHttpServer(container: AppContainer): FastifyInstance {
   registerPairingRoutes(app, container);
   registerPowerAndStreamRoutes(app, container);
   registerObservabilityRoutes(app, container);
-  registerWebSocketGateway(app, container);
+  if ((container.env.transportMode ?? "ws") !== "webrtc") {
+    registerWebSocketGateway(app, container);
+  }
+  registerWebRtcSignalRoutes(app, container, options?.webrtc);
   registerStaticFrontend(
     app,
     container.env.clientDistPath,
