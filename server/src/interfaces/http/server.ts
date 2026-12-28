@@ -4,6 +4,11 @@ import { type AppContainer, createAppContainer } from "../../app/index.js";
 import { AuthDomainError } from "../../domains/auth/errors.js";
 import { SettingsDomainError } from "../../domains/settings/errors.js";
 import { ProcessEnvReader, type ServerEnvConfig } from "../../infra/index.js";
+import {
+  resolveWebRtcRelayConfig,
+  WebRtcRelayClient,
+  type WebRtcRelayClientOptions,
+} from "../transport/webrtc-relay-client.js";
 import { registerWebSocketGateway } from "../ws/ws-gateway.js";
 import { createDeviceGatePageHook } from "./device-gate-middleware.js";
 import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
@@ -18,6 +23,7 @@ import { registerStaticFrontend } from "./static.js";
 
 export interface CreateHttpServerOptions {
   readonly webrtc?: WebRtcSignalRouteOptions;
+  readonly relay?: WebRtcRelayClientOptions;
 }
 
 // Spec: docs/architecture.md#1.3
@@ -69,6 +75,20 @@ export function createHttpServer(
     container.env.clientDistPath,
     createDeviceGatePageHook(container.deviceAuth),
   );
+  const relayConfig = resolveWebRtcRelayConfig(container.env);
+  if (relayConfig !== null) {
+    const relayClient = new WebRtcRelayClient({
+      app,
+      config: relayConfig,
+      clock: container.clock,
+      logger: container.logger,
+      options: options?.relay,
+    });
+    relayClient.start();
+    app.addHook("onClose", async () => {
+      relayClient.stop();
+    });
+  }
   return app;
 }
 
