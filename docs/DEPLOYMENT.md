@@ -47,6 +47,8 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
    - `TRUST_PROXY`: 認証 IP レート制限用の実クライアント IP 解決モード（`false` [既定] / `loopback` / `true`。詳細は [docs/NETWORK.md](NETWORK.md)）
    - `ALLOW_FILE_URL`: マウントしたローカルメディア等の `file://` URL 許可（`true` / `false`、既定 `false`）
    - `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・既定 `10`）
+   - `TRANSPORT_MODE`: トランスポート方式（`ws` [既定・100% セルフホスト] / `webrtc` / `both`）
+   - `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` / `WEBRTC_ICE_SERVERS` / `WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS`: ポート開放不要の BYO 外部リレー + WebRTC / 時限 TURN 設定（詳細は [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)）
 3. **ローカルイメージのビルドと起動**:
    ```bash
    # Chrome 同梱イメージをローカルビルド（パブリックレジストリへの再配布は禁止）
@@ -114,6 +116,14 @@ services:
       # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
       # TESROID_LOG_DIR: "" # 例: "/data/logs"（UTC 日次 JSONL・14 日保持）
       # TRUST_PROXY: "false" # Caddy/Nginx 配下では loopback または true（docs/NETWORK.md 参照）
+      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC（パターン C・任意）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
+      # TRANSPORT_MODE: "webrtc"
+      # WEBRTC_SIGNALING_URL: "wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect"
+      # WEBRTC_RELAY_TOKEN: "<生成した 64 文字トークン>"
+      # WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
+      # WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
+      # WEBRTC_TURN_API_TOKEN: "<TURN API Token>"
+      # WEBRTC_TURN_TTL_SECONDS: "3600"
       ALLOW_FILE_URL: "false"
       TINI_KILL_PROCESS_GROUP: "1"
 
@@ -123,6 +133,7 @@ volumes:
 
 > [!TIP]
 > - Intel / AMD GPU 内蔵の x86_64 NAS では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI が自動選択されます。
+> - **NAS でポート開放なし・自宅 IP 非公開（Cloudflare Workers + WebRTC）を使う場合**: 手元の PC で Worker をデプロイし、生成した値を上記コメントの環境変数へ転記します。GUI の Key/Value 欄へ `WEBRTC_ICE_SERVERS` を貼るときは外側のクォートを付けず JSON そのまま（`[{"urls":"..."}]`）入力してください（YAML 直書き時はシングルクォートで囲む）。また NAS の仮想ブリッジで P2P 成立率が落ちる場合は `network_mode: host`（`ports:` は外す）も有効です。詳しくは **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください。
 > - 自前のリバースプロキシ（Caddy / Nginx）と同じ NAS 上で動かして TeslaMate 等の既存コンテナとネットワーク分離したい場合は、[docs/NETWORK.md のセキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) も参照してください。
 
 ### 3-2. TrueNAS SCALE Custom App（ローカルビルド）でのデプロイ
@@ -252,9 +263,10 @@ curl -s http://127.0.0.1:9001/api/status
 
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
-ネットワーク構成パターン別の詳細設定手順については、**[docs/NETWORK.md](NETWORK.md)** をご確認ください：
+ネットワーク構成パターン別の詳細設定手順については、環境に合わせて以下をご確認ください：
 - **パターン A (第 1 推奨)**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
 - **パターン B (第 2 推奨・CGNAT 対策)**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#パターン-b-クラウド-vm--vps)
+- **パターン C (オプトイン・ポート開放不要 / 自宅 IP 非公開 / VPS 不要)**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#パターン-cオプトイン--byo-外向き外部リレー--webrtc-datachannel)）
 
 > [!WARNING]
 > Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は Cloudflare CDN 利用規約上の動画配信制限対象となるため非推奨です（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
@@ -300,8 +312,10 @@ docker compose restart
 ### 2. ブラウザプロファイルの永続化と初期化
 コンテナ内の `/data/chrome-profile` が永続化されているため、ログイン状態や Cookie は再起動後も保持されます。設定とあわせて完全初期化したい場合は設定モーダル「一般・配信」タブの「保存データを完全リセット」を利用するか、プロファイルのみ初期化したい場合はコンテナ停止中に `/data/chrome-profile` を削除してください。
 
-### 3. VAAPI / エンコーダバックエンドの動作診断
-現在アクティブなエンコーダバックエンド（`vaapi` / `nvenc` か `software` (`libx264`) か）と自動フォールバック履歴は `/api/health` で確認できます：
+### 3. 品質統計タブ・VAAPI / エンコーダバックエンドの動作診断
+通常運用中の状態確認は、ブラウザから **HUD 右端の歯車アイコン ➔「品質統計」タブ** を開くのが最も手軽です。接続状況（`WebSocket直結` / `WebRTC直結 (P2P)` / `WebRTC直結 (TURN)` / `WebRTCリレー (P2P)` / `WebRTCリレー (TURN)`）・稼働中エンコーダ（種別・ドライバ/プリセット・解像度）・サーバー CPU 使用率をリアルタイムで確認できます（WebRTC の P2P / TURN 切り分けや `?ice=relay` 検証は [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md#step-6-接続確認品質統計タブicerelay-テストトラブルシューティング) を参照）。
+
+CLI から現在アクティブなエンコーダバックエンド（`vaapi` / `nvenc` か `software` (`libx264`) か）と自動フォールバック履歴を確認する場合は `/api/health` を使用します：
 ```bash
 curl -s http://127.0.0.1:9001/api/health
 # encoder.backend / encoder.mode / encoder.x264Preset / encoder.vaapiDriver
