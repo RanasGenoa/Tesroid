@@ -102,8 +102,12 @@ export class TesroidRelayObject {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.homeSocket = null;
     this.pending = new Map();
+  }
+
+  getActiveHomeSocket() {
+    const sockets = this.state.getWebSockets("home");
+    return sockets.length > 0 ? sockets[sockets.length - 1] : null;
   }
 
   async fetch(request) {
@@ -144,55 +148,72 @@ export class TesroidRelayObject {
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    server.accept();
 
-    if (this.homeSocket !== null) {
-      try {
-        this.homeSocket.close(1000, "Replaced by newer home connection");
-      } catch {
-        // ignore
+    const existing = this.state.getWebSockets("home");
+    if (existing.length > 0) {
+      for (const oldSocket of existing) {
+        try {
+          oldSocket.close(1000, "Replaced by newer home connection");
+        } catch {
+          // ignore
+        }
       }
       this.rejectAllPending(503, "RELAY_RECONNECTING", "Home relay connection replaced");
     }
 
-    this.homeSocket = server;
-
-    server.addEventListener("message", (event) => {
-      if (this.homeSocket !== server || typeof event.data !== "string") {
-        return;
-      }
-      let envelope;
-      try {
-        envelope = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (!envelope || envelope.type !== "http_response" || typeof envelope.id !== "string") {
-        return;
-      }
-      const entry = this.pending.get(envelope.id);
-      if (entry) {
-        this.pending.delete(envelope.id);
-        clearTimeout(entry.timer);
-        entry.resolve(envelope);
-      }
-    });
-
-    const onDisconnect = () => {
-      if (this.homeSocket !== server) {
-        return;
-      }
-      this.homeSocket = null;
-      this.rejectAllPending(503, "HOME_OFFLINE", "Home Tesroid disconnected");
-    };
-    server.addEventListener("close", onDisconnect);
-    server.addEventListener("error", onDisconnect);
+    this.state.acceptWebSocket(server, ["home"]);
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  webSocketMessage(ws, message) {
+    if (ws !== this.getActiveHomeSocket() || typeof message !== "string") {
+      return;
+    }
+    let envelope;
+    try {
+      envelope = JSON.parse(message);
+    } catch {
+      return;
+    }
+    if (!envelope || envelope.type !== "http_response" || typeof envelope.id !== "string") {
+      return;
+    }
+    const entry = this.pending.get(envelope.id);
+    if (entry) {
+      this.pending.delete(envelope.id);
+      clearTimeout(entry.timer);
+      entry.resolve(envelope);
+    }
+  }
+
+  webSocketClose(ws, code) {
+    try {
+      ws.close(code, "Closing relay socket");
+    } catch {
+      // ignore
+    }
+    const remaining = this.state.getWebSockets("home").filter((s) => s !== ws);
+    if (remaining.length === 0) {
+      this.rejectAllPending(503, "HOME_OFFLINE", "Home Tesroid disconnected");
+    }
+  }
+
+  webSocketError(ws) {
+    try {
+      ws.close(1011, "Relay socket error");
+    } catch {
+      // ignore
+    }
+    const remaining = this.state.getWebSockets("home").filter((s) => s !== ws);
+    if (remaining.length === 0) {
+      this.rejectAllPending(503, "HOME_OFFLINE", "Home Tesroid disconnected");
+    }
+  }
+
   async handleBrowserHttpRequest(request, url) {
-    if (this.homeSocket === null) {
+    const homeSocket = this.getActiveHomeSocket();
+    if (homeSocket === null) {
       return new Response(
         JSON.stringify({ ok: false, code: "HOME_OFFLINE", error: "Home Tesroid is not connected" }),
         { status: 503, headers: { "content-type": "application/json; charset=utf-8" } },
@@ -262,7 +283,7 @@ export class TesroidRelayObject {
     });
 
     try {
-      this.homeSocket.send(JSON.stringify(envelope));
+      homeSocket.send(JSON.stringify(envelope));
     } catch {
       const entry = this.pending.get(id);
       if (entry) {
