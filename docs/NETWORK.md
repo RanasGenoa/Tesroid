@@ -46,13 +46,14 @@
 
 ## 2. ネットワーク構築パターン（環境別）
 
-ご自身の回線・サーバー環境に合わせて以下の **パターン A / B** から最適な方式を選択してください。
+ご自身の回線・サーバー環境に合わせて以下の **パターン A / B / C** から最適な方式を選択してください。
 
 | パターン | 対象環境 | ルーターポート開放 | 難易度 | 特徴・推奨度 |
 | :--- | :--- | :---: | :---: | :--- |
 | **パターン A: 自宅サーバー + Caddy / Nginx** | 自宅サーバー（グローバル IP / DDNS） | **必要 (80/443)** | ★★☆ (普通) | **第 1 推奨**。無料・超低遅延・完全ローカル制御、外部サービスの規約リスクなし |
 | **パターン B-1: 自宅サーバー + VPS リバースプロキシ中継** | 自宅サーバー（CGNAT / ポート開放不可） | **不要** | ★★☆ (普通) | **第 2 推奨（CGNAT 対策）**。自宅の GPU（VAAPI / NVENC）を活用しつつ VPS で HTTPS 終端 |
 | **パターン B-2: クラウド VM / VPS 直接ホスト** | クラウド（さくら, ConoHa, AWS 等） | **不要（クラウド側設定）** | ★★☆ (普通) | **第 2 推奨**。自宅にサーバーを置けない方向け、回線が安定 |
+| **パターン C（オプトイン / BYO）: 外向き外部リレー + WebRTC DataChannel** | 自宅サーバー（ポート開放不可・自宅 IP 非公開・VPS 不要） | **不要** | ★★★ (上級) | **オプトイン（完全 BYO）**。軽量 HTTP / SDP 交換のみ自前リレー経由、映像・音声は WebRTC P2P 直接転送（CDN に動画を通さない） |
 | **非推奨: Cloudflare Tunnel / Quick Tunnels** | — | 不要 | ★☆☆ | **常用非推奨**。CDN 規約上の動画配信制限対象（[詳細・注意](#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)） |
 
 ---
@@ -264,6 +265,44 @@ sudo ufw enable
 
 ##### 3. Caddy または Nginx の起動
 パターン A と同様に Caddy または Nginx を起動すれば、即座に HTTPS 化された環境が完成します。
+
+---
+
+### パターン C（オプトイン / BYO）: 外向き外部リレー + WebRTC DataChannel
+
+「自宅ルーターのポートを一切開けたくない」「自宅グローバル IP を DNS に公開したくない」「VPS を借りたくない」という方向けの **オプトイン上級構成（完全 BYO: Bring Your Own Infrastructure）** です。
+
+```text
+[ Tesla 車載ブラウザ ]
+   │  1. HTTPS: 静的アセット / 認証 / SDP シグナリングのみ（動画は通さない）
+   ▼
+[ ユーザー自身の外部リレー (例: Cloudflare Workers + Durable Objects) ]
+   ▲
+   │  2. 外向き WSS 常時接続（自宅ルーターのポート開放不要・自宅 IP 非公開）
+[ 自宅サーバー (Tesroid: TRANSPORT_MODE=webrtc + WEBRTC_SIGNALING_URL) ]
+   │
+   └──3. 映像 / 音声 / 入力: WebRTC DataChannel でブラウザと P2P 直接転送──▶ [ Tesla 車載ブラウザ ]
+```
+
+#### 仕組みと規約上の位置づけ
+- **外向き接続のみ**: Tesroid 側からユーザー自身の外部リレーへ `wss://` で外向き接続を張るため、自宅ルーターのポート開放も自宅グローバル IP の公開も不要です。
+- **動画は CDN を通さない**: 外部リレーを通過するのは静的 HTML/JS/CSS・PIN 認証・WebRTC の SDP / ICE シグナリング等の軽量 HTTP リクエストのみです。実際の H.264 映像・Opus 音声・タッチ入力は WebRTC DataChannel で自宅サーバーと車載ブラウザ間を直接（P2P）転送するため、Cloudflare Tunnel のような CDN 動画配信規約の制限対象になりません。
+- **完全 BYO 原則**: Tesroid 公式が共有リレーサーバーや共有 TURN サーバーを提供することはありません。ユーザー自身が自分の Cloudflare アカウント等へリレーをデプロイして運用します。
+
+#### 導入手順
+1. **自前リレーのデプロイ**: 同梱のオプションテンプレート **[`deploy/relay-worker/`](../deploy/relay-worker/README.md)** を使い、ご自身の Cloudflare アカウントに Worker + Durable Object をデプロイし、共有シークレット `WEBRTC_RELAY_TOKEN` を設定します。
+2. **Tesroid 側 `.env` の設定**:
+   ```dotenv
+   TRANSPORT_MODE=webrtc
+   WEBRTC_SIGNALING_URL=wss://<your-relay-worker>.workers.dev/_relay/connect
+   WEBRTC_RELAY_TOKEN=<Worker の WEBRTC_RELAY_TOKEN と同じランダム文字列>
+   # 厳格な Symmetric NAT / キャリア NAT 環境で P2P が張れない場合は自前 TURN を追加
+   # WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.example.com:3478","username":"...","credential":"..."}]
+   ```
+3. **セキュリティと注意点**:
+   - ブラウザからの HTTP リクエストはリレー経由で Tesroid へ到達するため、リレーが付与するクライアント実 IP（`cf-connecting-ip` 等）が自動的に認証レート制限へ渡されます（`/api/metrics/*`・`/api/telemetry/*` のループバック免除は常に無効化されます）。
+   - 外部リレーは WebSocket Upgrade を中継せず `426 Upgrade Required` を返す設計のため、ブラウザは `TRANSPORT_MODE=webrtc` による WebRTC DataChannel 経由で接続します（従来の WebSocket フォールバックは使えません）。
+   - キャリア回線（Symmetric NAT）と自宅回線（CGNAT）の組み合わせなど、STUN のみでは ICE 接続が成立しない環境では、ご自身の TURN サーバー（coturn / Cloudflare Calls TURN 等）を `WEBRTC_ICE_SERVERS` へ設定してください。
 
 ---
 
