@@ -220,6 +220,11 @@ export function createBrowserWebRtcChannelFactory(
 
     void (async () => {
       try {
+        // 呼び出し元が返却された wrapper へ onerror / onclose を登録した後に初期化・例外通知する。
+        await Promise.resolve();
+        if (closed) {
+          return;
+        }
         const rtcConfig: RTCConfiguration = {
           iceTransportPolicy,
           ...(iceServers !== undefined && iceServers.length > 0

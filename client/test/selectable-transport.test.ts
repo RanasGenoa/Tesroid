@@ -260,4 +260,28 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     expect(closeCount).toBe(1);
     expect(failPeers[0]?.closed).toBe(true);
   });
+
+  it("delivers onerror and onclose even when createPeerConnection throws synchronously", async () => {
+    const syncThrowFactory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      createPeerConnection: () => {
+        throw new Error("RTCPeerConnection is unavailable");
+      },
+    });
+
+    const channel = syncThrowFactory("ws://localhost:3000/ws");
+    const errors: unknown[] = [];
+    let closeCount = 0;
+    channel.onerror = (err) => {
+      errors.push(err);
+    };
+    channel.onclose = () => {
+      closeCount += 1;
+    };
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(errors).toHaveLength(1);
+    expect(closeCount).toBe(1);
+    expect(channel.readyState).toBe("closed");
+  });
 });
