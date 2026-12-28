@@ -5,6 +5,7 @@ Tesroid の **選択式 WebRTC トランスポート（Plan 010 Phase 3）** 向
 > [!NOTE]
 > - Tesroid プロジェクト公式の共有リレー／共有 TURN サーバーは提供していません（完全 BYO 原則）。
 > - 本 Worker が中継するのは **フロントエンド HTML/JS・認証・ペアリング・WebRTC シグナリング（数 KB の軽量 HTTPS RPC）のみ** です。映像・音声ストリームは承認後の **P2P WebRTC DataChannel** で直接やり取りされ、本 Worker を一切通過しません。
+> - Durable Object は **WebSocket Hibernation API** を採用しているため、通信していないアイドル時の稼働時間（GB-秒）消費を抑え、Cloudflare Workers Free プランでも余裕をもって 24 時間常時運用できます。
 
 ## 動作アーキテクチャ
 
@@ -25,18 +26,15 @@ Tesroid の **選択式 WebRTC トランスポート（Plan 010 Phase 3）** 向
    ```bash
    openssl rand -hex 32
    ```
-2. **Cloudflare へログインしてシークレットを登録**
+2. **Cloudflare へログインし、Worker をデプロイしてからシークレットを登録**
    ```bash
    cd deploy/relay-worker
    npx wrangler login
+   npx wrangler deploy
    npx wrangler secret put WEBRTC_RELAY_TOKEN
    ```
-3. **Worker をデプロイ**
-   ```bash
-   npx wrangler deploy
-   ```
-   デプロイ後に発行されたホスト名（例: `tesroid-relay-worker.<your-subdomain>.workers.dev`、または任意の Custom Domain）を控えます。
-4. **自宅 Tesroid の `.env` に設定して再起動**
+   `WEBRTC_RELAY_TOKEN` 未設定の初回デプロイ直後は `503`（fail-closed）で安全に拒否されます。デプロイ後に発行されたホスト名（例: `tesroid-relay-worker.<your-subdomain>.workers.dev`、または任意の Custom Domain）を控えます。
+3. **自宅 Tesroid の `.env` に設定して再起動**
    ```dotenv
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<your-worker-host>/_relay/connect
