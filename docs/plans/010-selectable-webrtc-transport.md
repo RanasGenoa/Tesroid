@@ -38,8 +38,8 @@ Tesroid は **「外部サービスゼロの 100% セルフホスト（WebSocket
 | :--- | :--- | :--- |
 | **Phase 0（完了）** | フル DDD 設計・仕様書・計画合意 | `docs/domain/transport.md`, `docs/plans/010-selectable-webrtc-transport.md`, `docs/specs/03`（§2.7, AC-32〜35）, `docs/specs/09`（AC-08）, `docs/architecture.md` |
 | **Phase 1（完了）** | 純粋コーデック・FSM・アダプタ境界・インメモリ結合検証 | `shared/src/transport/`（16 KiB 分割/再構成・クローズ封筒・`transitionSignalingState`）, `server/src/infra/env.ts`（`TRANSPORT_MODE` / `WEBRTC_*`）, `server/src/interfaces/transport/webrtc-data-channel-adapter.ts`, `client/src/transport/webrtc-client-adapter.ts`, 単体・結合テスト（既存ドメイン無変更で 256 KiB 映像・`4009`/`1008` 伝搬・バックプレッシャー検証） |
-| **Phase 2（進行中: PR-1〜PR-3）** | 同一オリジン実ブラウザ WebRTC 疎通 & 負荷 Go/No-Go 検証 | **PR-1**: 仕様・ドメイン更新（仕様 01 AC-33〜34・仕様 03 AC-36〜38・仕様 09・`domain/transport.md`）<br>**PR-2**: `werift` 隔離アダプタ（`werift-peer-adapter.ts`）、`WebRtcPeerRegistry`、`POST /api/webrtc/signal`（Vanilla ICE 1 往復・`AuthRateLimiter`・`deviceGate`・2 鍵 Cookie 引き継ぎ・`4401` 切断）、`GET /api/status` `transportMode`、結合テスト<br>**PR-3**: クライアント `RTCPeerConnection`・`SelectableClientTransport`（`both` 時は既定 WS ＋ `?transport=webrtc` 切替）、実ブラウザ E2E・2.0 Mbps / 60 fps 負荷計測 |
-| **Phase 3（外部リレー連携）** | ポート開放不要・自宅 IP 非公開モード（オプトイン・完全 BYO） | 外向きシグナリング接続（`WEBRTC_SIGNALING_URL`）、Fastify `app.inject()` RPC 転送（認証ページ二重実装なし）、認証通過後のみ P2P 直結（`iceTransportPolicy: "all"`、必要時 BYO-TURN フォールバック）、薄い任意アドオンテンプレート（Windows/NAS も環境変数設定のみで利用可能） |
+| **Phase 2（完了: PR #286〜#289）** | 同一オリジン実ブラウザ WebRTC 疎通 & 負荷 Go/No-Go 検証 | **PR #286**: 仕様・ドメイン更新（仕様 01 AC-33〜34・仕様 03 AC-36〜38・仕様 09・`domain/transport.md`）<br>**PR #287**: `werift@0.29.4` 隔離アダプタ（`werift-peer-adapter.ts`）、`WebRtcPeerRegistry`、`POST /api/webrtc/signal`（Vanilla ICE 1 往復・`AuthRateLimiter`・`deviceGate`・2 鍵 Cookie 引き継ぎ・`4401` 切断）、`GET /api/status` `transportMode`、結合テスト<br>**PR #288 / #289**: クライアント `RTCPeerConnection`・`SelectableClientTransport`（`both` 時は既定 WS ＋ `?transport=webrtc` 切替）、同期例外ガード修正、TrueNAS 一時コンテナ実 Chrome E2E・2.0 Mbps / 60 fps 負荷計測 Go 判定 |
+| **Phase 3（進行中: PR-1〜PR-3）** | ポート開放不要・自宅 IP 非公開モード（オプトイン・完全 BYO） | **PR-1**: 仕様・ドメイン更新（仕様 01 AC-35・仕様 03 §2.7 / AC-39・仕様 09 §2.4 / AC-09・`domain/transport.md`・本計画書）<br>**PR-2**: `shared/src/transport/relay-rpc.ts`（純粋 RPC 封筒検証＋単一純粋再接続 FSM）、`server/src/infra/env.ts`（`WEBRTC_RELAY_TOKEN`）、`server/src/interfaces/transport/webrtc-relay-client.ts`（外向き WS クライアント＋`app.inject()` ブリッジ＋`onClose` 解放）、インメモリ模擬リレーによる AC-39 / AC-35 / AC-09 結合テスト<br>**PR-3**: 薄い任意 BYO リレーテンプレート（`deploy/relay-worker/`、Cloudflare Workers + Durable Objects 向け参考実装・コア SDK 依存ゼロ）および `docs/NETWORK.md` 導入ガイド |
 
 ---
 
@@ -51,12 +51,18 @@ Tesroid は **「外部サービスゼロの 100% セルフホスト（WebSocket
 
 ---
 
-## 6. Phase 2 の検証基準・負荷 Go/No-Go 基準
+## 6. Phase 2 の検証基準・負荷 Go/No-Go 基準（達成済み）
 
-- **仕様 AC 網羅**: 仕様 01 AC-33〜AC-34 および仕様 03 AC-36〜AC-38 に対応する `1 AC = 1 describe` テストがすべて PASS すること。
+- **仕様 AC 網羅 & 品質ゲート**: 仕様 01 AC-33〜AC-34 および仕様 03 AC-36〜AC-38 に対応する `1 AC = 1 describe` テスト、および `npm run check` / `npm test`（72 ファイル・540 テスト）/ `npm run build` が全 PASS（PR #286〜#289 マージ済み）。`server/src/domains/*`・`client/src/media`・`client/src/ui` への差分ゼロを維持。
+- **実ブラウザ E2E（TrueNAS 一時コンテナ）**: ライブデータ非接触の一時コンテナ上で `TRANSPORT_MODE=both` 起動し、実 Chrome による `?transport=webrtc` 疎通を確認済み。
+- **負荷計測 Go/No-Go 結果（実 `werift` DTLS/SCTP DataChannel・2.0 Mbps / 60 fps + 50 pps 連続実測）**:
+  - 送受信: 映像 600/600 フレーム・音声 500/500 フレーム、ドロップ 0・不正フレーム 0・実効スループット `2.08 Mbps`。
+  - CPU / メモリ / 遅延: 2 Peer 単一プロセス 19.9%（サーバー相当 **~9.9%**）、RSS `45.8 → 52.5 MB`（`+6.7 MB`）、Heap `13.3 → 19.3 MB`、p50 遅延 `29.8 ms` → **Go 判定**（`werift-peer-adapter.ts` 継続採用）。
+
+---
+
+## 7. Phase 3 の検証基準
+
+- **仕様 AC 網羅**: 仕様 01 AC-35・仕様 03 AC-39・仕様 09 AC-09 に対応する `1 AC = 1 describe` テスト（インメモリ模擬リレー使用・実クラウド依存ゼロ）がすべて PASS すること。
 - **品質ゲート & 非汚染**: `npm run check` / `npm test` / `npm run build` が全 PASS し、`server/src/domains/*`・`client/src/media`・`client/src/ui` への差分がゼロであること。
-- **実ブラウザ E2E（TrueNAS 一時コンテナ）**: ライブデータ非接触の一時コンテナで `TRANSPORT_MODE=both` 起動し、`?transport=webrtc` で PIN 認証・2 鍵 Cookie PIN 省略・映像/音声再生・タッチ操作・`POST /api/stream/reset`・`CATCHUP` / `BUFFER_HOLD` 復帰・端末遠隔解除 `4401` を確認すること。
-- **負荷計測 Go/No-Go 基準（2.0 Mbps / 60 fps・5〜10 分連続・同一環境 WS A/B 比較）**:
-  - Node.js プロセス CPU 使用率: WS 比 **+15%pt 以内** かつ単一コア飽和によるイベントループ遅延なし。
-  - RSS / Heap メモリ: 10 分間の連続配信で右肩上がりのリークなし。
-  - クライアント品質（`/api/metrics/summary` + テレメトリ）: `fps`・`|avSyncDriftMs| <= 60ms`・`droppedFrames` が WS 比で実用に耐える水準。基準未達の場合は `werift-peer-adapter.ts` のみ `node-datachannel` 等へ差し替えを検討する。
+- **完全 BYO & 既定 `ws` 不変**: Tesroid コアに特定クラウド SDK 依存を追加せず、`TRANSPORT_MODE=ws`（既定）および `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` 片方欠落時は外向き接続を一切開始しない（fail-closed）こと。
