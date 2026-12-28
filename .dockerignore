@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!tsconfig*.json
+!shared/**
+!server/**
+!client/**
+!docker/entrypoint.sh
+**/node_modules
+**/dist
+**/data
+**/.env*
+**/*.tsbuildinfo
