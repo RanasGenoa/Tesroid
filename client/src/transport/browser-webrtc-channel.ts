@@ -57,6 +57,7 @@ export interface BrowserWebRtcChannelFactoryOptions {
   readonly iceGatheringTimeoutMs?: number;
   readonly iceServers?: readonly RTCIceServer[];
   readonly iceTransportPolicy?: RTCIceTransportPolicy;
+  readonly getIceTransportPolicy?: () => RTCIceTransportPolicy;
 }
 
 function defaultCreatePeerConnection(config: RTCConfiguration): BrowserRtcPeerConnectionLike {
@@ -205,6 +206,7 @@ export function createBrowserWebRtcChannelFactory(
   const iceGatheringTimeoutMs =
     options?.iceGatheringTimeoutMs ?? WEBRTC_SIGNALING_LIMITS.iceGatheringTimeoutMs;
   const iceTransportPolicy: RTCIceTransportPolicy = options?.iceTransportPolicy ?? "all";
+  const getIceTransportPolicy = options?.getIceTransportPolicy;
   const iceServers = options?.iceServers;
 
   return () => {
@@ -297,7 +299,7 @@ export function createBrowserWebRtcChannelFactory(
           return;
         }
         const rtcConfig: RTCConfiguration = {
-          iceTransportPolicy,
+          iceTransportPolicy: getIceTransportPolicy?.() ?? iceTransportPolicy,
           ...(resolvedIceServers.length > 0 ? { iceServers: resolvedIceServers } : {}),
         };
         const peer = createPeerConnection(rtcConfig);

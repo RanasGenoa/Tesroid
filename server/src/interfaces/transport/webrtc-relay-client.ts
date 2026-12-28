@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   createInitialRelayConnectionState,
   parseRelayHttpRequestEnvelope,
@@ -17,6 +18,40 @@ import { isLoopbackAddress } from "../http/auth-middleware.js";
 const NON_LOOPBACK_FALLBACK_IP = "0.0.0.0";
 
 export const INTERNAL_RELAY_HEADER = "x-tesroid-internal-relay";
+
+export function isInternalRelayRequest(
+  headerValue: string | string[] | undefined,
+  marker: string | undefined,
+): boolean {
+  if (typeof marker !== "string" || marker.length === 0 || typeof headerValue !== "string") {
+    return false;
+  }
+  const actual = Buffer.from(headerValue, "utf8");
+  const expected = Buffer.from(marker, "utf8");
+  if (actual.byteLength !== expected.byteLength) {
+    return false;
+  }
+  return timingSafeEqual(actual, expected);
+}
+
+// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-44)
+export function deriveRelayPublicOrigin(signalingUrl: string | null | undefined): string | null {
+  if (typeof signalingUrl !== "string" || signalingUrl.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed = new URL(signalingUrl.trim());
+    if (parsed.protocol === "wss:" || parsed.protocol === "https:") {
+      return `https://${parsed.host}`;
+    }
+    if (parsed.protocol === "ws:" || parsed.protocol === "http:") {
+      return `http://${parsed.host}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const STRIPPED_REQUEST_HEADERS = new Set<string>([
   "connection",

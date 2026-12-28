@@ -49,6 +49,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 - **`TRANSPORT_MODE` / `WEBRTC_*` オプトイン設定（Plan 010）**:
   - `TRANSPORT_MODE`（既定 `"ws"`、`ws | webrtc | both`）: 既定 `"ws"` では外部依存・追加ポートなしで動作する。`webrtc` / `both` 時もサーバー側 WebRTC 実装には Pure TypeScript の `werift` を採用し、ネイティブ C++ アドオンビルドなしで Linux / Windows Docker Desktop / 商用 NAS GUI の単一イメージ互換を維持する。
   - **`WEBRTC_RELAY_TOKEN`（Phase 3・既定空）**: 外向き外部リレー（`WEBRTC_SIGNALING_URL`）との認証用共有シークレット。前後空白をトリムして空文字の場合は `null` とし、`WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の **双方が非空で揃った場合のみ** 外向きリレー接続を有効化する（片方のみ指定時は fail-closed で接続しない）。トークンは必ず `Authorization: Bearer <WEBRTC_RELAY_TOKEN>` ヘッダーで送信し、URL クエリ文字列・構造化ログ・`GET /api/status`・Chrome 等の子プロセス環境へ一切露出させない。
+  - **`WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS`（時限 TURN 自動発行・既定空）**: 任意の BYO 時限 TURN 発行 API（Cloudflare Realtime TURN 互換: `POST` + `Authorization: Bearer` + `{ ttl }` → `{ iceServers }`）から短命クレデンシャルを取得するオプトイン設定。`WEBRTC_TURN_API_URL` は **`https://` のみ受理** し、非 `https://`・不正 URL・空白は `null` とする。`WEBRTC_TURN_API_TOKEN` は前後空白をトリムし空文字時は `null`、URL クエリ・ログ・`GET /api/status`・子プロセス環境へ一切露出しない。`WEBRTC_TURN_TTL_SECONDS` は整数 `60〜86,400`（既定 `3,600`）へ制限し、範囲外・非数は既定値へフォールバックする。
   - **完全 BYO 原則 & 認証情報非露出**: Tesroid 公式の共有リレー／共有 TURN サーバーは提供しない。`WEBRTC_ICE_SERVERS` に認証情報（`username`/`credential`）が含まれる場合でも認証前公開の `GET /api/status` へ露出せず、同一オリジン Phase 2 運用時はホスト／LAN UDP 疎通（必要に応じ公開 STUN）を利用する。
 
 ### 2.5 マルチ環境デプロイ・導入支援・ローカル検証
@@ -76,7 +77,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 
 - **サードパーティ再配布禁止**: Google Chrome 同梱イメージのパブリックレジストリ公開を禁止する。
 - **機密非コミット原則**: 平文パスワード・API トークン・SSH 鍵・プライベート固定 IP・開発者ローカルパスをリポジトリへコミットしない。
-- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `TESROID_LOG_DIR` (既定空), `TRUST_PROXY` (`false` / `loopback` / `true`, 既定 `false`), `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`), `TRANSPORT_MODE` (`ws` / `webrtc` / `both`, 既定 `ws`), `WEBRTC_SIGNALING_URL` (既定空), `WEBRTC_RELAY_TOKEN` (既定空), `WEBRTC_ICE_SERVERS` (JSON 配列, 既定空)。
+- **環境変数（整理後主要一覧）**: `COMPOSE_PROFILES` (`cpu` / `vaapi` / `nvidia`), `PORT` (既定 `8080`), `TESROID_PORT` (既定 `9001`), `DATA_DIR` (`/data`), `DISPLAY` (`:99`), `LOCALE` (`ja-JP`), `TZ` (`Asia/Tokyo`), `ENCODER_MODE` (`auto` / `nvenc` / `vaapi` / `software`), `VAAPI_DEVICE`, `LIBVA_DRIVER_NAME`, `TUNNEL_TOKEN`, `TELEMETRY_LOG_DIR`, `TESROID_LOG_DIR` (既定空), `TRUST_PROXY` (`false` / `loopback` / `true`, 既定 `false`), `BUFFER_HOLD_EXPIRE_MINUTES` (`10`), `ALLOW_FILE_URL` (`false`), `TRANSPORT_MODE` (`ws` / `webrtc` / `both`, 既定 `ws`), `WEBRTC_SIGNALING_URL` (既定空), `WEBRTC_RELAY_TOKEN` (既定空), `WEBRTC_ICE_SERVERS` (JSON 配列, 既定空), `WEBRTC_TURN_API_URL` (`https://`, 既定空), `WEBRTC_TURN_API_TOKEN` (既定空), `WEBRTC_TURN_TTL_SECONDS` (`60〜86400`, 既定 `3600`)。
 
 ---
 
@@ -132,6 +133,10 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の組合せ（両方未設定・片方のみ設定・空白のみ・両方有効設定）
   - **When** `parseServerEnv` で解析し、外向きリレークライアント初期化・`GET /api/status`・構造化ログ出力を実行する
   - **Then** 空白のみのトークンは `null` へ正規化され、URL とトークンの双方が有効でない限り外向きリレー接続は開始されず（fail-closed）、接続時はトークンが `Authorization: Bearer` ヘッダーのみに送出されて URL クエリ・構造化ログ・`GET /api/status` のいずれにも露出しない。
+- **AC-11 (`WEBRTC_TURN_API_*` 環境変数の厳密パース・fail-closed 起動条件・機密非露出)**:
+  - **Given** `WEBRTC_TURN_API_URL`（未設定・`http://` 非 TLS・不正 URL・有効 `https://`）、`WEBRTC_TURN_API_TOKEN`（未設定・空白のみ・有効値）、`WEBRTC_TURN_TTL_SECONDS`（未設定・範囲外・非数・有効値）
+  - **When** `parseServerEnv` で解析し、動的 TURN プロバイダ初期化および `GET /api/status`・構造化ログを確認する
+  - **Then** 非 `https://` URL と空白トークンは `null` となり、範囲外・非数 TTL は既定 `3600` へフォールバックし、URL・トークンの双方が有効かつ `TRANSPORT_MODE !== "ws"` でない限り外部呼び出しは行われず、トークンは `GET /api/status`・ログへ一切露出しない。
 
 ---
 

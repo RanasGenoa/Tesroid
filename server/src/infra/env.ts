@@ -27,6 +27,9 @@ export interface ServerEnvConfig {
   readonly webrtcSignalingUrl?: string | null;
   readonly webrtcRelayToken?: string | null;
   readonly webrtcIceServersJson?: string | null;
+  readonly webrtcTurnApiUrl?: string | null;
+  readonly webrtcTurnApiToken?: string | null;
+  readonly webrtcTurnTtlSeconds?: number;
   readonly clientDistPath: string;
   readonly bufferHoldExpireMinutes: number;
   readonly playbackBufferSeconds: number;
@@ -47,6 +50,9 @@ export const SERVER_ENV_DEFAULTS = {
   webrtcSignalingUrl: null as string | null,
   webrtcRelayToken: null as string | null,
   webrtcIceServersJson: null as string | null,
+  webrtcTurnApiUrl: null as string | null,
+  webrtcTurnApiToken: null as string | null,
+  webrtcTurnTtlSeconds: 3_600,
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
@@ -192,6 +198,22 @@ function isValidIceServerEntry(entry: unknown): boolean {
   return true;
 }
 
+function parseHttpsUrl(value: string | undefined): string | null {
+  const trimmed = readTrimmedString(value);
+  if (trimmed === null) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function parseIceServersJson(value: string | undefined): string | null {
   const trimmed = readTrimmedString(value);
   if (trimmed === null) {
@@ -230,6 +252,14 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
     webrtcSignalingUrl: parseSignalingUrl(raw.WEBRTC_SIGNALING_URL),
     webrtcRelayToken: readTrimmedString(raw.WEBRTC_RELAY_TOKEN),
     webrtcIceServersJson: parseIceServersJson(raw.WEBRTC_ICE_SERVERS),
+    webrtcTurnApiUrl: parseHttpsUrl(raw.WEBRTC_TURN_API_URL),
+    webrtcTurnApiToken: readTrimmedString(raw.WEBRTC_TURN_API_TOKEN),
+    webrtcTurnTtlSeconds: parseBoundedInt(
+      raw.WEBRTC_TURN_TTL_SECONDS,
+      SERVER_ENV_DEFAULTS.webrtcTurnTtlSeconds,
+      60,
+      86_400,
+    ),
     // 既定はイメージ/開発の作業ディレクトリ基準（/app/client/dist、repo ルート client/dist）で単一の配置規約とする。
     clientDistPath: path.resolve("client/dist"),
     bufferHoldExpireMinutes: parseBoundedInt(

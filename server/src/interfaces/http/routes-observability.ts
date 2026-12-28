@@ -1,29 +1,13 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
 import { sanitizeTelemetrySessionId } from "../../domains/observability/index.js";
 import { NodeSystemCpuProbe, type SystemCpuProbePort } from "../../infra/index.js";
-import { INTERNAL_RELAY_HEADER } from "../transport/webrtc-relay-client.js";
+import { INTERNAL_RELAY_HEADER, isInternalRelayRequest } from "../transport/webrtc-relay-client.js";
 import { createLoopbackOrBearerHook } from "./auth-middleware.js";
 
 export interface ObservabilityRouteOptions {
   readonly cpuProbe?: SystemCpuProbePort;
   readonly internalRelayMarker?: string;
-}
-
-function isInternalRelayRequest(
-  headerValue: string | string[] | undefined,
-  marker: string | undefined,
-): boolean {
-  if (typeof marker !== "string" || marker.length === 0 || typeof headerValue !== "string") {
-    return false;
-  }
-  const actual = Buffer.from(headerValue, "utf8");
-  const expected = Buffer.from(marker, "utf8");
-  if (actual.byteLength !== expected.byteLength) {
-    return false;
-  }
-  return timingSafeEqual(actual, expected);
 }
 
 function parseOptionalLimit(rawLimit: unknown): number | undefined {

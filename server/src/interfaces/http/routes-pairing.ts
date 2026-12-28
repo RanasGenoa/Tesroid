@@ -16,6 +16,11 @@ import {
 } from "../../domains/auth/device-cookie.js";
 import type { TrustProxyMode } from "../../infra/index.js";
 import {
+  deriveRelayPublicOrigin,
+  INTERNAL_RELAY_HEADER,
+  isInternalRelayRequest,
+} from "../transport/webrtc-relay-client.js";
+import {
   createAuthRateLimitHook,
   createRequireBearerHook,
   createRequirePrimaryAuthorityHook,
@@ -123,8 +128,16 @@ function createRequireAdminCookieHook(container: AppContainer): preHandlerHookHa
   };
 }
 
+export interface PairingRouteOptions {
+  readonly internalRelayMarker?: string;
+}
+
 // Spec: docs/specs/01-auth-security.md#2.5 / docs/specs/07-ui-hud-settings.md#2.6
-export function registerPairingRoutes(app: FastifyInstance, container: AppContainer): void {
+export function registerPairingRoutes(
+  app: FastifyInstance,
+  container: AppContainer,
+  options?: PairingRouteOptions,
+): void {
   const requireBearer = createRequireBearerHook(container.auth);
   const requirePrimary = createRequirePrimaryAuthorityHook(container.auth, container.session);
   const requireAdmin = createRequireAdminCookieHook(container);
@@ -165,7 +178,13 @@ export function registerPairingRoutes(app: FastifyInstance, container: AppContai
   app.post("/api/auth/admin-invite", { preHandler: requirePrimary }, async (request, reply) => {
     const invite = container.deviceAuth.createAdminInvite();
     const invitePath = `/pair/admin/?invite=${encodeURIComponent(invite.token)}`;
-    const inviteUrl = `${resolvePublicOrigin(request, container.env.trustProxy ?? "false")}${invitePath}`;
+    const viaRelay = isInternalRelayRequest(
+      request.headers[INTERNAL_RELAY_HEADER],
+      options?.internalRelayMarker,
+    );
+    const relayOrigin = viaRelay ? deriveRelayPublicOrigin(container.env.webrtcSignalingUrl) : null;
+    const origin = relayOrigin ?? resolvePublicOrigin(request, container.env.trustProxy ?? "false");
+    const inviteUrl = `${origin}${invitePath}`;
     const qrSvg = await QRCode.toString(inviteUrl, { type: "svg", margin: 2, width: 220 });
     const response: AdminInviteResponse = {
       inviteId: invite.id,

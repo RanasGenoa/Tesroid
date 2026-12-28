@@ -6,6 +6,7 @@ import {
   type ClientClock,
   type ClientTimerHandle,
   createBrowserWebRtcChannelFactory,
+  resolveClientIceTransportPolicy,
   resolveClientTransportKind,
   SelectableClientTransport,
   type WsClientHandlers,
@@ -362,5 +363,36 @@ describe("仕様 03 AC-42 クライアントの GET /api/webrtc/ice-config 取�
     expect(fallbackRequests).toEqual(["/api/webrtc/ice-config", "/api/webrtc/signal"]);
     expect(fallbackConfigs[0]?.iceServers).toBeUndefined();
     fallbackChannel.close();
+  });
+});
+
+describe("仕様 03 AC-43 クライアント ?ice=relay による RTCIceTransportPolicy 切替", () => {
+  it("defaults to iceTransportPolicy=all and switches to relay only when ?ice=relay is set without touching localStorage", async () => {
+    expect(resolveClientIceTransportPolicy("")).toBe("all");
+    expect(resolveClientIceTransportPolicy("?transport=webrtc")).toBe("all");
+    expect(resolveClientIceTransportPolicy("?ice=all")).toBe("all");
+    expect(resolveClientIceTransportPolicy("?ice=relay")).toBe("relay");
+    expect(resolveClientIceTransportPolicy("?transport=webrtc&ice=RELAY")).toBe("relay");
+
+    const configs: RTCConfiguration[] = [];
+    const factory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      iceServers: [{ urls: "stun:stun.example.test:3478" }],
+      getIceTransportPolicy: () => resolveClientIceTransportPolicy("?transport=webrtc&ice=relay"),
+      createPeerConnection: (cfg) => {
+        configs.push(cfg);
+        return new FakeBrowserRtcPeer();
+      },
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ type: "answer", sdp: "v=0\r\ns=answer\r\n" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+
+    const channel = factory("ws://localhost:3000/ws");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(configs[0]?.iceTransportPolicy).toBe("relay");
+    channel.close();
   });
 });

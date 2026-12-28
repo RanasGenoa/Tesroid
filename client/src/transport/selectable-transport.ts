@@ -37,6 +37,13 @@ export function resolveClientTransportKind(
   return "ws";
 }
 
+// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-43)
+export function resolveClientIceTransportPolicy(searchQuery: string): RTCIceTransportPolicy {
+  const query = searchQuery.startsWith("?") ? searchQuery.slice(1) : searchQuery;
+  const params = new URLSearchParams(query);
+  return params.get("ice")?.trim().toLowerCase() === "relay" ? "relay" : "all";
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-38) — 永続ストレージ不使用の単一 WsTransportPort 切替ラッパー
 export class SelectableClientTransport implements WsTransportPort {
   private readonly wsTransport: WsTransportPort;
@@ -46,13 +53,15 @@ export class SelectableClientTransport implements WsTransportPort {
   private activeKind: ClientTransportKind;
 
   constructor(options?: SelectableClientTransportOptions) {
+    this.getSearchQuery = options?.getSearchQuery ?? defaultGetSearchQuery;
     this.wsTransport = options?.wsTransport ?? new ReconnectingWsClient();
     this.webrtcTransport =
       options?.webrtcTransport ??
       new WebRtcClientTransport({
-        createChannel: createBrowserWebRtcChannelFactory(),
+        createChannel: createBrowserWebRtcChannelFactory({
+          getIceTransportPolicy: () => resolveClientIceTransportPolicy(this.getSearchQuery()),
+        }),
       });
-    this.getSearchQuery = options?.getSearchQuery ?? defaultGetSearchQuery;
     this.serverMode = options?.initialServerMode ?? "ws";
     this.activeKind = resolveClientTransportKind(this.serverMode, this.getSearchQuery());
   }

@@ -290,19 +290,29 @@ sudo ufw enable
 - **完全 BYO 原則**: Tesroid 公式が共有リレーサーバーや共有 TURN サーバーを提供することはありません。ユーザー自身が自分の Cloudflare アカウント等へリレーをデプロイして運用します。
 
 #### 導入手順
-1. **自前リレーのデプロイ**: 同梱のオプションテンプレート **[`deploy/relay-worker/`](../deploy/relay-worker/README.md)** を使い、ご自身の Cloudflare アカウントに Worker + Durable Object をデプロイし、共有シークレット `WEBRTC_RELAY_TOKEN` を設定します。
+1. **自前リレーのデプロイ**: 同梱のオプションテンプレート **[`deploy/relay-worker/`](../deploy/relay-worker/README.md)** を使い、ご自身の Cloudflare アカウントに Worker + Durable Object（WebSocket Hibernation API 対応）をデプロイし、共有シークレット `WEBRTC_RELAY_TOKEN` を設定します。
 2. **Tesroid 側 `.env` の設定**:
    ```dotenv
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<your-relay-worker>.workers.dev/_relay/connect
    WEBRTC_RELAY_TOKEN=<Worker の WEBRTC_RELAY_TOKEN と同じランダム文字列>
-   # 厳格な Symmetric NAT / キャリア NAT 環境で P2P が張れない場合は自前 TURN を追加
-   # WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.example.com:3478","username":"...","credential":"..."}]
+   WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+
+   # 任意: Symmetric NAT 対策で時限 TURN 発行 API（Cloudflare Realtime TURN 等）を併用する場合
+   # WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+   # WEBRTC_TURN_API_TOKEN=<TURN API Token>
+   # WEBRTC_TURN_TTL_SECONDS=3600
    ```
-3. **セキュリティと注意点**:
-   - ブラウザからの HTTP リクエストはリレー経由で Tesroid へ到達するため、リレーが付与するクライアント実 IP（`cf-connecting-ip` 等）が自動的に認証レート制限へ渡されます（`/api/metrics/*`・`/api/telemetry/*` のループバック免除は常に無効化されます）。
-   - 外部リレーは WebSocket Upgrade を中継せず `426 Upgrade Required` を返す設計のため、ブラウザは `TRANSPORT_MODE=webrtc` による WebRTC DataChannel 経由で接続します（従来の WebSocket フォールバックは使えません）。
-   - キャリア回線（Symmetric NAT）と自宅回線（CGNAT）の組み合わせなど、STUN のみでは ICE 接続が成立しない環境では、ご自身の TURN サーバー（coturn / Cloudflare Calls TURN 等）を `WEBRTC_ICE_SERVERS` へ設定してください。
+3. **ポート開放不要の初回セットアップ & デバイス認証 ON 手順**:
+   - 初期状態（デバイス認証 OFF）のまま Worker URL（`https://<your-relay-worker>.workers.dev/`）へアクセスし、WebRTC なしで初回セットアップ（PIN 設定）を完了します。
+   - PIN ログイン画面の右上メニュー →「設定・管理コンソール」→「一般・配信」→ デバイス認証ウィザードを開きます。リレー経由では `WEBRTC_SIGNALING_URL` の公開オリジンから管理用スマホ招待 QR が自動生成されるため、スマホで読み取って登録し、デバイス認証を **ON** にします。
+4. **TURN 併用時の料金・セキュリティ注意と検証方法**:
+   - **Cloudflare Realtime (Calls) TURN を使う場合**: 月 1,000 GB の無料枠を超えると **自動停止せず \$0.05/GB で従量課金** されます（クレジットカード登録必須・Spend limits 非対応）。第三者による帯域悪用を防ぐため、**必ずデバイス認証を ON にして運用** してください（Tesroid はデバイス認証 OFF または未承認端末に対して TURN 資格情報を返さず、外部 TURN API も呼び出しません）。
+   - **Symmetric NAT 相当（100% TURN 経由）の疎通テスト**: URL に `?ice=relay`（`TRANSPORT_MODE=both` 時は `?transport=webrtc&ice=relay`）を付けて開くと、P2P を無効化して TURN 経路のみで開通・映像再生できるか確認できます。
+   - **セキュリティと注意点**:
+     - ブラウザからの HTTP リクエストはリレー経由で Tesroid へ到達するため、リレーが付与するクライアント実 IP（`cf-connecting-ip` 等）が自動的に認証レート制限へ渡されます（`/api/metrics/*`・`/api/telemetry/*` のループバック免除は常に無効化されます）。
+     - 外部リレーは WebSocket Upgrade を中継せず `426 Upgrade Required` を返す設計のため、ブラウザは `TRANSPORT_MODE=webrtc` による WebRTC DataChannel 経由で接続します（従来の WebSocket フォールバックは使えません）。
+     - 従量課金リスクをゼロにしたい場合は、Workers（Free）＋ STUN のみ、または定額 VPS 上の自前 `coturn` を `WEBRTC_ICE_SERVERS` へ設定してください。
 
 ---
 
