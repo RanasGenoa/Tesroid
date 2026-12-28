@@ -1,25 +1,33 @@
 # かんたん導入ガイド（Docker Compose 起動 〜 HTTPS 公開）
 
-**ビルド不要**で Tesroid を Linux サーバーまたは Windows PC（Docker Desktop for Windows）に起動し、リバースプロキシ（Caddy / Nginx）または VPS を通じてテスラ車載ブラウザから HTTPS で接続できる状態までセットアップする手順です。
+**ビルド不要**で Tesroid を Linux サーバー・NAS・Windows PC（Docker Desktop for Windows）に起動し、テスラ車載ブラウザから HTTPS で接続できる状態までセットアップする手順です。
 
 > [!TIP]
-> - **UGREEN NAS / QNAP（Container Station）/ Portainer 等の NAS Docker GUI** で Compose YAML を貼り付けて構築したい場合は、[docs/DEPLOYMENT.md の NAS GUI 手順](DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) をご覧ください。
-> - リバースプロキシ（Caddy / Nginx）、無料 DDNS（DuckDNS 等）、CGNAT 環境向けの VPS 中継構成、およびソースからのローカルビルドについては、[docs/NETWORK.md](NETWORK.md) / [docs/DEPLOYMENT.md](DEPLOYMENT.md) をご覧ください。
+> - **ポート開放なし・自宅 IP 非公開・VPS なし** で始めたい方（TrueNAS SCALE / UGREEN / QNAP / Synology 等の NAS ユーザー含む）は、**[ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)** をあわせてご覧ください。
+> - **NAS の Docker GUI**（UGREEN / QNAP / Portainer 等）で Compose YAML を貼り付けて構築する場合は、[docs/DEPLOYMENT.md の NAS GUI 手順](DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) を参照してください。
 
 ---
 
-## 0. 事前に用意するもの
+## 0. 事前に用意するもの & 公開方式の選び方
 
-1. **サーバー PC（Linux または Windows PC、`x86_64` 専用）**
-   - Linux (`Ubuntu / Debian` 等) または Windows 10 / 11（**Docker Desktop for Windows** / WSL2 バックエンド有効・別途 WSL2 ディストリビューション導入不要）。ARM 機（Raspberry Pi 等）は非対応。
+1. **サーバー PC / NAS（Linux・NAS・Windows PC、`x86_64` 専用）**
+   - Linux (`Ubuntu / Debian / TrueNAS SCALE` 等)、Docker 対応 x86_64 NAS、または Windows 10 / 11（**Docker Desktop for Windows** / WSL2 バックエンド有効・別途 WSL2 ディストリビューション導入不要）。ARM 機（Raspberry Pi 等）は非対応。
    - メモリ 2 GB 以上推奨、Docker Engine 24.0+ / Docker Compose v2.0+ をあらかじめ導入してください（**`git` のインストールは不要** です）。
-2. **HTTPS 公開環境（テスラ車載ブラウザの WebCodecs に公的 CA の HTTPS が必須）**
-   - **自宅ルーターでポート 80 / 443 を開放できる場合**: 独自ドメインまたは無料 DDNS（DuckDNS 等）＋ Caddy / Nginx（**[docs/NETWORK.md パターン A](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)**）
-   - **CGNAT・二重ルーター等でポート開放できない場合**: 安価な VPS ＋ Caddy / Nginx による中継（自宅から SSH / WireGuard の外向きトンネル）または VPS 直接ホスト（**[docs/NETWORK.md パターン B](NETWORK.md#パターン-b-クラウド-vm--vps)**）
+2. **HTTPS 公開方式（テスラ車載ブラウザの WebCodecs に公的 CA の HTTPS が必須）**
+   ご自身の回線環境・方針に合わせて、まず次の 3 パターンから選びます：
+
+| 方式 | ポート開放 | 自宅 IP 非公開 | 月額費用目安 | こんな方におすすめ・詳細ガイド |
+| :--- | :---: | :---: | :--- | :--- |
+| **パターン A: 自宅 Caddy / Nginx** | 必要 (80/443) | 不可 | 無料〜（独自ドメイン任意） | ポート開放できて外部サービスゼロ・最小遅延で運用したい方（[docs/NETWORK.md](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)） |
+| **パターン B: VPS 中継 / 直接ホスト** | 不要 | 可 | 数百円〜/月 | CGNAT 回線や NAT 相性を気にせず TCP 443 で 100% 確実に繋ぎたい方（[docs/NETWORK.md](NETWORK.md#パターン-b-クラウド-vm--vps)） |
+| **パターン C: Cloudflare Workers + WebRTC（BYO）** | **不要** | **可** | **無料〜**（Workers Free + STUN。必要時のみ TURN 追加） | ポート開放なし・自宅 IP 非公開・VPS なしで始めたい方（**[専用ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**） |
+
+> [!TIP]
+> パターン C は **「第 1 段階: Cloudflare Workers (Free) + STUN のみ（完全無料・クレカ不要）で試す → 第 2 段階: Symmetric NAT 等で繋がらない回線だけ Cloudflare Realtime TURN（月 1,000 GB 無料）を追加」** の 2 段階導入が安心です。
 
 > [!WARNING]
 > **Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）について**:
-> Cloudflare の CDN 利用規約上、動画や大容量ファイルを CDN プロキシ経由で配信する行為は制限対象となります（キャッシュ無効化でも回避不可）。Quick Tunnels もテスト・開発用途専用のため、日常運用には上記の Caddy / Nginx 直結または VPS 構成をご利用ください（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
+> Cloudflare の CDN 利用規約上、動画や大容量ファイルを CDN プロキシ経由で配信する行為は制限対象となります（キャッシュ無効化でも回避不可）。Quick Tunnels もテスト・開発用途専用のため、日常運用には上記のパターン A / B / C をご利用ください（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
 
 ---
 
@@ -126,26 +134,29 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) で全環境�
 
 ## Step 3: テスラ車載ブラウザ向けに HTTPS 公開する
 
-テスラ車載ブラウザで WebCodecs を有効にするため、**[docs/NETWORK.md](NETWORK.md)** の手順に沿って有効な公的 CA 証明書付き HTTPS/WSS で公開します。
+テスラ車載ブラウザで WebCodecs を有効にするため、選んだパターンに沿って有効な公的 CA 証明書付き HTTPS で公開します。
 
-- **ポート 80 / 443 を開放できる自宅環境**: [パターン A: 自宅サーバー + リバースプロキシ (Caddy / Nginx)](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)（自宅グローバル IP が DNS に公開される点、および Cloudflare DNS 併用時はプロキシ OFF の DNS only 必須である点に注意）
+- **ポート 80 / 443 を開放できる自宅環境（パターン A）**: [自宅サーバー + リバースプロキシ (Caddy / Nginx)](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)（自宅グローバル IP が DNS に公開される点、および Cloudflare DNS 併用時はプロキシ OFF の DNS only 必須である点に注意）
   - 独自ドメインまたは無料 DDNS（DuckDNS 等）＋ Caddy なら数行の設定で自動 HTTPS 化できます。
   - 同じ NAS 上の他サービスと隔離したい場合は [セキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) を参照してください。
-- **CGNAT・二重ルーター等でポート開放できない環境**: [パターン B: クラウド VM / VPS](NETWORK.md#パターン-b-クラウド-vm--vps)
+- **CGNAT・二重ルーター等でポート開放できない環境（パターン B）**: [クラウド VM / VPS](NETWORK.md#パターン-b-クラウド-vm--vps)
   - 自宅サーバーの GPU を活かすなら **B-1（VPS リバースプロキシ中継）**、自宅にサーバーを置かないなら **B-2（VPS 直接ホスト）** を選択してください。
+- **ポート開放不要・自宅 IP 非公開・VPS 不要（パターン C・BYO）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**
+  - 手元の PC で自前の Cloudflare Worker をデプロイし、控えた環境変数を NAS / サーバーへ設定します（映像は Worker を通らず WebRTC DataChannel で直接流れるため Cloudflare CDN 動画規約に抵触しません）。
 
 > [!NOTE]
 > 公的 CA 証明書は公開ログ（Certificate Transparency）に記録されるため、サブドメインには `tesroid` のようなサービス名そのものではなく、他者から推測されにくい名称を選ぶことを推奨します。
-> また、Caddy / Nginx / SSH トンネル等のリバースプロキシ経由で公開する場合は、クライアント単位の認証 IP レート制限を有効にするため `.env` に `TRUST_PROXY=loopback`（別 Docker ネットワークや WireGuard 中継時は `TRUST_PROXY=true`、詳細は [docs/NETWORK.md](NETWORK.md)）を追加することを推奨します。
+> また、パターン A / B のリバースプロキシ経由で公開する場合は、クライアント単位の認証 IP レート制限を有効にするため `.env` に `TRUST_PROXY=loopback`（別 Docker ネットワークや WireGuard 中継時は `TRUST_PROXY=true`、詳細は [docs/NETWORK.md](NETWORK.md)）を追加することを推奨します。
 
 ---
 
 ## Step 4: 初回 PIN 設定とテスラ車載ブラウザでの接続
 
-1. Step 3 で設定した URL（例: `https://<your-subdomain>.your-domain.com`）をブラウザで開き、鍵マーク（SSL 証明書が有効）が表示されることを確認します。
+1. Step 3 で設定した URL（例: `https://<your-subdomain>.your-domain.com` または `https://<your-worker>.<your-subdomain>.workers.dev`）をブラウザで開き、鍵マーク（SSL 証明書が有効）が表示されることを確認します。
 2. 初回セットアップ画面（オンボードガイド Step 1 → 初期設定 Step 2）が表示されるので、**半角数字 4〜8 桁の PIN コード（0〜9 の数字のみ）**、タイムゾーン、サーバー負荷プリセット、およびクライアント負荷プロファイル（MCU3 向け標準 / MCU2 向け軽量）を設定します。
 3. テスラ車載ブラウザで同じ URL を開き、PIN を入力して接続します。接続方法として **メインとして接続**（操作権を取得）／ **セカンダリとして接続**（2 台目）／ **後席待機モードで接続** から選べます。車載ディスプレイ単体での利用では「メインとして接続」で問題ありません。
-4. （任意）固定ドメイン HTTPS 環境では、接続後の設定モーダル「一般・配信」タブから **デバイス認証（既定 OFF）** を有効化できます。未承認端末を PIN 検証前に遮断してロックアウト DoS を防ぎつつ、承認済み車載ブラウザの PIN 省略ログインを利用できます（運用上の注意事項や管理スマホ紛失時の `device-auth.json` 削除復旧は [docs/DEPLOYMENT.md](DEPLOYMENT.md) を参照）。
+4. （任意・パターン C 時は強く推奨）固定ドメイン HTTPS 環境では、設定モーダル「一般・配信」タブから **デバイス認証（既定 OFF）** を有効化できます。未承認端末を PIN 検証前に遮断してロックアウト DoS や未承認端末への SDP 露出を防ぎつつ、承認済み車載ブラウザの PIN 省略ログインを利用できます（運用上の注意事項や管理スマホ紛失時の `device-auth.json` 削除復旧は [docs/DEPLOYMENT.md](DEPLOYMENT.md) を参照）。
+5. 映像が映ったら、HUD 右端の歯車アイコン ➔ **「品質統計」** タブを開くと、現在の接続経路（`WebSocket直結` / `WebRTCリレー (P2P)` / `WebRTCリレー (TURN)` 等）・稼働中エンコーダ・サーバー CPU 使用率を確認できます。
 
 ---
 
@@ -169,5 +180,6 @@ docker compose up -d --remove-orphans
 
 ## 関連ドキュメント
 
+- **ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド（NAS / 初心者向け）**: [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)
 - **ローカルビルド・NAS 運用・PIN ロックアウト解除・VAAPI 診断**: [docs/DEPLOYMENT.md](DEPLOYMENT.md)
 - **外部公開・リバースプロキシ・VPS 中継の詳細設定**: [docs/NETWORK.md](NETWORK.md)

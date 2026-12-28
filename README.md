@@ -222,6 +222,10 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 | `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`） |
 | `VAAPI_DEVICE` | *(自動検出)* | 使用する VAAPI レンダーノード（未指定時は `/dev/dri/renderD*` を走査し Intel/AMD を優先選択） |
 | `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi`） |
+| `TRANSPORT_MODE` | `ws` | トランスポート方式（`ws`: 既定・100% セルフホスト / `webrtc`: WebRTC DataChannel / `both`: 併用） |
+| `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` | *(空)* | ポート開放ゼロの BYO 外部リレー接続先（`wss://.../_relay/connect`）と共有トークン（双方設定時のみ有効・[導入ガイド](docs/CLOUDFLARE_WEBRTC_GUIDE.md)） |
+| `WEBRTC_ICE_SERVERS` | *(空)* | WebRTC 用 STUN / TURN サーバーの JSON 配列（例: `[{"urls":"stun:stun.l.google.com:19302"}]`） |
+| `WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS` | *(空 / `3600`)* | 任意の BYO 時限 TURN クレデンシャル自動発行 API（Cloudflare Realtime TURN 等・デバイス認証 ON 時のみ発行） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（**非推奨・検証/互換用**。Public Hostname 経由の動画配信は Cloudflare CDN 規約制限の対象。詳細は [docs/NETWORK.md](docs/NETWORK.md)） |
 | `TESROID_LOG_DIR` | *(空)* | 構造化イベントログの日次 JSONL 保存先ディレクトリ（例: `/data/logs`。未指定時は無効、UTC 日付ローテーション・14 日超自動削除） |
 | `TRUST_PROXY` | `false` | リバースプロキシ配下の認証 IP レート制限用実 IP 解決モード（`false` / `loopback` / `true`。詳細は [docs/NETWORK.md](docs/NETWORK.md)） |
@@ -233,10 +237,11 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 テスラ車載ブラウザ（Chromium）のセキュリティ仕様により、`WebCodecs API` は **セキュアコンテキスト（HTTPS）** でのみ有効化されます（非暗号化 HTTP や自己署名証明書では動作しません）。
 
-環境に応じた推奨構築手順と設定テンプレートは **[docs/NETWORK.md](docs/NETWORK.md)** を参照してください：
+環境に応じた推奨構築手順と設定テンプレートは **[docs/NETWORK.md](docs/NETWORK.md)** および **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください：
 
-- **Caddy / Nginx リバースプロキシ（第 1 推奨・無料）**: 独自ドメインまたは無料 DDNS + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
-- **クラウド VM / VPS（第 2 推奨・CGNAT 対策）**: 自宅サーバーから外向きトンネル（SSH / WireGuard）で VPS へ中継（自宅ポート開放不要）、または VPS 上での直接ホスト
+- **パターン A: Caddy / Nginx リバースプロキシ（第 1 推奨・無料）**: 独自ドメインまたは無料 DDNS + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
+- **パターン B: クラウド VM / VPS（第 2 推奨・CGNAT 対策）**: 自宅サーバーから外向きトンネル（SSH / WireGuard）で VPS へ中継（自宅ポート開放不要）、または VPS 上での直接ホスト
+- **パターン C: BYO Cloudflare Workers + WebRTC（オプトイン・ポート開放不要 / 自宅 IP 非公開 / VPS 不要）**: 軽量な認証・シグナリングのみ自前 Worker（Free プラン対応）経由とし、映像・音声は WebRTC DataChannel で直接転送（Cloudflare CDN 動画規約非抵触）。PC 側デプロイ〜NAS 環境変数転記・時限 TURN 追加までの完全手順は **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)** を参照
 
 > [!WARNING]
 > Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は、Cloudflare CDN 利用規約上の動画配信制限対象となるため **常用非推奨** です（詳細は [docs/NETWORK.md](docs/NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
@@ -324,9 +329,10 @@ COMPOSE_PROFILES=vaapi docker compose up -d --remove-orphans
 
 ## ドキュメント一覧
 
-- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Docker Compose 起動 〜 リバースプロキシ / VPS での HTTPS 公開）
+- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Docker Compose 起動 〜 公開方式の選択・HTTPS 公開）
+- **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)**: ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド（NAS / 初心者向け・時限 TURN・品質統計確認）
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**: 高度なデプロイメント・運用・保守ガイド（ローカルビルド / NAS / ロックアウト解除 / VAAPI 診断）
-- **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Caddy / Nginx / VPS 中継・直接ホスト / Cloudflare 規約上の注意）
+- **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Caddy / Nginx / VPS 中継・直接ホスト / パターン C 概要 / Cloudflare 規約上の注意）
 - **[CONTRIBUTING.md](CONTRIBUTING.md)**: コントリビューション・ブランチ運用 & バージョニングガイド
 - **[docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md)**: 描画最適化・ヒステリシス制御・CDP ネイティブタッチ技術仕様書
 - **[AGENTS.md](AGENTS.md)**: 開発者・コントリビューター・AI エージェント向け設計ガイド
