@@ -127,7 +127,12 @@ export function createLoopbackOrBearerHook(auth: AuthServicePort): preHandlerHoo
   };
 }
 
-export type AuthRateLimitSurface = "http_auth" | "http_setup" | "http_reset_legacy" | "ws_upgrade";
+export type AuthRateLimitSurface =
+  | "http_auth"
+  | "http_setup"
+  | "http_reset_legacy"
+  | "ws_upgrade"
+  | "webrtc_signal";
 
 function normalizeClientIp(raw: string | undefined): string {
   if (typeof raw !== "string") {

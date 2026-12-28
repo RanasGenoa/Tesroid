@@ -64,6 +64,7 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
     return reply.header("cache-control", "no-store").send({
       ...container.coordinator.getSystemStatus(),
       devicePinlessEligible: isRequestPinlessEligible(request, container.deviceAuth),
+      transportMode: container.env.transportMode ?? "ws",
     });
   });
 

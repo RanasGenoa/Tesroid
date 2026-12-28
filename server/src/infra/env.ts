@@ -1,11 +1,15 @@
 import path from "node:path";
-import { ENCODER_MODES, type EncoderMode } from "@tesroid/shared";
+import {
+  ENCODER_MODES,
+  type EncoderMode,
+  TRANSPORT_MODES,
+  type TransportMode,
+} from "@tesroid/shared";
+
+export { TRANSPORT_MODES, type TransportMode };
 
 export const TRUST_PROXY_MODES = ["false", "loopback", "true"] as const;
 export type TrustProxyMode = (typeof TRUST_PROXY_MODES)[number];
-
-export const TRANSPORT_MODES = ["ws", "webrtc", "both"] as const;
-export type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 export interface ServerEnvConfig {
   readonly port: number;
