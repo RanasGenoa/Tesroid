@@ -1,7 +1,48 @@
+import type { EncoderHealthStatus, ServerDiagnosticsSnapshot } from "@tesroid/shared";
 import type { AppState } from "../../../state/index.js";
 import { el, touchButton } from "../../dom.js";
 import { ICONS, svgSpan } from "../../icons.js";
 import { type SettingsTabContext, TWO_TAP_WINDOW_MS } from "./context.js";
+
+function formatConnectionStatus(
+  transportKind: AppState["transportKind"],
+  server: ServerDiagnosticsSnapshot | undefined,
+): string {
+  if (transportKind === "webrtc") {
+    return server?.requestViaRelay === true ? "WebRTCリレー経由" : "WebRTC直結";
+  }
+  return "WebSocket直結";
+}
+
+function formatEncoderStatus(encoder: EncoderHealthStatus | undefined): string {
+  if (encoder === undefined) {
+    return "-";
+  }
+  const backendLabel =
+    encoder.backend === "vaapi" ? "VAAPI" : encoder.backend === "nvenc" ? "NVENC" : "CPU";
+  if (!encoder.running) {
+    return `停止中 (${backendLabel})`;
+  }
+  const res = `${encoder.encodeResolution.width}×${encoder.encodeResolution.height}`;
+  if (encoder.backend === "vaapi" && encoder.vaapiDriver !== null) {
+    return `VAAPI (${encoder.vaapiDriver}) ${res}`;
+  }
+  if (encoder.backend === "software" && encoder.x264Preset !== null) {
+    return `CPU (${encoder.x264Preset}) ${res}`;
+  }
+  return `${backendLabel} ${res}`;
+}
+
+function formatServerCpu(server: ServerDiagnosticsSnapshot | undefined): string {
+  if (server === undefined) {
+    return "-";
+  }
+  const la = `LA ${server.loadAvg1m.toFixed(2)} / ${server.cpuCores}c`;
+  if (server.cpuUsagePercent !== null) {
+    return `${server.cpuUsagePercent.toFixed(1)}% (${la})`;
+  }
+  return la;
+}
 
 export interface MetricsTabState {
   clearLogsArmedUntilMs: number | null;
@@ -43,7 +84,20 @@ export function renderMetricsTab(
 
   const summary = state.metricsSummary;
   const grid = el(doc, "div", { className: "metrics-grid metrics-grid--compact" });
-  const cards: readonly [string, string, string][] =
+  const statusCards: readonly [string, string, string][] = [
+    [
+      "接続状況",
+      formatConnectionStatus(state.transportKind, summary?.server),
+      "metric-value metric-value--blue",
+    ],
+    [
+      "エンコーダ",
+      formatEncoderStatus(state.health?.encoder),
+      state.health?.encoder.running ? "metric-value metric-value--green" : "metric-value",
+    ],
+    ["サーバー CPU", formatServerCpu(summary?.server), "metric-value"],
+  ];
+  const metricCards: readonly [string, string, string][] =
     summary === null
       ? [["ステータス", "集計データを取得中...", "metric-value"]]
       : [
@@ -75,7 +129,7 @@ export function renderMetricsTab(
           ["平均 A/V ズレ", `${summary.avgAvDriftMs.toFixed(1)} ms`, "metric-value"],
           ["サンプル数", `${summary.sampleCount}`, "metric-value"],
         ];
-  for (const [label, value, valueClass] of cards) {
+  for (const [label, value, valueClass] of [...statusCards, ...metricCards]) {
     grid.appendChild(
       el(doc, "div", { className: "metric-card metric-card--compact" }, [
         el(doc, "span", { className: "metric-label", text: label }),

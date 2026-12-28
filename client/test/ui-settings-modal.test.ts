@@ -775,3 +775,145 @@ describe("仕様 07 AC-21 セカンダリ端末での設定モーダル閲覧専
     }
   });
 });
+
+describe("仕様 07 AC-31 品質統計タブの接続状況・エンコーダ・サーバー CPU 表示", () => {
+  it("renders WebSocket直結, WebRTC直結, WebRTCリレー経由, encoder state, and server CPU with safe '-' fallbacks", async () => {
+    const h = createHarness();
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+
+    const baseSummary = h.rest.metricsSummaryResult.ok ? h.rest.metricsSummaryResult.data : null;
+    const baseHealth = h.rest.healthResult.ok ? h.rest.healthResult.data : null;
+    expect(baseSummary).not.toBeNull();
+    expect(baseHealth).not.toBeNull();
+    if (baseSummary === null || baseHealth === null) {
+      return;
+    }
+
+    const readCards = (): Map<string, string> => {
+      const result = new Map<string, string>();
+      for (const card of h.settingsModalRoot.querySelectorAll(".metric-card")) {
+        const label = card.querySelector(".metric-label")?.textContent ?? "";
+        const value = card.querySelector(".metric-value")?.textContent ?? "";
+        if (label.length > 0) {
+          result.set(label, value);
+        }
+      }
+      return result;
+    };
+
+    // 1. WebSocket直結 + 未取得時の "-" フォールバック
+    h.store.openModal({ kind: "settings", activeTab: "metrics" });
+    await Promise.resolve();
+    const initialCards = readCards();
+    expect(initialCards.get("接続状況")).toBe("WebSocket直結");
+    expect(initialCards.get("エンコーダ")).toBe("VAAPI (iHD) 1280×720");
+    expect(initialCards.get("サーバー CPU")).toBe("-");
+
+    // 2. WebRTC直結 + CPU 使用率あり
+    h.transport.transportKind = "webrtc";
+    h.rest.metricsSummaryResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...baseSummary,
+        server: {
+          cpuUsagePercent: 24.5,
+          loadAvg1m: 1.25,
+          cpuCores: 8,
+          requestViaRelay: false,
+        },
+      },
+    };
+    await h.store.fetchMetricsSummary();
+    const webrtcDirectCards = readCards();
+    expect(webrtcDirectCards.get("接続状況")).toBe("WebRTC直結");
+    expect(webrtcDirectCards.get("サーバー CPU")).toBe("24.5% (LA 1.25 / 8c)");
+
+    // 3. WebRTCリレー経由 + LA のみ + 停止中エンコーダ
+    h.rest.metricsSummaryResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...baseSummary,
+        server: {
+          cpuUsagePercent: null,
+          loadAvg1m: 0.5,
+          cpuCores: 4,
+          requestViaRelay: true,
+        },
+      },
+    };
+    h.rest.healthResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...baseHealth,
+        encoder: {
+          ...baseHealth.encoder,
+          running: false,
+        },
+      },
+    };
+    await h.store.fetchHealth();
+    await h.store.fetchMetricsSummary();
+    const relayCards = readCards();
+    expect(relayCards.get("接続状況")).toBe("WebRTCリレー経由");
+    expect(relayCards.get("エンコーダ")).toBe("停止中 (VAAPI)");
+    expect(relayCards.get("サーバー CPU")).toBe("LA 0.50 / 4c");
+
+    // 4. NVENC / CPU エンコーダ表示
+    h.rest.healthResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...baseHealth,
+        encoder: {
+          ...baseHealth.encoder,
+          running: true,
+          backend: "nvenc",
+          vaapiDriver: null,
+          x264Preset: null,
+        },
+      },
+    };
+    await h.store.fetchHealth();
+    expect(readCards().get("エンコーダ")).toBe("NVENC 1280×720");
+
+    h.rest.healthResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...baseHealth,
+        encoder: {
+          ...baseHealth.encoder,
+          running: true,
+          backend: "software",
+          vaapiDriver: null,
+          x264Preset: "veryfast",
+        },
+      },
+    };
+    await h.store.fetchHealth();
+    expect(readCards().get("エンコーダ")).toBe("CPU (veryfast) 1280×720");
+
+    // 5. health 未取得時は "-"
+    h.store.openModal({ kind: "none" });
+    const h2 = createHarness();
+    h2.rest.healthResult = { ok: false, status: 503, error: "unavailable" };
+    await h2.store.bootstrap();
+    await h2.store.loginPrimaryPin("1234");
+    h2.authenticateWs("PRIMARY");
+    h2.store.openModal({ kind: "settings", activeTab: "metrics" });
+    await Promise.resolve();
+    const missingEncoder = h2.settingsModalRoot
+      .querySelectorAll(".metric-card")
+      .find((c) => c.querySelector(".metric-label")?.textContent === "エンコーダ")
+      ?.querySelector(".metric-value")?.textContent;
+    expect(missingEncoder).toBe("-");
+
+    h.dispose();
+    h2.dispose();
+  });
+});

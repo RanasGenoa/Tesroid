@@ -1,4 +1,10 @@
-import { assertNever, isTerminalCloseCode, WS_CLOSE_CODE, type WsCloseCode } from "@tesroid/shared";
+import {
+  assertNever,
+  type ClientTransportKind,
+  isTerminalCloseCode,
+  WS_CLOSE_CODE,
+  type WsCloseCode,
+} from "@tesroid/shared";
 import {
   type ClientClock,
   type ClientTimerHandle,
@@ -96,6 +102,10 @@ export class ReconnectingWsClient implements WsTransportPort {
   // Spec: docs/specs/02-session-multidisplay.md#3
   getStatus(): WsConnectionStatus {
     return selectWsConnectionStatus(this.lifecycle);
+  }
+
+  getTransportKind(): ClientTransportKind {
+    return "ws";
   }
 
   private dispatch(

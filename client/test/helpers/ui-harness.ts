@@ -674,6 +674,7 @@ export class FakeRestClient implements RestApiClientPort {
 
 export class FakeWsTransport implements WsTransportPort {
   status: WsConnectionStatus = "DISCONNECTED";
+  transportKind: "ws" | "webrtc" = "ws";
   handlers: WsClientHandlers | null = null;
   readonly sentFrames: Uint8Array[] = [];
   readonly disconnectCalls: { code?: WsCloseCode; reason?: string }[] = [];
@@ -695,6 +696,9 @@ export class FakeWsTransport implements WsTransportPort {
   }
   getStatus(): WsConnectionStatus {
     return this.status;
+  }
+  getTransportKind(): "ws" | "webrtc" {
+    return this.transportKind;
   }
   triggerOpen(): void {
     this.status = "CONNECTED";

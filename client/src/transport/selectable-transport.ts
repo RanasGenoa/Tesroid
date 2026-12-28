@@ -1,10 +1,10 @@
-import type { TransportMode, WsCloseCode } from "@tesroid/shared";
+import type { ClientTransportKind, TransportMode, WsCloseCode } from "@tesroid/shared";
 import { createBrowserWebRtcChannelFactory } from "./browser-webrtc-channel.js";
 import type { WsClientHandlers, WsConnectionStatus, WsTransportPort } from "./ports.js";
 import { WebRtcClientTransport } from "./webrtc-client-adapter.js";
 import { ReconnectingWsClient } from "./ws-client.js";
 
-export type ClientTransportKind = "ws" | "webrtc";
+export type { ClientTransportKind };
 
 export interface SelectableClientTransportOptions {
   readonly wsTransport?: WsTransportPort;
@@ -67,6 +67,10 @@ export class SelectableClientTransport implements WsTransportPort {
   }
 
   getSelectedKind(): ClientTransportKind {
+    return this.activeKind;
+  }
+
+  getTransportKind(): ClientTransportKind {
     return this.activeKind;
   }
 

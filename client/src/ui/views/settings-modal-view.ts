@@ -304,7 +304,12 @@ export class SettingsModalView {
           : `${enc.backend}:${enc.captureResolution.width}x${enc.captureResolution.height}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
       return `${base}|${JSON.stringify(state.settings?.stream ?? null)}|${healthSig}`;
     }
-    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${JSON.stringify(state.metricsSummary)}`;
+    const enc = state.health?.encoder;
+    const encSig =
+      enc === undefined
+        ? "null"
+        : `${enc.running ? "1" : "0"}:${enc.backend}:${enc.vaapiDriver ?? ""}:${enc.x264Preset ?? ""}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
+    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${state.transportKind}|${encSig}|${JSON.stringify(state.metricsSummary)}`;
   }
 
   private async handleSaveGeneralPatch(

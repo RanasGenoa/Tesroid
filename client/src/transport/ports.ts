@@ -2,6 +2,7 @@ import type {
   AdminInviteResponse,
   AdminInviteStatusResponse,
   ClientMetricsSample,
+  ClientTransportKind,
   DeviceGateStatusResponse,
   DeviceOnboardingCompleteRequest,
   DeviceOnboardingCompleteResponse,
@@ -96,6 +97,7 @@ export interface WsTransportPort {
   sendBinary(data: Uint8Array): boolean;
   disconnect(code?: WsCloseCode, reason?: string): void;
   getStatus(): WsConnectionStatus;
+  getTransportKind?(): ClientTransportKind;
 }
 
 export type WebRtcChannelState = "connecting" | "open" | "closing" | "closed";

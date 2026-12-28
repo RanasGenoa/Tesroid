@@ -107,6 +107,10 @@ export class SettingsSyncSlice {
   }
   // Spec: docs/specs/07-ui-hud-settings.md#2.4
   async fetchMetricsSummary(): Promise<void> {
+    this.ctx.dispatch({
+      type: "SET_TRANSPORT_KIND",
+      transportKind: this.ctx.deps.transport.getTransportKind?.() ?? "ws",
+    });
     const result = await this.ctx.deps.rest.getMetricsSummary();
     if (this.ctx.isDisposed() || !result.ok) {
       return;

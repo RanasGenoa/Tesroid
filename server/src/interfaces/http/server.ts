@@ -1,9 +1,14 @@
+import { randomBytes } from "node:crypto";
 import { SharedValidationError } from "@tesroid/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { type AppContainer, createAppContainer } from "../../app/index.js";
 import { AuthDomainError } from "../../domains/auth/errors.js";
 import { SettingsDomainError } from "../../domains/settings/errors.js";
-import { ProcessEnvReader, type ServerEnvConfig } from "../../infra/index.js";
+import {
+  ProcessEnvReader,
+  type ServerEnvConfig,
+  type SystemCpuProbePort,
+} from "../../infra/index.js";
 import {
   resolveWebRtcRelayConfig,
   WebRtcRelayClient,
@@ -24,6 +29,7 @@ import { registerStaticFrontend } from "./static.js";
 export interface CreateHttpServerOptions {
   readonly webrtc?: WebRtcSignalRouteOptions;
   readonly relay?: WebRtcRelayClientOptions;
+  readonly cpuProbe?: SystemCpuProbePort;
 }
 
 // Spec: docs/architecture.md#1.3
@@ -65,7 +71,11 @@ export function createHttpServer(
   registerAuthAndSettingsRoutes(app, container);
   registerPairingRoutes(app, container);
   registerPowerAndStreamRoutes(app, container);
-  registerObservabilityRoutes(app, container);
+  const internalRelayMarker = randomBytes(16).toString("hex");
+  registerObservabilityRoutes(app, container, {
+    cpuProbe: options?.cpuProbe,
+    internalRelayMarker,
+  });
   if ((container.env.transportMode ?? "ws") !== "webrtc") {
     registerWebSocketGateway(app, container);
   }
@@ -82,7 +92,10 @@ export function createHttpServer(
       config: relayConfig,
       clock: container.clock,
       logger: container.logger,
-      options: options?.relay,
+      options: {
+        ...options?.relay,
+        internalRelayMarker,
+      },
     });
     relayClient.start();
     app.addHook("onClose", async () => {
