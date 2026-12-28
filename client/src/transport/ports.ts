@@ -92,12 +92,15 @@ export interface WsClientHandlers {
   readonly onError?: () => void;
 }
 
+export type WebRtcIcePath = "p2p" | "turn" | "unknown";
+
 export interface WsTransportPort {
   connect(url: string, handlers: WsClientHandlers): void;
   sendBinary(data: Uint8Array): boolean;
   disconnect(code?: WsCloseCode, reason?: string): void;
   getStatus(): WsConnectionStatus;
   getTransportKind?(): ClientTransportKind;
+  getWebRtcIcePath?(): Promise<WebRtcIcePath>;
 }
 
 export type WebRtcChannelState = "connecting" | "open" | "closing" | "closed";
@@ -107,6 +110,7 @@ export interface WebRtcClientChannelLike {
   readonly bufferedAmount: number;
   send(data: Uint8Array): void;
   close(): void;
+  getIcePath?(): Promise<WebRtcIcePath>;
   onopen: (() => void) | null;
   onmessage: ((data: Uint8Array) => void) | null;
   onclose: (() => void) | null;

@@ -107,12 +107,24 @@ export class SettingsSyncSlice {
   }
   // Spec: docs/specs/07-ui-hud-settings.md#2.4
   async fetchMetricsSummary(): Promise<void> {
+    const transportKind = this.ctx.deps.transport.getTransportKind?.() ?? "ws";
     this.ctx.dispatch({
       type: "SET_TRANSPORT_KIND",
-      transportKind: this.ctx.deps.transport.getTransportKind?.() ?? "ws",
+      transportKind,
     });
-    const result = await this.ctx.deps.rest.getMetricsSummary();
-    if (this.ctx.isDisposed() || !result.ok) {
+    const icePathPromise =
+      transportKind === "webrtc" && typeof this.ctx.deps.transport.getWebRtcIcePath === "function"
+        ? this.ctx.deps.transport.getWebRtcIcePath().catch(() => "unknown" as const)
+        : Promise.resolve("unknown" as const);
+    const [result, icePath] = await Promise.all([
+      this.ctx.deps.rest.getMetricsSummary(),
+      icePathPromise,
+    ]);
+    if (this.ctx.isDisposed()) {
+      return;
+    }
+    this.ctx.dispatch({ type: "SET_WEBRTC_ICE_PATH", icePath });
+    if (!result.ok) {
       return;
     }
     this.ctx.dispatch({ type: "SET_METRICS_SUMMARY", summary: result.data });

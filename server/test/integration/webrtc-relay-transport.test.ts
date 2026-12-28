@@ -303,3 +303,51 @@ describe("仕様 03 AC-41 transitionRelayConnectionState の指数バックオ�
     }
   });
 });
+
+describe("仕様 03 AC-44 BYO 外部リレー経由の POST /api/auth/admin-invite における公開オリジン生成", () => {
+  it("derives inviteUrl origin from WEBRTC_SIGNALING_URL instead of localhost or spoofed Host/X-Forwarded-Host headers", async () => {
+    const relay = await FakeRelayServer.start(relayServers);
+    const dataDir = await makeTempDir("tesroid-relay-ac44-", tempDirs);
+    const container = createAppContainer(makeRelayEnv(dataDir, "both", relay.wsUrl, "token-ac44"), {
+      clock: new FakeClock(),
+      browser: makeFakeBrowser(),
+      encoder: makeFakeEncoder(),
+    });
+    await container.coordinator.initialize();
+    await container.coordinator.completeSetup({ pin: "1234" });
+    const app = createHttpServer(container);
+
+    try {
+      await waitForCondition(() => relay.connections.length === 1);
+      const authRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/verify",
+        remoteAddress: "127.0.0.1",
+        payload: { pin: "1234" },
+      });
+      const bearer = authRes.json<{ token: string }>().token;
+
+      const expectedOrigin = new URL(relay.wsUrl.replace(/^ws:/, "http:")).origin;
+      const inviteRes = await relay.sendRpc({
+        type: "http_request",
+        id: "ac44-invite-1",
+        method: "POST",
+        url: "/api/auth/admin-invite",
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          host: "evil.example",
+          "x-forwarded-host": "evil.example",
+        },
+        clientIp: "203.0.113.55",
+      });
+      expect(inviteRes.statusCode).toBe(200);
+      const body = decodeBodyJson<AdminInviteResponse>(inviteRes);
+      expect(body.inviteUrl.startsWith(`${expectedOrigin}/pair/admin/?invite=`)).toBe(true);
+      expect(body.inviteUrl).not.toContain("localhost");
+      expect(body.inviteUrl).not.toContain("evil.example");
+    } finally {
+      await app.close();
+      await container.dispose();
+    }
+  });
+});

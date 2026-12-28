@@ -10,7 +10,12 @@ import {
   type WebRtcChannelState,
   type WebRtcClientChannelFactory,
   type WebRtcClientChannelLike,
+  type WebRtcIcePath,
 } from "./ports.js";
+import {
+  type BrowserRtcStatsReportLike,
+  classifyWebRtcIcePathFromStats,
+} from "./webrtc-ice-stats.js";
 
 export interface BrowserRtcDataChannelLike {
   binaryType: string;
@@ -40,6 +45,7 @@ export interface BrowserRtcPeerConnectionLike {
   createOffer(): Promise<BrowserRtcSessionDescriptionLike>;
   setLocalDescription(description: BrowserRtcSessionDescriptionLike): Promise<void>;
   setRemoteDescription(description: BrowserRtcSessionDescriptionLike): Promise<void>;
+  getStats?(): Promise<BrowserRtcStatsReportLike>;
   close(): void;
   onicegatheringstatechange: ((event: unknown) => void) | null;
   onconnectionstatechange: ((event: unknown) => void) | null;
@@ -57,6 +63,7 @@ export interface BrowserWebRtcChannelFactoryOptions {
   readonly iceGatheringTimeoutMs?: number;
   readonly iceServers?: readonly RTCIceServer[];
   readonly iceTransportPolicy?: RTCIceTransportPolicy;
+  readonly getIceTransportPolicy?: () => RTCIceTransportPolicy;
 }
 
 function defaultCreatePeerConnection(config: RTCConfiguration): BrowserRtcPeerConnectionLike {
@@ -205,6 +212,7 @@ export function createBrowserWebRtcChannelFactory(
   const iceGatheringTimeoutMs =
     options?.iceGatheringTimeoutMs ?? WEBRTC_SIGNALING_LIMITS.iceGatheringTimeoutMs;
   const iceTransportPolicy: RTCIceTransportPolicy = options?.iceTransportPolicy ?? "all";
+  const getIceTransportPolicy = options?.getIceTransportPolicy;
   const iceServers = options?.iceServers;
 
   return () => {
@@ -276,6 +284,16 @@ export function createBrowserWebRtcChannelFactory(
         cleanup();
         notifyCloseOnce();
       },
+      async getIcePath(): Promise<WebRtcIcePath> {
+        if (closed || pc === null || typeof pc.getStats !== "function") {
+          return "unknown";
+        }
+        try {
+          return classifyWebRtcIcePathFromStats(await pc.getStats());
+        } catch {
+          return "unknown";
+        }
+      },
       onopen: null,
       onmessage: null,
       onclose: null,
@@ -297,7 +315,7 @@ export function createBrowserWebRtcChannelFactory(
           return;
         }
         const rtcConfig: RTCConfiguration = {
-          iceTransportPolicy,
+          iceTransportPolicy: getIceTransportPolicy?.() ?? iceTransportPolicy,
           ...(resolvedIceServers.length > 0 ? { iceServers: resolvedIceServers } : {}),
         };
         const peer = createPeerConnection(rtcConfig);

@@ -250,6 +250,8 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.settings !== nextState.settings ||
       prev.health !== nextState.health ||
       prev.metricsSummary !== nextState.metricsSummary ||
+      prev.transportKind !== nextState.transportKind ||
+      prev.webrtcIcePath !== nextState.webrtcIcePath ||
       prev.errorBanner !== nextState.errorBanner
     ) {
       settingsView.render(nextState);

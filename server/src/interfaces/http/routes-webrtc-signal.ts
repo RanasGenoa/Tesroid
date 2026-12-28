@@ -1,10 +1,11 @@
-import {
-  WEBRTC_SIGNALING_LIMITS,
-  type WebRtcIceConfigResponse,
-  type WebRtcIceServerConfig,
-} from "@tesroid/shared";
+import { WEBRTC_SIGNALING_LIMITS, type WebRtcIceConfigResponse } from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
+import {
+  parseClientIceServers,
+  WebRtcIceServerProvider,
+  type WebRtcTurnFetchLike,
+} from "../transport/webrtc-ice-provider.js";
 import {
   WebRtcPeerRegistry,
   type WebRtcServerPeerFactory,
@@ -17,10 +18,14 @@ import {
   extractVerifiedCarDeviceId,
 } from "./device-gate-middleware.js";
 
+export { parseClientIceServers };
+
 export interface WebRtcSignalRouteOptions {
   readonly createPeer?: WebRtcServerPeerFactory;
   readonly maxConcurrentPeers?: number;
   readonly handshakeTimeoutMs?: number;
+  readonly iceProvider?: WebRtcIceServerProvider;
+  readonly turnFetch?: WebRtcTurnFetchLike;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -41,59 +46,6 @@ function validateOfferBody(body: unknown): string | null {
   return sdp;
 }
 
-// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42)
-export function parseClientIceServers(
-  json: string | null | undefined,
-  includeCredentials: boolean,
-): WebRtcIceServerConfig[] {
-  if (typeof json !== "string" || json.trim().length === 0) {
-    return [];
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(json);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) {
-    return [];
-  }
-  const out: WebRtcIceServerConfig[] = [];
-  for (const raw of parsed) {
-    if (!isRecord(raw)) {
-      continue;
-    }
-    let normalizedUrls: string | string[] | null = null;
-    if (typeof raw.urls === "string" && raw.urls.trim().length > 0) {
-      normalizedUrls = raw.urls.trim();
-    } else if (Array.isArray(raw.urls)) {
-      const list = raw.urls
-        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-        .map((item) => item.trim());
-      if (list.length > 0) {
-        normalizedUrls = list;
-      }
-    }
-    if (normalizedUrls === null) {
-      continue;
-    }
-    const username =
-      typeof raw.username === "string" && raw.username.length > 0 ? raw.username : undefined;
-    const credential =
-      typeof raw.credential === "string" && raw.credential.length > 0 ? raw.credential : undefined;
-    const hasCredentials = username !== undefined || credential !== undefined;
-    if (hasCredentials && !includeCredentials) {
-      continue;
-    }
-    out.push({
-      urls: normalizedUrls,
-      ...(username !== undefined ? { username } : {}),
-      ...(credential !== undefined ? { credential } : {}),
-    });
-  }
-  return out;
-}
-
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-36, AC-37) / docs/specs/01-auth-security.md (AC-33, AC-34)
 export function registerWebRtcSignalRoutes(
   app: FastifyInstance,
@@ -105,11 +57,20 @@ export function registerWebRtcSignalRoutes(
     return null;
   }
 
+  const iceProvider =
+    options?.iceProvider ??
+    new WebRtcIceServerProvider({
+      env: container.env,
+      clock: container.clock,
+      fetchImpl: options?.turnFetch,
+    });
+
   const createPeer: WebRtcServerPeerFactory =
     options?.createPeer ??
-    (() =>
+    ((iceServers) =>
       createWeriftServerPeer({
         iceServersJson: container.env.webrtcIceServersJson,
+        ...(iceServers !== undefined ? { iceServers } : {}),
       }));
 
   const registry = new WebRtcPeerRegistry({
@@ -133,17 +94,17 @@ export function registerWebRtcSignalRoutes(
   });
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
 
-  // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42)
+  // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42, AC-43)
   app.get(
     "/api/webrtc/ice-config",
     { preHandler: [rateLimitSignal, deviceGate] },
-    (request, reply): WebRtcIceConfigResponse => {
+    async (request, reply): Promise<WebRtcIceConfigResponse> => {
       reply.header("cache-control", "no-store");
       const includeCredentials =
         container.deviceAuth.isGateEnabled() &&
         extractVerifiedCarDeviceId(request, container.deviceAuth) !== null;
       return {
-        iceServers: parseClientIceServers(container.env.webrtcIceServersJson, includeCredentials),
+        iceServers: await iceProvider.getIceServers({ includeCredentials }),
       };
     },
   );
@@ -164,10 +125,14 @@ export function registerWebRtcSignalRoutes(
 
       const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
       const trustToken = extractRawTrustCookie(request);
+      const iceServers = await iceProvider.getIceServers({
+        includeCredentials: container.deviceAuth.isGateEnabled() && deviceId !== null,
+      });
       const result = await registry.acceptOffer({
         offerSdp,
         deviceId,
         trustToken,
+        iceServers,
       });
 
       if (!result.ok) {

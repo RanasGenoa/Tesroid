@@ -48,6 +48,7 @@ import type {
   PinVerifyApiResponse,
   RestApiClientPort,
   RestApiResult,
+  WebRtcIcePath,
   WsClientHandlers,
   WsConnectionStatus,
   WsTransportPort,
@@ -675,6 +676,7 @@ export class FakeRestClient implements RestApiClientPort {
 export class FakeWsTransport implements WsTransportPort {
   status: WsConnectionStatus = "DISCONNECTED";
   transportKind: "ws" | "webrtc" = "ws";
+  webrtcIcePath: WebRtcIcePath = "unknown";
   handlers: WsClientHandlers | null = null;
   readonly sentFrames: Uint8Array[] = [];
   readonly disconnectCalls: { code?: WsCloseCode; reason?: string }[] = [];
@@ -699,6 +701,9 @@ export class FakeWsTransport implements WsTransportPort {
   }
   getTransportKind(): "ws" | "webrtc" {
     return this.transportKind;
+  }
+  getWebRtcIcePath(): Promise<WebRtcIcePath> {
+    return Promise.resolve(this.webrtcIcePath);
   }
   triggerOpen(): void {
     this.status = "CONNECTED";

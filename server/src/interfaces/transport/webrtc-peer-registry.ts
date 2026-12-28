@@ -1,4 +1,4 @@
-import { WEBRTC_SIGNALING_LIMITS } from "@tesroid/shared";
+import { WEBRTC_SIGNALING_LIMITS, type WebRtcIceServerConfig } from "@tesroid/shared";
 import type { Clock, StructuredLogger, TimerHandle } from "../../infra/index.js";
 import {
   attachWebRtcDataChannelToCoordinator,
@@ -7,7 +7,9 @@ import {
 } from "./webrtc-data-channel-adapter.js";
 import type { WebRtcServerPeerPort } from "./werift-peer-adapter.js";
 
-export type WebRtcServerPeerFactory = () => WebRtcServerPeerPort;
+export type WebRtcServerPeerFactory = (
+  iceServers?: readonly WebRtcIceServerConfig[],
+) => WebRtcServerPeerPort;
 
 export interface WebRtcPeerRegistryOptions {
   readonly clock: Clock;
@@ -22,6 +24,7 @@ export interface AcceptWebRtcOfferInput {
   readonly offerSdp: string;
   readonly deviceId: string | null;
   readonly trustToken: string | null;
+  readonly iceServers?: readonly WebRtcIceServerConfig[];
 }
 
 export type AcceptWebRtcOfferResult =
@@ -87,7 +90,7 @@ export class WebRtcPeerRegistry {
     }
 
     const peerId = `webrtc-${this.nextPeerSeq++}`;
-    const peer = this.createPeer();
+    const peer = this.createPeer(input.iceServers);
     const entry: ActivePeerEntry = {
       peerId,
       peer,

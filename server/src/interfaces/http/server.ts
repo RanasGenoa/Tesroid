@@ -68,10 +68,10 @@ export function createHttpServer(
     });
   });
 
-  registerAuthAndSettingsRoutes(app, container);
-  registerPairingRoutes(app, container);
-  registerPowerAndStreamRoutes(app, container);
   const internalRelayMarker = randomBytes(16).toString("hex");
+  registerAuthAndSettingsRoutes(app, container);
+  registerPairingRoutes(app, container, { internalRelayMarker });
+  registerPowerAndStreamRoutes(app, container);
   registerObservabilityRoutes(app, container, {
     cpuProbe: options?.cpuProbe,
     internalRelayMarker,

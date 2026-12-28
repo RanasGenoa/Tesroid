@@ -1,5 +1,6 @@
 import {
   assertNever,
+  type ClientTransportKind,
   createInitialSignalingState,
   DataChannelReassembler,
   DC_DEFAULT_MAX_CHUNK_PAYLOAD,
@@ -18,6 +19,7 @@ import {
   createBrowserClock,
   type WebRtcClientChannelFactory,
   type WebRtcClientChannelLike,
+  type WebRtcIcePath,
   type WsClientHandlers,
   type WsConnectionStatus,
   type WsTransportPort,
@@ -110,6 +112,21 @@ export class WebRtcClientTransport implements WsTransportPort {
 
   getStatus(): WsConnectionStatus {
     return mapSignalingToWsStatus(this.state);
+  }
+
+  getTransportKind(): ClientTransportKind {
+    return "webrtc";
+  }
+
+  async getWebRtcIcePath(): Promise<WebRtcIcePath> {
+    if (
+      this.state.kind !== "CONNECTED" ||
+      this.channel === null ||
+      typeof this.channel.getIcePath !== "function"
+    ) {
+      return "unknown";
+    }
+    return this.channel.getIcePath();
   }
 
   getSignalingState(): SignalingState {

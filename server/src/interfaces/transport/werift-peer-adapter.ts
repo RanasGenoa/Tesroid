@@ -1,4 +1,4 @@
-import { WEBRTC_SIGNALING_LIMITS } from "@tesroid/shared";
+import { WEBRTC_SIGNALING_LIMITS, type WebRtcIceServerConfig } from "@tesroid/shared";
 import { type RTCDataChannel, RTCPeerConnection } from "werift";
 import type {
   WebRtcChannelReadyState,
@@ -14,6 +14,7 @@ export interface WebRtcServerPeerPort {
 
 export interface WeriftServerPeerOptions {
   readonly iceServersJson?: string | null;
+  readonly iceServers?: readonly WebRtcIceServerConfig[];
   readonly iceGatheringTimeoutMs?: number;
 }
 
@@ -166,9 +167,31 @@ function waitForIceGatheringComplete(pc: RTCPeerConnection, timeoutMs: number): 
   });
 }
 
+function flattenIceServersForWerift(
+  servers: readonly WebRtcIceServerConfig[],
+): WeriftIceServerConfig[] {
+  const result: WeriftIceServerConfig[] = [];
+  for (const entry of servers) {
+    const urlsList = typeof entry.urls === "string" ? [entry.urls] : entry.urls;
+    for (const url of urlsList) {
+      if (typeof url === "string" && url.trim().length > 0) {
+        result.push({
+          urls: url.trim(),
+          ...(entry.username !== undefined ? { username: entry.username } : {}),
+          ...(entry.credential !== undefined ? { credential: entry.credential } : {}),
+        });
+      }
+    }
+  }
+  return result;
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-36) — werift 依存を本モジュールへ完全隔離
 export function createWeriftServerPeer(options?: WeriftServerPeerOptions): WebRtcServerPeerPort {
-  const iceServers = parseIceServersForWerift(options?.iceServersJson);
+  const iceServers =
+    options?.iceServers !== undefined
+      ? flattenIceServersForWerift(options.iceServers)
+      : parseIceServersForWerift(options?.iceServersJson);
   const iceGatheringTimeoutMs =
     options?.iceGatheringTimeoutMs ?? WEBRTC_SIGNALING_LIMITS.iceGatheringTimeoutMs;
   const pc = new RTCPeerConnection({
