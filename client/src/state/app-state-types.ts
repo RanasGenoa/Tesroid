@@ -1,5 +1,6 @@
 import {
   AUTH_SECURITY_CONSTANTS,
+  type ClientTransportKind,
   createInitialStreamingState,
   type HealthResponse,
   type HudModeBadge,
@@ -69,6 +70,7 @@ export interface HudUiState {
 export interface AppState {
   readonly route: AppRoute;
   readonly wsStatus: WsConnectionStatus;
+  readonly transportKind: ClientTransportKind;
   readonly powerState: PowerState;
   readonly streamingState: StreamingState;
   readonly role: SessionRole | null;
@@ -90,6 +92,7 @@ export type AppAction =
   | { readonly type: "SET_ROUTE"; readonly route: AppRoute }
   | { readonly type: "SET_SYSTEM_STATUS"; readonly status: SystemStatusResponse }
   | { readonly type: "SET_WS_STATUS"; readonly wsStatus: WsConnectionStatus }
+  | { readonly type: "SET_TRANSPORT_KIND"; readonly transportKind: ClientTransportKind }
   | { readonly type: "SET_POWER_STATE"; readonly powerState: PowerState }
   | { readonly type: "SET_STREAMING_STATE"; readonly streamingState: StreamingState }
   | { readonly type: "SET_ROLE"; readonly role: SessionRole | null }
@@ -220,6 +223,7 @@ export function createInitialAppState(): AppState {
   return {
     route: "CONNECTING",
     wsStatus: "DISCONNECTED",
+    transportKind: "ws",
     powerState: "STOPPED",
     streamingState: createInitialStreamingState(),
     role: null,

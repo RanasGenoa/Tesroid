@@ -16,6 +16,8 @@ import { isLoopbackAddress } from "../http/auth-middleware.js";
 
 const NON_LOOPBACK_FALLBACK_IP = "0.0.0.0";
 
+export const INTERNAL_RELAY_HEADER = "x-tesroid-internal-relay";
+
 const STRIPPED_REQUEST_HEADERS = new Set<string>([
   "connection",
   "keep-alive",
@@ -30,6 +32,7 @@ const STRIPPED_REQUEST_HEADERS = new Set<string>([
   "x-real-ip",
   "forwarded",
   "cf-connecting-ip",
+  INTERNAL_RELAY_HEADER,
 ]);
 
 export interface WebRtcRelayResolvedConfig {
@@ -57,6 +60,7 @@ export interface WebRtcRelayClientOptions {
   readonly maxBodyBytes?: number;
   readonly maxConcurrentRequests?: number;
   readonly requestTimeoutMs?: number;
+  readonly internalRelayMarker?: string;
 }
 
 export interface WebRtcRelayClientDeps {
@@ -196,6 +200,7 @@ export class WebRtcRelayClient {
   private readonly maxBodyBytes: number;
   private readonly maxConcurrentRequests: number;
   private readonly requestTimeoutMs: number;
+  private readonly internalRelayMarker: string | undefined;
 
   private state: RelayConnectionState = createInitialRelayConnectionState();
   private socket: RelayOutboundSocketLike | null = null;
@@ -213,6 +218,7 @@ export class WebRtcRelayClient {
     this.maxConcurrentRequests =
       deps.options?.maxConcurrentRequests ?? WEBRTC_RELAY_LIMITS.maxConcurrentRequests;
     this.requestTimeoutMs = deps.options?.requestTimeoutMs ?? WEBRTC_RELAY_LIMITS.requestTimeoutMs;
+    this.internalRelayMarker = deps.options?.internalRelayMarker;
   }
 
   getState(): RelayConnectionState {
@@ -403,10 +409,14 @@ export class WebRtcRelayClient {
         : NON_LOOPBACK_FALLBACK_IP;
 
     try {
+      const headers = sanitizeRequestHeaders(request.headers);
+      if (this.internalRelayMarker !== undefined && this.internalRelayMarker.length > 0) {
+        headers[INTERNAL_RELAY_HEADER] = this.internalRelayMarker;
+      }
       const res = await this.app.inject({
         method: request.method,
         url: request.url,
-        headers: sanitizeRequestHeaders(request.headers),
+        headers,
         payload,
         remoteAddress,
       });

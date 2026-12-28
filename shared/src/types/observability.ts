@@ -60,6 +60,15 @@ export interface ServerMetricsSnapshot {
   readonly powerState: PowerState;
 }
 
+export type ClientTransportKind = "ws" | "webrtc";
+
+export interface ServerDiagnosticsSnapshot {
+  readonly cpuUsagePercent: number | null;
+  readonly loadAvg1m: number;
+  readonly cpuCores: number;
+  readonly requestViaRelay: boolean;
+}
+
 export interface MetricsSummary {
   readonly sampleCount: number;
   readonly durationSec: number;
@@ -76,6 +85,7 @@ export interface MetricsSummary {
   readonly minAvDriftMs: number;
   readonly maxAvDriftMs: number;
   readonly lastUpdated: string | null;
+  readonly server?: ServerDiagnosticsSnapshot;
 }
 
 export interface TelemetryEventInput {

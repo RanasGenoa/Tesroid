@@ -9,6 +9,10 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
       return { ...state, systemStatus: action.status };
     case "SET_WS_STATUS":
       return state.wsStatus === action.wsStatus ? state : { ...state, wsStatus: action.wsStatus };
+    case "SET_TRANSPORT_KIND":
+      return state.transportKind === action.transportKind
+        ? state
+        : { ...state, transportKind: action.transportKind };
     case "SET_POWER_STATE":
       return state.powerState === action.powerState
         ? state

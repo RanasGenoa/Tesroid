@@ -6,3 +6,4 @@ export * from "./env.js";
 export * from "./file-logger.js";
 export * from "./logger.js";
 export * from "./process.js";
+export * from "./system-cpu-probe.js";

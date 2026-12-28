@@ -239,6 +239,10 @@ export class AuthSessionSlice {
         }
         this.authFrameSentOnCurrentConnection = false;
         this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "CONNECTED" });
+        this.ctx.dispatch({
+          type: "SET_TRANSPORT_KIND",
+          transportKind: this.ctx.deps.transport.getTransportKind?.() ?? "ws",
+        });
         this.ctx.dispatch({ type: "SET_LOCAL_BUFFER_SURVIVAL", active: false });
         if (this.ctx.deps.playback.getStreamingState().kind !== "STANDBY") {
           // 仕様 04 AC-18: 再接続で切断ギャップを跨いだ旧キュー・音声スケジュール・旧クロックを継承しない。
