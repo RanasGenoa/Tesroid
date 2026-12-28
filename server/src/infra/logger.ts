@@ -11,7 +11,8 @@ export type ServerLogEvent =
   | "auth_lockout_startup_blocked"
   | "auth_rate_limited"
   | "device_pairing_lifecycle"
-  | "device_trust_lifecycle";
+  | "device_trust_lifecycle"
+  | "webrtc_relay_lifecycle";
 
 export type ServerLogFields = Readonly<Record<string, string | number | boolean | null>>;
 

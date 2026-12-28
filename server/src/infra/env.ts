@@ -25,6 +25,7 @@ export interface ServerEnvConfig {
   readonly trustProxy?: TrustProxyMode;
   readonly transportMode?: TransportMode;
   readonly webrtcSignalingUrl?: string | null;
+  readonly webrtcRelayToken?: string | null;
   readonly webrtcIceServersJson?: string | null;
   readonly clientDistPath: string;
   readonly bufferHoldExpireMinutes: number;
@@ -44,6 +45,7 @@ export const SERVER_ENV_DEFAULTS = {
   trustProxy: "false" as TrustProxyMode,
   transportMode: "ws" as TransportMode,
   webrtcSignalingUrl: null as string | null,
+  webrtcRelayToken: null as string | null,
   webrtcIceServersJson: null as string | null,
   bufferHoldExpireMinutes: 10,
   playbackBufferSeconds: 60,
@@ -226,6 +228,7 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
     trustProxy: parseTrustProxy(raw.TRUST_PROXY),
     transportMode: parseTransportMode(raw.TRANSPORT_MODE),
     webrtcSignalingUrl: parseSignalingUrl(raw.WEBRTC_SIGNALING_URL),
+    webrtcRelayToken: readTrimmedString(raw.WEBRTC_RELAY_TOKEN),
     webrtcIceServersJson: parseIceServersJson(raw.WEBRTC_ICE_SERVERS),
     // 既定はイメージ/開発の作業ディレクトリ基準（/app/client/dist、repo ルート client/dist）で単一の配置規約とする。
     clientDistPath: path.resolve("client/dist"),
