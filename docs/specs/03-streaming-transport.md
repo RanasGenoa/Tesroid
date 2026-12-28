@@ -119,7 +119,7 @@
 - **統一フィードバック**: クライアントは `250 ms` ごと（またはフレーム進行・滞留変化 `>= 250 ms` 時）に映像・音声双方の滞留量を報告し、サーバーは `max(PTS 差分, 映像滞留, 音声滞留)` を用いてフロー制御する。
 
 ### 2.7 選択式トランスポート（WebSocket 既定・WebRTC DataChannel オプトイン / Plan 010）
-- **トランスポートモード（`TRANSPORT_MODE`）**: 既定は `ws`（外部サービス依存ゼロの完全セルフホスト）。将来のオプトイン構成として `webrtc` / `both` を定義し、コアドメイン（`server/src/domains/*`・`client/src/media`・`client/src/ui`）には WebRTC 固有分岐を持ち込まず、`SessionTransportPort` / `WsTransportPort` アダプタ境界のみで差し替える（[docs/domain/transport.md](../domain/transport.md)）。
+- **トランスポートモード（`TRANSPORT_MODE`）**: 既定は `ws`（外部サービス依存ゼロの完全セルフホスト）。オプトイン構成として `webrtc` / `both` を定義し、コアドメイン（`server/src/domains/*`・`client/src/media`・`client/src/ui`）には WebRTC 固有分岐を持ち込まず、`SessionTransportPort` / `WsTransportPort` アダプタ境界のみで差し替える（[docs/domain/transport.md](../domain/transport.md)）。
 - **DataChannel 16 KiB チャンクフレーミング（`shared/src/transport/dc-framing.ts`）**:
   - 既存の多重化バイナリフレームを **8 バイトヘッダ**（`magic: u8 = 0xDC`, `flags: u8` [`0x01=DATA`, `0x02=CLOSE`], `messageId: u16BE`, `chunkIndex: u16BE`, `totalChunks: u16BE`）＋最大 **16 KiB（`16,384` bytes）** のペイロードチャンクへ分割・再構成する。
   - 受信再構成（`DataChannelReassembler`）は不正マジック・未知フラグ・`totalChunks === 0`・`chunkIndex >= totalChunks`・同一 `messageId` での `totalChunks` 不一致・合計サイズ **`8 MiB`** 超過をすべて安全に拒否（`{ kind: "invalid" }`）し、未完了メッセージ同時滞留上限を **`8` 件**（超過時は最古エントリを破棄）として DoS を防ぐ。
@@ -127,6 +127,14 @@
   - DataChannel の標準 `close()` は WebSocket アプリ層クローズコードを保持できないため、切断前に `flags = 0x02` の専用フレーム（`[code: u16BE, reasonUtf8...]`）を送信し、`1000` / `1008` / `4009` / `4401` 等の切断セマンティクスを無欠落で伝搬する。
 - **シグナリング状態機械（`shared/src/transport/webrtc-signaling-fsm.ts`）**:
   - 接続確立・再接続・終端閉鎖の状態を排他的判別ユニオン `SignalingState`（`IDLE | OFFERING | ANSWERING | CONNECTED | RECONNECTING | CLOSED`）で保持し、すべての遷移を `assertNever` 網羅性チェック付きの単一純粋遷移関数 `transitionSignalingState(state, event)` に集約する。`CLOSED` は吸収終端状態とし、いかなる後続イベントでも状態・副作用を発生させない。
+- **同一オリジン シグナリング API（`POST /api/webrtc/signal` / Phase 2）**:
+  - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。
+  - **Vanilla ICE（1 往復完結）**: クライアントは `ordered: true`・ラベル `"tesroid"` の DataChannel を作成し、ICE gathering 完了（上限 `3,000 ms` タイムアウト）後の Offer SDP を `{ type: "offer", sdp: string }` として `credentials: "same-origin"` 付きで送信する。サーバーは `WebRtcPeerPort`（Pure TypeScript `werift` を単一アダプタへ隔離）で受理し、ICE gathering 完了後の Answer SDP を `{ type: "answer", sdp: string }`（`Cache-Control: no-store`）で返却する。
+  - **セキュリティ同等性（v2.3.0）**: `AuthRateLimiter`（`surface: "webrtc_signal"`、60 秒 20 回上限・`429`）と `deviceGate`（未承認 `401`・Answer SDP 非返却）を `preHandler` へ必須適用し、リクエスト Cookie から `deviceId`・`trustToken` を抽出して `WebRtcDataChannelAdapter` へ引き継ぐ（[01-auth-security.md](01-auth-security.md) AC-33 / AC-34）。
+  - **DoS・リソースリーク防御**: Offer SDP は最大 **`64 KiB`（`65,536` bytes）** かつ必須形式に限定（超過・不正は HTTP `400`）、同時アクティブ PeerConnection 上限は **`8`**（超過は HTTP `503`）、Offer 受理から **`15,000 ms`** 以内に DataChannel が開通しない場合は自動クローズし、サーバー終了時（`onClose` / `dispose`）に残存 PeerConnection をすべて解放する。
+- **クライアント接続切替（`GET /api/status` + クエリ選択）**:
+  - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
+  - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は既定 WebSocket とし URL クエリ `?transport=webrtc` 指定時のみ WebRTC を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
 
 ---
 
@@ -292,6 +300,18 @@
   - **Given** 16 KiB チャンク上限のインメモリ DataChannel ペアで `WebRtcClientTransport` と `WebRtcDataChannelAdapter` を介し、既存の `AppContainer`（`ServerCoordinator` / `SessionService` / `StreamingService`）へ接続した構成
   - **When** プライマリ PIN 認証・256 KiB 映像フレーム往復・別プライマリ奪取（`4009`）・ロックアウト相当クローズ（`1008`）・高 `bufferedAmount` 観測を実行する
   - **Then** コアドメイン無変更のまま全フレームがビット完全一致で往復し、`4009` / `1008` クローズコードがクライアントへ無欠落伝搬し、送信残量が `getBufferedAmount()` に正しく反映される。
+- **AC-36 (`POST /api/webrtc/signal` のモード制御と実 PeerConnection による Answer SDP・DataChannel 開通)**:
+  - **Given** `TRANSPORT_MODE=ws` および `TRANSPORT_MODE=webrtc` / `both` で起動した HTTP サーバー
+  - **When** `POST /api/webrtc/signal` へ有効な `{ type: "offer", sdp }` を送信する
+  - **Then** `ws` モードでは HTTP `404` が返り、`webrtc` / `both` モードでは `Cache-Control: no-store` 付き HTTP `200` で `{ type: "answer", sdp }` が返却され、対向 Peer と `ordered: true` の DataChannel が開通して既存多重化フレームを往復できる。
+- **AC-37 (WebRTC シグナリングの SDP 検証・同時 Peer 上限・タイムアウトおよび終了時解放)**:
+  - **Given** `TRANSPORT_MODE=both` で起動したサーバーと注入 `Clock`（上限: SDP `64 KiB`・同時 Peer `8`・開通タイムアウト `15,000 ms`）
+  - **When** 不正形式または `64 KiB` 超の Offer SDP を送信する／9 件目の同時接続を要求する／DataChannel 未開通のまま `15,000 ms` 経過させる／サーバーを終了する
+  - **Then** 不正・過大 SDP は HTTP `400`、9 件目は HTTP `503` で拒否され、タイムアウトおよびサーバー終了時に該当 PeerConnection が確実に `close()` されてカウントが解放される。
+- **AC-38 (`GET /api/status` と `?transport=webrtc` に基づくクライアントトランスポート自動切替)**:
+  - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
+  - **When** `transportMode` ごとに通常 URL または `?transport=webrtc` 付き URL でブートストラップ・接続を実行する
+  - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では通常 URL で WebSocket・`?transport=webrtc` 指定時のみ WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
 
 ---
 

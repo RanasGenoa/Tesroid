@@ -46,6 +46,9 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
 - **`TESROID_LOG_DIR` / `TRUST_PROXY` 設定（Plan 009 Phase 1）**:
   - `TESROID_LOG_DIR`（既定空文字）: 構造化ログの日次ファイル保存先ディレクトリ（未指定・空文字時は OFF＝ディスク I/O ゼロ）。前後空白をトリムして空なら `null` / `""` とする。
   - `TRUST_PROXY`（既定 `"false"`）: 認証 IP レート制限用の実クライアント IP 解決モード。前後空白トリム・小文字化で `"false"` / `"loopback"` / `"true"` のみ受理し、未設定・空文字・不正値は安全側 `"false"` へフォールバックする。
+- **`TRANSPORT_MODE` / `WEBRTC_*` オプトイン設定（Plan 010）**:
+  - `TRANSPORT_MODE`（既定 `"ws"`、`ws | webrtc | both`）: 既定 `"ws"` では外部依存・追加ポートなしで動作する。`webrtc` / `both` 時もサーバー側 WebRTC 実装には Pure TypeScript の `werift` を採用し、ネイティブ C++ アドオンビルドなしで Linux / Windows Docker Desktop / 商用 NAS GUI の単一イメージ互換を維持する。
+  - **完全 BYO 原則 & 認証情報非露出**: Tesroid 公式の共有リレー／共有 TURN サーバーは提供しない。`WEBRTC_ICE_SERVERS` に認証情報（`username`/`credential`）が含まれる場合でも認証前公開の `GET /api/status` へ露出せず、同一オリジン Phase 2 運用時はホスト／LAN UDP 疎通（必要に応じ公開 STUN）を利用する。
 
 ### 2.5 マルチ環境デプロイ・導入支援・ローカル検証
 - **Docker Compose 定義（単一ファイル・3 プロファイル統合）**:

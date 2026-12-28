@@ -53,11 +53,22 @@
   2. `CLOSED` は吸収終端状態であり、`CLOSED` に対するいかなる後続イベントも `CLOSED` へ留まり副作用を発生させない。
   3. `assertNever` により全状態・全イベントの網羅性をコンパイル時に強制する。
 
+### 集約: サーバー側 PeerConnection レジストリ（`WebRtcPeerRegistry` / Phase 2）
+
+- 責務: `POST /api/webrtc/signal` 経由で生成されたサーバー側 `WebRtcPeerPort` インスタンスのライフサイクルを一元管理し、DoS および UDP ソケットリークを防止する。
+- 不変条件:
+  1. 受信 Offer SDP は最大 `64 KiB`（`65,536` bytes）かつ有効な `{ type: "offer", sdp: string }` 形式に限定し、超過・不正入力は HTTP `400` で拒否する。
+  2. 同時アクティブ（ハンドシェイク中および接続中）PeerConnection 数は上限 **`8`** とし、超過時は HTTP `503` で拒否する。
+  3. Offer 受理から **`15,000 ms`** 以内に DataChannel が `open` しない場合は自動的に `close()` して破棄する。
+  4. DataChannel は既存多重化プロトコルの信頼・順序保証を保つため **`ordered: true`**（再送制限なし）で運用する。
+  5. サーバー終了（Fastify `onClose` / `container.dispose()`）時に残存する全 PeerConnection を確実に `close()` し、ソケットリークを残さない。
+
 ### 全体不変条件（アーキテクチャ境界）
 
-1. **既定 WebSocket・100% セルフホスト不変**: `TRANSPORT_MODE` 未指定時は常に `"ws"` となり、外部クラウド・追加ポート・追加依存を一切要求しない。
+1. **既定 WebSocket・100% セルフホスト不変**: `TRANSPORT_MODE` 未指定時は常に `"ws"` となり、`/api/webrtc/signal` は未登録（`404`）、外部クラウド・追加ポート・追加依存を一切要求しない。
 2. **コアドメイン非汚染**: `server/src/domains/*` および `client/src/media` / `client/src/ui` に WebRTC 固有の分岐を持ち込まない。
-3. **クロスプラットフォーム互換**: Windows（Docker Desktop）・NAS GUI・Linux（`x86_64`）のいずれでも同一のコンテナイメージと環境変数で動作し、ネイティブ C++ アドオンビルドを必須化しない（Phase 2 では Pure TypeScript 実装 `werift` を `WebRtcPeerPort` 配下へ採用予定）。
+3. **クロスプラットフォーム互換**: Windows（Docker Desktop）・NAS GUI・Linux（`x86_64`）のいずれでも同一のコンテナイメージと環境変数で動作し、ネイティブ C++ アドオンビルドを必須化しない（Phase 2 では Pure TypeScript 実装 `werift` を `WebRtcPeerPort` 配下の単一ファイル `werift-peer-adapter.ts` へ隔離採用する）。
+4. **未承認端末への SDP 非返却と完全 BYO 原則**: `deviceGate` 有効時は未承認端末をシグナリング実行前に HTTP `401` で遮断し ICE candidate（自宅 IP）を返却しない。また認証情報（`username`/`credential`）を含む ICE サーバー設定は認証前公開の `GET /api/status` へ露出しない。公式の共有リレー／共有 TURN サーバーは提供せず、外部経路は常に利用者自身の BYO（Bring Your Own）構成に限定する。
 
 ## 5. 値オブジェクトと公開契約
 
@@ -69,6 +80,7 @@
 | `DC_MAX_MESSAGE_BYTES` | `8,388,608` bytes（8 MiB） | `shared/src/transport/dc-framing.ts` |
 | `DC_MAX_INFLIGHT_MESSAGES` | `8` | `shared/src/transport/dc-framing.ts` |
 | `TRANSPORT_MODES` | `["ws", "webrtc", "both"] as const` | `server/src/infra/env.ts` |
+| `WEBRTC_SIGNALING_LIMITS` | `maxOfferSdpBytes = 65_536` / `maxConcurrentPeers = 8` / `handshakeTimeoutMs = 15_000` / `iceGatheringTimeoutMs = 3_000` / `dataChannelLabel = "tesroid"` | `shared/src/transport/webrtc-signaling-limits.ts` |
 
 ## 6. 他のコンテキストとの関係
 
@@ -80,5 +92,5 @@
 
 ## 7. 未決事項
 
-- Phase 2（実 WebRTC 接続）で採用する `werift` の高ビットレート（2.0 Mbps / 60 fps）下での CPU・メモリ負荷実測（問題があれば `WebRtcPeerPort` 配下のみ差し替え検討）。
-- Phase 3（外部リレー連携）での任意アドオン（シグナリング Worker テンプレート）の認証連携契約（Fastify `app.inject()` RPC 転送の最小 API 範囲確定）。
+- Phase 2（同一オリジン実 WebRTC 疎通）での `werift` 負荷実測（2.0 Mbps / 60 fps・5〜10 分連続、WS 比 CPU 差分 +15%pt 以内・メモリリークなし・`|avSyncDriftMs| <= 60ms`）。基準を満たさない場合は `WebRtcPeerPort` 配下の `werift-peer-adapter.ts` のみ `node-datachannel` 等へ差し替えを検討する。
+- Phase 3（外部リレー連携）での任意アドオン（シグナリング Worker テンプレート）の認証連携契約（Fastify `app.inject()` RPC 転送の最小 API 範囲確定、P2P 優先 `iceTransportPolicy: "all"` と BYO-TURN フォールバック）。
