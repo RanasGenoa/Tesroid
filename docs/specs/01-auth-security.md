@@ -38,10 +38,11 @@
   - `NORMAL`（連続失敗回数 `0〜9`）→ PIN 検証失敗のたびに失敗回数を +1 し、最終失敗時刻とともにロックアウト状態ファイル（`lockout.json`）へ即時永続化する。
   - 連続失敗回数が **10 回** に達した時点で `LOCKED` 状態（`isLocked: true`）へ遷移し、`lockout.json` を永続化した上で接続中の全 WebSocket ソケットへポリシー違反クローズコード **`1008` (`POLICY_VIOLATION`)** を送信し、**200 ms 後** にサーバープロセスを終了コード `1` で強制停止する。
   - `NORMAL` 状態中に正しい PIN で認証成功した場合、または設定画面から有効な PIN に更新した場合は、連続失敗回数を `0`・`isLocked: false` へリセットする。
-- **認証 IP レート制限（`AuthRateLimiter`、Plan 009 Phase 1 / Plan 010 Phase 2）**:
+- **認証 IP レート制限（`AuthRateLimiter`、Plan 009 Phase 1 / Plan 010 Phase 2〜3）**:
   - `POST /api/auth/verify`・`POST /api/setup`・`POST /api/system/reset-legacy`・`/ws` アップグレード接続試行・`POST /api/webrtc/signal`（`TRANSPORT_MODE=webrtc | both` 時）に対し、同一送信元クライアント IP あたり **60 秒間に 20 回** を超過した場合、HTTP **`429 Too Many Requests`**（`Retry-After` ヘッダー付き、WS はアップグレード拒否）を返す。
   - `AuthRateLimiter` は `LockoutManager`（10 回連続 PIN 失敗）とは独立し、超過時は `lockout.json` の失敗回数を加算しない。超過発生時は IP を含めない構造化ログ `auth_rate_limited` を記録する。
   - 実クライアント IP 解決は環境変数 `TRUST_PROXY`（既定 `false`、`loopback` / `true` オプトイン）に従う。`false` 時は `X-Forwarded-For` 等の転送ヘッダーを無視して偽装を防止する（メトリクス・テレメトリのループバック免除は転送ヘッダー検出時に免除しない既存ルールを維持）。
+  - 外向き外部リレー（Plan 010 Phase 3）経由で `app.inject()` へ注入されるリクエストでは、リレーが付与した接続元クライアント IP（`clientIp`、未指定時も非ループバック扱い）を `AuthRateLimiter` のレート制限キーとして適用し、`/api/metrics/*`・`/api/telemetry/*` のループバック免除は決して発動させない。
 - **起動時ガード**:
   - サーバー起動時に `lockout.json` を検証し、`isLocked === true` または `consecutiveFailures >= 10` の場合は一切のサービスを提供せず即時終了コード `1` で停止する。ロック解除には管理者による **永続ボリューム内の `lockout.json` の削除およびその後のコンテナ再起動が必須** である旨を手順書および画面案内へ明記する。
   - V0.X 形式の `lockout.json`（`lastFailureAt` が未存在で `lastFailureTimestamp` が有効な Date 範囲内の非負安全整数）は読み込み時に正規化し（`0` は `lastFailureAt: null`、正の整数は ISO-8601 文字列へ変換）、未ロック状態（`isLocked === false` かつ `consecutiveFailures < 10`）であれば失敗回数を引き継いで起動を継続する。ロック済み・JSON 破損・未知/不正スキーマ時は従来どおり fail-closed で即時終了コード `1` とする。
@@ -285,6 +286,14 @@
   - **Given** `TRANSPORT_MODE=webrtc` または `both`・デバイス認証有効状態で、記憶済み 2 鍵 `HttpOnly` Cookie（`tesroid_device`・`tesroid_trust`）を付与して `POST /api/webrtc/signal` で確立した DataChannel セッション
   - **When** DataChannel 上で `DEVICE` / `SECONDARY_DEVICE` 認証フレームを送信する、および接続中に管理画面から当該端末を遠隔解除（`revoke`）する
   - **Then** WS 接続と同等に PIN 省略認証が成立し、遠隔解除時はクローズコード封筒経由で即座にコード `4401`（`DEVICE_REVOKED`）がクライアントへ伝搬・切断される。
+- **AC-35 (外向き外部リレー経由の `clientIp` レート制限と非ループバック扱い)**:
+  - **Given** `TRANSPORT_MODE=both`・外向き外部リレー接続済みのサーバー（注入 `Clock` 付き）
+  - **When** リレー RPC 封筒経由で同一 `clientIp` から 60 秒以内に `POST /api/webrtc/signal` を 21 回試行し、さらに未認証で `GET /api/metrics/summary` を呼び出す
+  - **Then** 21 回目は HTTP `429`（`Retry-After` 付き・`lockout.json` 非消費）で拒否され、`GET /api/metrics/summary` は `app.inject()` 経由でもループバック免除とならず HTTP `401` で拒否される。
+- **AC-36 (外向き外部リレー経由の未承認端末遮断と 2 鍵 Cookie 認証・遠隔解除 `4401`)**:
+  - **Given** `TRANSPORT_MODE=both`・`deviceGate` 有効・外向き外部リレー接続済みのサーバー
+  - **When** リレー経由で未承認端末から `POST /api/webrtc/signal` を呼び出す／承認済み 2 鍵 `HttpOnly` Cookie 付きで DataChannel を確立し管理画面から遠隔解除する
+  - **Then** 未承認端末は Answer SDP を返さず即 HTTP `401`（`lockout.json` 非消費）で遮断され、承認済み端末は PIN 省略認証後に遠隔解除でコード `4401` が即時伝搬・切断される。
 
 ---
 

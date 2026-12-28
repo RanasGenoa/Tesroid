@@ -135,6 +135,11 @@
 - **クライアント接続切替（`GET /api/status` + クエリ選択）**:
   - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
   - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は既定 WebSocket とし URL クエリ `?transport=webrtc` 指定時のみ WebRTC を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
+- **外向き外部リレー RPC 転送（BYO シグナリング・ポート開放不要 / Phase 3）**:
+  - `TRANSPORT_MODE=webrtc | both` かつ `WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の双方が有効設定されている場合のみ、自宅サーバーはリレーエンドポイントへ **外向き WebSocket**（認証ヘッダー `Authorization: Bearer <WEBRTC_RELAY_TOKEN>`、URL クエリには付与しない）を接続する。どちらか一方でも欠落している場合は fail-closed（接続を開始しない）。
+  - リレーから受信した軽量 HTTP RPC 封筒（`shared/src/transport/relay-rpc.ts`：`{ type: "http_request", id, method, url, headers, bodyBase64?, clientIp? }`）を Fastify の **`app.inject()`** へそのまま注入し、応答封筒（`{ type: "http_response", id, statusCode, headers, bodyBase64 }`）を外向き WebSocket 経由で返却する。認証・設定・ペアリング・`deviceGate`・`POST /api/webrtc/signal` のロジックを一切二重実装しない。
+  - **安全上限とヘッダー整合**: リクエストボディ上限は **`256 KiB`（`262,144` bytes）**（超過時は `app.inject()` を呼ばず HTTP **`413`** 応答封筒を即時返却）、同時実行 RPC 上限は **`16`**（超過時は HTTP **`503`**）、1 リクエストタイムアウトは **`15,000 ms`**（超過時は HTTP **`504`**）とする。`Set-Cookie` を含む複数値ヘッダー配列を無欠落で透過し、承認済み端末へ Answer SDP を返却した後の映像・音声メディアは P2P WebRTC DataChannel のみを通り、外部リレーを経由しない。
+  - **再接続状態機械と終了時解放**: 外向きリレー接続のライフサイクルは単一純粋遷移関数 `transitionRelayConnectionState(state, event)`（排他的状態 `IDLE | CONNECTING | CONNECTED | BACKOFF | CLOSED`、`assertNever` 網羅）に集約し、指数バックオフ（初期 `1,000 ms`・最大 `30,000 ms`）で自動再接続する。サーバー終了時（Fastify `onClose` / `dispose`）は `CLOSED` へ遷移し、保留中タイマーと外向き WebSocket を確実に解放する。
 
 ---
 
@@ -312,6 +317,18 @@
   - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
   - **When** `transportMode` ごとに通常 URL または `?transport=webrtc` 付き URL でブートストラップ・接続を実行する
   - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では通常 URL で WebSocket・`?transport=webrtc` 指定時のみ WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
+- **AC-39 (外向き外部リレー正常 RPC 転送・Bearer 認証・`Set-Cookie` / Answer SDP 透過)**:
+  - **Given** `TRANSPORT_MODE=both` かつ有効な `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` でインメモリ模擬リレーへ接続したサーバー
+  - **When** 模擬リレー経由で Cookie 発行を伴うエンドポイントおよび `POST /api/webrtc/signal` の RPC 封筒を転送する
+  - **Then** 外向き接続は `Authorization: Bearer <token>` ヘッダーで認証され、`app.inject()` 経由で `Set-Cookie` 複数値配列と Answer SDP が無欠落で返却される。
+- **AC-40 (外向き外部リレー RPC のボディ上限 `413`・同時実行上限 `503`・タイムアウト `504`)**:
+  - **Given** `TRANSPORT_MODE=both` で模擬リレーへ接続したサーバー（上限: ボディ `256 KiB`・同時 RPC `16`・タイムアウト `15,000 ms`、注入 `Clock` 付き）
+  - **When** `256 KiB` 超のリクエストボディ送信、17 件目の同時 RPC 投入、または `15,000 ms` 超の未完了リクエストを発生させる
+  - **Then** ボディ超過は `app.inject()` を呼ばず HTTP `413`、同時実行超過は HTTP `503`、タイムアウト超過は HTTP `504` の応答封筒がそれぞれ返却される。
+- **AC-41 (`transitionRelayConnectionState` の指数バックオフ再接続と終了時 `CLOSED` 解放)**:
+  - **Given** 模擬リレーへ接続中のサーバーと単一純粋遷移関数 `transitionRelayConnectionState`（注入 `Clock` 付き）
+  - **When** 外向きリレー接続が一時切断してバックオフ待機（初期 `1,000 ms`・最大 `30,000 ms`）を経た後、サーバー終了（`onClose`）を実行する
+  - **Then** 切断時は `BACKOFF` を経て指数バックオフ間隔で自動再接続し、終了時は終端 `CLOSED` へ遷移して保留タイマーと外向きソケットがすべて解放され、以降のイベントを副作用ゼロで吸収する。
 
 ---
 
