@@ -116,13 +116,12 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `TESROID_LOG_DIR`（未設定・空白・有効パス）および `TRUST_PROXY`（未設定・空・不正値・`loopback`・`TRUE`）
   - **When** `parseServerEnv` でサーバー環境設定を解析する
   - **Then** `TESROID_LOG_DIR` の未設定・空白は OFF 扱いとなり、`TRUST_PROXY` の未設定・空・不正値はすべて安全側 `"false"` へフォールバックし、`"loopback"` / `"true"` のみそのまま受理される。
-
----
-
 - **AC-08 (ローカル CPU ビルドのアーキテクチャ選択)**:
   - **Given** amd64 または arm64 をターゲットにビルドする。
   - **When** ビルド時または初回起動時に Chrome を取得する。
   - **Then** 対象に合う公式 deb のパッケージ名とアーキテクチャを検証し、不一致なら導入しない。cloudflared は同じ対象の SHA-256 で検証し、Intel 専用ドライバは amd64 に限定する。
+
+---
 
 ## 6. 要確認事項
 
