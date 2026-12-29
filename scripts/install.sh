@@ -159,7 +159,7 @@ normalize_turn_api_url() {
     echo "${raw}"
     return 0
   fi
-  if [[ "${raw}" == *"://"* ]] || [[ "${raw}" == *"/"* ]] || [[ "${raw}" == *"?"* ]] || [[ "${raw}" == *"#"* ]]; then
+  if [[ "${raw}" == *"://"* ]] || [[ "${raw}" == *"/"* ]] || [[ "${raw}" == *"\\"* ]] || [[ "${raw}" == *"?"* ]] || [[ "${raw}" == *"#"* ]]; then
     return 1
   fi
   echo "https://rtc.live.cloudflare.com/v1/turn/keys/${raw}/credentials/generate-ice-servers"

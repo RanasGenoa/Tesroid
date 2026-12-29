@@ -64,7 +64,7 @@
 
 > [!WARNING]
 > **自宅グローバル IP 公開と Cloudflare プロキシ（オレンジクラウド）に関する注意**:
-> - 方式 1 / 2 では DNS / DDNS が自宅のグローバル IP を直接指すため、Certificate Transparency ログ等でサブドメインが発見された場合、第三者が自宅サーバーへ直接到達し得ます（自宅 IP を非公開にしたい場合は [方式 3（Cloudflare Workers + WebRTC）](#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel) または [応用: VPS リバースプロキシ中継](#vps-中継-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) を選択してください）。
+> - 方式 1 / 2 では DNS / DDNS が自宅のグローバル IP を直接指すため、Certificate Transparency ログ等でサブドメインが発見された場合、第三者が自宅サーバーへ直接到達し得ます（自宅 IP を非公開にしたい場合は [方式 3 / 4（Cloudflare Workers + WebRTC + TURN）](#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel--turn) または [応用: VPS リバースプロキシ中継](#vps-中継-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) を選択してください）。
 > - Cloudflare でドメインを管理している場合、自宅 IP を隠す目的で **プロキシ（オレンジクラウド）を有効にすると映像が Cloudflare CDN プロキシ経由となり、Cloudflare Tunnel と同じ動画配信規約制限の対象になります**。Cloudflare DNS と方式 1 / 2 を併用する場合は、必ず **DNS only（グレークラウド）** に設定してください。
 
 #### 1. ルーターのポート開放
