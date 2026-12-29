@@ -1,9 +1,20 @@
-import type { ConnectionRouteKind, SystemStatusResponse, WebRtcIcePath } from "@tesroid/shared";
+import {
+  assertNever,
+  type ClientTransportKind,
+  type ConnectionRouteKind,
+  type SystemStatusResponse,
+  type WebRtcIcePath,
+} from "@tesroid/shared";
 import type { TransportAttemptPhase } from "../transport/ports.js";
 
 export type ConnectionAttemptPhase =
   | { readonly kind: "idle" }
   | { readonly kind: "bootstrapping" }
+  | {
+      readonly kind: "reconnecting";
+      readonly transport: ClientTransportKind;
+      readonly route: ConnectionRouteKind;
+    }
   | { readonly kind: "ws_connecting"; readonly route: ConnectionRouteKind }
   | { readonly kind: "webrtc_fetching_ice"; readonly route: ConnectionRouteKind }
   | {
@@ -25,15 +36,42 @@ export type ConnectionAttemptPhase =
     }
   | {
       readonly kind: "authenticating";
-      readonly transport: "ws" | "webrtc";
+      readonly transport: ClientTransportKind;
       readonly route: ConnectionRouteKind;
       readonly icePath: WebRtcIcePath;
     }
   | {
       readonly kind: "connected";
-      readonly transport: "ws" | "webrtc";
+      readonly transport: ClientTransportKind;
       readonly route: ConnectionRouteKind;
       readonly icePath: WebRtcIcePath;
+    };
+
+export type ConnectionPhaseEvent =
+  | { readonly type: "RESET_IDLE" }
+  | { readonly type: "START_BOOTSTRAP" }
+  | {
+      readonly type: "TRANSPORT_PHASE";
+      readonly phase: TransportAttemptPhase;
+      readonly status: SystemStatusResponse | null;
+    }
+  | {
+      readonly type: "TRANSPORT_OPENED";
+      readonly transport: ClientTransportKind;
+      readonly status: SystemStatusResponse | null;
+      readonly webrtcIcePath: WebRtcIcePath;
+    }
+  | {
+      readonly type: "AUTH_SUCCEEDED";
+      readonly transport: ClientTransportKind;
+      readonly status: SystemStatusResponse | null;
+      readonly webrtcIcePath: WebRtcIcePath;
+    }
+  | {
+      readonly type: "TRANSPORT_DISCONNECTED";
+      readonly terminal: boolean;
+      readonly transport: ClientTransportKind;
+      readonly status: SystemStatusResponse | null;
     };
 
 export function resolveConnectionRoute(status: SystemStatusResponse | null): ConnectionRouteKind {
@@ -46,54 +84,105 @@ export function resolveConnectionRoute(status: SystemStatusResponse | null): Con
   return "unknown";
 }
 
-export function buildConnectionSessionPhase(
-  kind: "authenticating" | "connected",
-  transport: "ws" | "webrtc",
-  status: SystemStatusResponse | null,
-  webrtcIcePath: WebRtcIcePath,
-): ConnectionAttemptPhase {
-  return {
-    kind,
-    transport,
-    route: resolveConnectionRoute(status),
-    icePath: transport === "webrtc" ? webrtcIcePath : "unknown",
-  };
-}
-
 // Spec: docs/specs/07-ui-hud-settings.md#2.7 (AC-34)
-export function mapTransportPhaseToConnectionPhase(
-  phase: TransportAttemptPhase,
-  status: SystemStatusResponse | null,
+export function transitionConnectionPhase(
+  state: ConnectionAttemptPhase,
+  event: ConnectionPhaseEvent,
 ): ConnectionAttemptPhase {
-  const route = resolveConnectionRoute(status);
-  switch (phase.kind) {
-    case "ws_connecting":
-      return { kind: "ws_connecting", route };
-    case "webrtc_fetching_ice":
-      return { kind: "webrtc_fetching_ice", route };
-    case "webrtc_gathering_ice":
+  switch (event.type) {
+    case "RESET_IDLE":
+      return { kind: "idle" };
+
+    case "START_BOOTSTRAP":
+      return { kind: "bootstrapping" };
+
+    case "TRANSPORT_DISCONNECTED":
+      if (event.terminal) {
+        return { kind: "idle" };
+      }
       return {
-        kind: "webrtc_gathering_ice",
-        route,
-        policy: phase.policy,
-        turnConfigured: status?.webrtcTurnConfigured === true,
+        kind: "reconnecting",
+        transport: event.transport,
+        route: resolveConnectionRoute(event.status),
       };
-    case "webrtc_signaling":
-      return { kind: "webrtc_signaling", route, policy: phase.policy };
-    case "webrtc_ice_connecting":
-      return {
-        kind: "webrtc_ice_connecting",
-        route,
-        policy: phase.policy,
-        icePath: phase.icePath,
-      };
-    case "transport_open":
+
+    case "TRANSPORT_OPENED": {
+      const route = resolveConnectionRoute(event.status);
+      const icePath = event.transport === "webrtc" ? event.webrtcIcePath : "unknown";
       return {
         kind: "authenticating",
-        transport: phase.transport,
+        transport: event.transport,
         route,
-        icePath: phase.icePath,
+        icePath,
       };
+    }
+
+    case "AUTH_SUCCEEDED": {
+      const route = resolveConnectionRoute(event.status);
+      const icePath = event.transport === "webrtc" ? event.webrtcIcePath : "unknown";
+      return {
+        kind: "connected",
+        transport: event.transport,
+        route,
+        icePath,
+      };
+    }
+
+    case "TRANSPORT_PHASE": {
+      const route = resolveConnectionRoute(event.status);
+      const { phase } = event;
+      switch (phase.kind) {
+        case "ws_connecting":
+          return { kind: "ws_connecting", route };
+        case "webrtc_fetching_ice":
+          return { kind: "webrtc_fetching_ice", route };
+        case "webrtc_gathering_ice":
+          return {
+            kind: "webrtc_gathering_ice",
+            route,
+            policy: phase.policy,
+            turnConfigured: phase.hasTurnServer ?? event.status?.webrtcTurnConfigured === true,
+          };
+        case "webrtc_signaling":
+          return { kind: "webrtc_signaling", route, policy: phase.policy };
+        case "webrtc_ice_connecting":
+          return {
+            kind: "webrtc_ice_connecting",
+            route,
+            policy: phase.policy,
+            icePath: phase.icePath,
+          };
+        case "transport_open":
+          if (state.kind === "connected" && state.transport === phase.transport) {
+            return phase.icePath !== "unknown" ? { ...state, icePath: phase.icePath } : state;
+          }
+          return {
+            kind: "authenticating",
+            transport: phase.transport,
+            route,
+            icePath: phase.icePath,
+          };
+        case "webrtc_ice_path_updated":
+          if (phase.icePath === "unknown") {
+            return state;
+          }
+          if (
+            (state.kind === "connected" || state.kind === "authenticating") &&
+            state.transport === "webrtc"
+          ) {
+            return { ...state, icePath: phase.icePath };
+          }
+          if (state.kind === "webrtc_ice_connecting") {
+            return { ...state, icePath: phase.icePath };
+          }
+          return state;
+        default:
+          return assertNever(phase);
+      }
+    }
+
+    default:
+      return assertNever(event);
   }
 }
 
@@ -108,6 +197,10 @@ export function isSameConnectionPhase(
     case "idle":
     case "bootstrapping":
       return true;
+    case "reconnecting": {
+      const other = b as typeof a;
+      return a.transport === other.transport && a.route === other.route;
+    }
     case "ws_connecting":
     case "webrtc_fetching_ice":
       return a.route === (b as typeof a).route;
@@ -134,6 +227,8 @@ export function isSameConnectionPhase(
         a.transport === other.transport && a.route === other.route && a.icePath === other.icePath
       );
     }
+    default:
+      return assertNever(a);
   }
 }
 
@@ -142,6 +237,8 @@ export function connectionPhaseRenderKey(phase: ConnectionAttemptPhase): string 
     case "idle":
     case "bootstrapping":
       return phase.kind;
+    case "reconnecting":
+      return `${phase.kind}:${phase.transport}:${phase.route}`;
     case "ws_connecting":
     case "webrtc_fetching_ice":
       return `${phase.kind}:${phase.route}`;
@@ -154,5 +251,7 @@ export function connectionPhaseRenderKey(phase: ConnectionAttemptPhase): string 
     case "authenticating":
     case "connected":
       return `${phase.kind}:${phase.transport}:${phase.route}:${phase.icePath}`;
+    default:
+      return assertNever(phase);
   }
 }

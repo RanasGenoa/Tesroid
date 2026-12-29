@@ -1,4 +1,7 @@
+import { WS_CLOSE_CODE } from "../protocol/constants.js";
 import { assertNever } from "../state/streaming-fsm-types.js";
+
+const ABNORMAL_CLOSE_CODE = 1006;
 
 export type SignalingState =
   | { readonly kind: "IDLE" }
@@ -92,19 +95,25 @@ export function transitionSignalingState(
     case "START_OFFER":
       switch (state.kind) {
         case "IDLE":
+        case "OFFERING":
+        case "ANSWERING":
           return {
             nextState: { kind: "OFFERING", attempt: 0 },
             effects: [{ type: "CREATE_OFFER" }],
           };
         case "RECONNECTING":
           return {
-            nextState: { kind: "OFFERING", attempt: state.attempt },
+            nextState: { kind: "OFFERING", attempt: 0 },
             effects: [{ type: "CANCEL_RECONNECT" }, { type: "CREATE_OFFER" }],
           };
-        case "OFFERING":
-        case "ANSWERING":
         case "CONNECTED":
-          return { nextState: state, effects: [] };
+          return {
+            nextState: { kind: "OFFERING", attempt: 0 },
+            effects: [
+              { type: "SEND_CLOSE_FRAME", code: WS_CLOSE_CODE.NORMAL, reason: "Reconnecting" },
+              { type: "CREATE_OFFER" },
+            ],
+          };
         default:
           return assertNever(state);
       }
@@ -170,7 +179,10 @@ export function transitionSignalingState(
           const delayMs = calculateSignalingRetryDelayMs(attempt);
           return {
             nextState: { kind: "RECONNECTING", attempt, retryDelayMs: delayMs },
-            effects: [{ type: "SCHEDULE_RECONNECT", attempt, delayMs }],
+            effects: [
+              { type: "SCHEDULE_RECONNECT", attempt, delayMs },
+              { type: "NOTIFY_CLOSE", code: ABNORMAL_CLOSE_CODE, reason: "Transport dropped" },
+            ],
           };
         }
         case "CONNECTED": {
@@ -178,7 +190,10 @@ export function transitionSignalingState(
           const delayMs = calculateSignalingRetryDelayMs(attempt);
           return {
             nextState: { kind: "RECONNECTING", attempt, retryDelayMs: delayMs },
-            effects: [{ type: "SCHEDULE_RECONNECT", attempt, delayMs }],
+            effects: [
+              { type: "SCHEDULE_RECONNECT", attempt, delayMs },
+              { type: "NOTIFY_CLOSE", code: ABNORMAL_CLOSE_CODE, reason: "Transport dropped" },
+            ],
           };
         }
         case "RECONNECTING": {

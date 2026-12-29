@@ -1,3 +1,4 @@
+import { classifyWebRtcIcePath, normalizeWebRtcIceCandidateType } from "@tesroid/shared";
 import type { WebRtcIcePath } from "./ports.js";
 
 export interface BrowserRtcStatsReportLike {
@@ -46,15 +47,12 @@ export function classifyWebRtcIcePathFromStats(report: BrowserRtcStatsReportLike
 
   const localId = readNonEmptyString(activePair.localCandidateId);
   const remoteId = readNonEmptyString(activePair.remoteCandidateId);
-  const localType = localId !== null ? readNonEmptyString(byId.get(localId)?.candidateType) : null;
-  const remoteType =
-    remoteId !== null ? readNonEmptyString(byId.get(remoteId)?.candidateType) : null;
+  const localType = normalizeWebRtcIceCandidateType(
+    localId !== null ? byId.get(localId)?.candidateType : undefined,
+  );
+  const remoteType = normalizeWebRtcIceCandidateType(
+    remoteId !== null ? byId.get(remoteId)?.candidateType : undefined,
+  );
 
-  if (localType === "relay" || remoteType === "relay") {
-    return "turn";
-  }
-  if (localType !== null || remoteType !== null) {
-    return "p2p";
-  }
-  return "unknown";
+  return classifyWebRtcIcePath(localType, remoteType);
 }

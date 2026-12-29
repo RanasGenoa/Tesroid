@@ -38,6 +38,19 @@ export function formatConnectionAttemptDetail(
       return { badge: "待機中", detail: "接続待機中です。", tone: "neutral" };
     case "bootstrapping":
       return { badge: "確認中", detail: "サーバー状態を確認中...", tone: "neutral" };
+    case "reconnecting":
+      if (phase.transport === "ws") {
+        return {
+          badge: "WebSocket 直結",
+          detail: "再接続を待機中...",
+          tone: "ws",
+        };
+      }
+      return {
+        badge: webrtcPrefix(phase.route),
+        detail: "再接続を待機中...",
+        tone: "neutral",
+      };
     case "ws_connecting":
       return {
         badge: "WebSocket 直結",

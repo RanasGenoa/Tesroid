@@ -1,10 +1,23 @@
 import {
   encodeTransportCloseFrame,
   WEBRTC_SIGNALING_LIMITS,
-  type WebRtcSignalAnswerResponse,
   type WebRtcSignalOfferRequest,
   WS_CLOSE_CODE,
 } from "@tesroid/shared";
+import {
+  type BrowserRtcDataChannelLike,
+  type BrowserRtcPeerConnectionFactory,
+  type BrowserRtcPeerConnectionLike,
+  type BrowserRtcSessionDescriptionLike,
+  defaultCreatePeerConnection,
+  fetchIceServers,
+  hasTurnServerInIceConfig,
+  isDeviceUnapprovedResponse,
+  mapReadyState,
+  parseAnswerResponse,
+  toUint8Array,
+  waitForIceGathering,
+} from "./browser-webrtc-signaling.js";
 import {
   type ClientClock,
   createBrowserClock,
@@ -14,50 +27,14 @@ import {
   type WebRtcClientChannelLike,
   type WebRtcIcePath,
 } from "./ports.js";
-import {
-  type BrowserRtcStatsReportLike,
-  classifyWebRtcIcePathFromStats,
-} from "./webrtc-ice-stats.js";
+import { classifyWebRtcIcePathFromStats } from "./webrtc-ice-stats.js";
 
-export interface BrowserRtcDataChannelLike {
-  binaryType: string;
-  readonly readyState: string;
-  readonly bufferedAmount: number;
-  send(data: Uint8Array | ArrayBuffer): void;
-  close(): void;
-  onopen: ((event: unknown) => void) | null;
-  onmessage: ((event: { readonly data: unknown }) => void) | null;
-  onclose: ((event: unknown) => void) | null;
-  onerror: ((event: unknown) => void) | null;
-}
-
-export interface BrowserRtcSessionDescriptionLike {
-  readonly type: string;
-  readonly sdp?: string;
-}
-
-export interface BrowserRtcPeerConnectionLike {
-  readonly iceGatheringState: string;
-  readonly iceConnectionState?: string;
-  readonly connectionState?: string;
-  readonly localDescription: BrowserRtcSessionDescriptionLike | null;
-  createDataChannel(
-    label: string,
-    init?: { readonly ordered?: boolean },
-  ): BrowserRtcDataChannelLike;
-  createOffer(): Promise<BrowserRtcSessionDescriptionLike>;
-  setLocalDescription(description: BrowserRtcSessionDescriptionLike): Promise<void>;
-  setRemoteDescription(description: BrowserRtcSessionDescriptionLike): Promise<void>;
-  getStats?(): Promise<BrowserRtcStatsReportLike>;
-  close(): void;
-  onicegatheringstatechange: ((event: unknown) => void) | null;
-  oniceconnectionstatechange?: ((event: unknown) => void) | null;
-  onconnectionstatechange: ((event: unknown) => void) | null;
-}
-
-export type BrowserRtcPeerConnectionFactory = (
-  config: RTCConfiguration,
-) => BrowserRtcPeerConnectionLike;
+export type {
+  BrowserRtcDataChannelLike,
+  BrowserRtcPeerConnectionFactory,
+  BrowserRtcPeerConnectionLike,
+  BrowserRtcSessionDescriptionLike,
+};
 
 export interface BrowserWebRtcChannelFactoryOptions {
   readonly baseUrl?: string;
@@ -70,153 +47,7 @@ export interface BrowserWebRtcChannelFactoryOptions {
   readonly getIceTransportPolicy?: () => RTCIceTransportPolicy;
 }
 
-function defaultCreatePeerConnection(config: RTCConfiguration): BrowserRtcPeerConnectionLike {
-  if (typeof globalThis.RTCPeerConnection !== "function") {
-    throw new Error("RTCPeerConnection is not available in this environment");
-  }
-  return new globalThis.RTCPeerConnection(config) as unknown as BrowserRtcPeerConnectionLike;
-}
-
-function mapReadyState(raw: string): WebRtcChannelState {
-  switch (raw) {
-    case "open":
-      return "open";
-    case "closing":
-      return "closing";
-    case "closed":
-      return "closed";
-    default:
-      return "connecting";
-  }
-}
-
-function toUint8Array(data: unknown): Uint8Array | null {
-  if (data instanceof Uint8Array) {
-    return data;
-  }
-  if (data instanceof ArrayBuffer) {
-    return new Uint8Array(data);
-  }
-  if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  }
-  return null;
-}
-
-function waitForIceGathering(
-  pc: BrowserRtcPeerConnectionLike,
-  clock: ClientClock,
-  timeoutMs: number,
-): Promise<void> {
-  if (pc.iceGatheringState === "complete") {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      pc.onicegatheringstatechange = null;
-      clock.clearTimeout(timer);
-      resolve();
-    };
-    const timer = clock.setTimeout(finish, timeoutMs);
-    pc.onicegatheringstatechange = () => {
-      if (pc.iceGatheringState === "complete") {
-        finish();
-      }
-    };
-  });
-}
-
-function parseAnswerResponse(raw: unknown): WebRtcSignalAnswerResponse | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const record = raw as Record<string, unknown>;
-  if (record.type !== "answer" || typeof record.sdp !== "string" || record.sdp.length === 0) {
-    return null;
-  }
-  return { type: "answer", sdp: record.sdp };
-}
-
-function parseIceConfigResponse(raw: unknown): RTCIceServer[] {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
-  const iceServers = (raw as Record<string, unknown>).iceServers;
-  if (!Array.isArray(iceServers)) return [];
-  const result: RTCIceServer[] = [];
-  for (const item of iceServers) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
-    const urls =
-      typeof entry.urls === "string" && entry.urls.trim().length > 0
-        ? entry.urls.trim()
-        : Array.isArray(entry.urls)
-          ? entry.urls
-              .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-              .map((u) => u.trim())
-          : [];
-    if (urls.length === 0) continue;
-    result.push({
-      urls,
-      ...(typeof entry.username === "string" && entry.username.length > 0
-        ? { username: entry.username }
-        : {}),
-      ...(typeof entry.credential === "string" && entry.credential.length > 0
-        ? { credential: entry.credential }
-        : {}),
-    });
-  }
-  return result;
-}
-
-async function isDeviceUnapprovedResponse(response: {
-  readonly status: number;
-  json(): Promise<unknown>;
-}): Promise<boolean> {
-  if (response.status !== 401) {
-    return false;
-  }
-  try {
-    const body = await response.json();
-    return (
-      typeof body === "object" &&
-      body !== null &&
-      !Array.isArray(body) &&
-      (body as Record<string, unknown>).code === "DEVICE_UNAPPROVED"
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42) — 取得失敗時は空配列へ安全フォールバックする
-async function fetchIceServers(
-  baseUrl: string,
-  fetchImpl: FetchLike,
-  signal?: AbortSignal,
-): Promise<{ readonly iceServers: RTCIceServer[]; readonly deviceUnapproved: boolean }> {
-  try {
-    const response = await fetchImpl(`${baseUrl}/api/webrtc/ice-config`, {
-      method: "GET",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-      ...(signal !== undefined ? { signal } : {}),
-    });
-    if (!response.ok) {
-      return {
-        iceServers: [],
-        deviceUnapproved: await isDeviceUnapprovedResponse(response),
-      };
-    }
-    return {
-      iceServers: parseIceConfigResponse(await response.json()),
-      deviceUnapproved: false,
-    };
-  } catch {
-    return { iceServers: [], deviceUnapproved: false };
-  }
-}
+type ChannelLifecycle = "connecting" | "open" | "closed";
 
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-36, AC-38)
 export function createBrowserWebRtcChannelFactory(
@@ -234,24 +65,25 @@ export function createBrowserWebRtcChannelFactory(
   const iceServers = options?.iceServers;
 
   return () => {
+    let lifecycle: ChannelLifecycle = "connecting";
     let currentState: WebRtcChannelState = "connecting";
-    let closed = false;
     let closeNotified = false;
     let pc: BrowserRtcPeerConnectionLike | null = null;
     let dc: BrowserRtcDataChannelLike | null = null;
-    let channelOpened = false;
     let lastDetectedPath: WebRtcIcePath = "unknown";
     const abortController = typeof AbortController === "function" ? new AbortController() : null;
+    const isClosed = (): boolean => lifecycle === "closed";
+    const isConnecting = (): boolean => lifecycle === "connecting";
 
     const emitPhase = (
       phase: Parameters<NonNullable<WebRtcClientChannelLike["onphasechange"]>>[0],
     ) => {
-      if (closed) return;
+      if (lifecycle === "closed") return;
       wrapper.onphasechange?.(phase);
     };
 
     const probeIcePath = async (): Promise<WebRtcIcePath> => {
-      if (closed || pc === null || typeof pc.getStats !== "function") {
+      if (lifecycle === "closed" || pc === null || typeof pc.getStats !== "function") {
         return lastDetectedPath;
       }
       try {
@@ -273,8 +105,8 @@ export function createBrowserWebRtcChannelFactory(
     };
 
     const cleanup = () => {
-      if (closed) return;
-      closed = true;
+      if (lifecycle === "closed") return;
+      lifecycle = "closed";
       abortController?.abort();
       if (dc !== null) {
         dc.onopen = null;
@@ -302,14 +134,14 @@ export function createBrowserWebRtcChannelFactory(
     };
 
     const failAndClose = (error: unknown) => {
-      if (closed) return;
+      if (lifecycle === "closed") return;
       wrapper.onerror?.(error);
       cleanup();
       notifyCloseOnce();
     };
 
     const closeAsDeviceRevoked = () => {
-      if (closed) return;
+      if (lifecycle === "closed") return;
       wrapper.onmessage?.(
         encodeTransportCloseFrame(WS_CLOSE_CODE.DEVICE_REVOKED, "DEVICE_UNAPPROVED"),
       );
@@ -325,19 +157,19 @@ export function createBrowserWebRtcChannelFactory(
         return dc?.bufferedAmount ?? 0;
       },
       send(data: Uint8Array) {
-        if (closed || dc === null || currentState !== "open") {
+        if (lifecycle !== "open" || dc === null || currentState !== "open") {
           throw new Error("WebRTC DataChannel is not open");
         }
         dc.send(data);
       },
       close() {
-        if (closed) return;
+        if (lifecycle === "closed") return;
         currentState = "closing";
         cleanup();
         notifyCloseOnce();
       },
       async getIcePath(): Promise<WebRtcIcePath> {
-        if (closed || pc === null || typeof pc.getStats !== "function") {
+        if (lifecycle === "closed" || pc === null || typeof pc.getStats !== "function") {
           return "unknown";
         }
         try {
@@ -357,7 +189,7 @@ export function createBrowserWebRtcChannelFactory(
       try {
         // 呼び出し元が返却された wrapper へ onerror / onclose を登録した後に初期化・例外通知する。
         await Promise.resolve();
-        if (closed) {
+        if (isClosed()) {
           return;
         }
         emitPhase({ kind: "webrtc_fetching_ice" });
@@ -366,7 +198,7 @@ export function createBrowserWebRtcChannelFactory(
           resolvedIceServers = [...iceServers];
         } else {
           const iceResult = await fetchIceServers(baseUrl, fetchImpl, abortController?.signal);
-          if (closed) {
+          if (isClosed()) {
             return;
           }
           if (iceResult.deviceUnapproved) {
@@ -375,7 +207,7 @@ export function createBrowserWebRtcChannelFactory(
           }
           resolvedIceServers = iceResult.iceServers;
         }
-        if (closed) {
+        if (isClosed()) {
           return;
         }
         const policy: RTCIceTransportPolicy = getIceTransportPolicy?.() ?? iceTransportPolicy;
@@ -384,18 +216,18 @@ export function createBrowserWebRtcChannelFactory(
           ...(resolvedIceServers.length > 0 ? { iceServers: resolvedIceServers } : {}),
         };
         const peer = createPeerConnection(rtcConfig);
-        if (closed) {
+        if (isClosed()) {
           peer.close();
           return;
         }
         pc = peer;
 
         peer.oniceconnectionstatechange = () => {
-          if (closed || channelOpened) return;
+          if (!isConnecting()) return;
           const iceState = peer.iceConnectionState;
           if (iceState === "checking" || iceState === "connected" || iceState === "completed") {
             void probeIcePath().then((icePath) => {
-              if (!closed && !channelOpened && icePath !== "unknown") {
+              if (isConnecting() && icePath !== "unknown") {
                 emitPhase({ kind: "webrtc_ice_connecting", policy, icePath });
               }
             });
@@ -403,7 +235,7 @@ export function createBrowserWebRtcChannelFactory(
         };
 
         peer.onconnectionstatechange = () => {
-          if (closed) return;
+          if (isClosed()) return;
           if (peer.connectionState === "failed" || peer.connectionState === "closed") {
             cleanup();
             notifyCloseOnce();
@@ -415,43 +247,47 @@ export function createBrowserWebRtcChannelFactory(
         dc = channel;
 
         channel.onopen = () => {
-          if (closed) return;
-          channelOpened = true;
+          if (isClosed()) return;
+          lifecycle = "open";
           currentState = "open";
           emitPhase({ kind: "transport_open", transport: "webrtc", icePath: lastDetectedPath });
           wrapper.onopen?.();
           const prevPath = lastDetectedPath;
           void probeIcePath().then((icePath) => {
-            if (!closed && icePath !== "unknown" && icePath !== prevPath) {
-              emitPhase({ kind: "transport_open", transport: "webrtc", icePath });
+            if (!isClosed() && icePath !== "unknown" && icePath !== prevPath) {
+              emitPhase({ kind: "webrtc_ice_path_updated", icePath });
             }
           });
         };
         channel.onmessage = (event) => {
-          if (closed) return;
+          if (isClosed()) return;
           const bytes = toUint8Array(event.data);
           if (bytes !== null) {
             wrapper.onmessage?.(bytes);
           }
         };
         channel.onerror = (event) => {
-          if (closed) return;
+          if (isClosed()) return;
           wrapper.onerror?.(event);
         };
         channel.onclose = () => {
-          if (closed) return;
+          if (isClosed()) return;
           currentState = mapReadyState(channel.readyState);
           cleanup();
           notifyCloseOnce();
         };
 
-        emitPhase({ kind: "webrtc_gathering_ice", policy });
+        emitPhase({
+          kind: "webrtc_gathering_ice",
+          policy,
+          hasTurnServer: hasTurnServerInIceConfig(resolvedIceServers),
+        });
         const offer = await peer.createOffer();
-        if (closed) return;
+        if (isClosed()) return;
         await peer.setLocalDescription(offer);
-        if (closed) return;
+        if (isClosed()) return;
         await waitForIceGathering(peer, clock, iceGatheringTimeoutMs);
-        if (closed) return;
+        if (isClosed()) return;
 
         const offerSdp = peer.localDescription?.sdp ?? offer.sdp ?? "";
         if (offerSdp.length === 0) {
@@ -470,7 +306,7 @@ export function createBrowserWebRtcChannelFactory(
           body: JSON.stringify(requestBody),
           ...(abortController !== null ? { signal: abortController.signal } : {}),
         });
-        if (closed) return;
+        if (isClosed()) return;
         if (!response.ok) {
           if (await isDeviceUnapprovedResponse(response)) {
             closeAsDeviceRevoked();
@@ -480,13 +316,13 @@ export function createBrowserWebRtcChannelFactory(
         }
 
         const parsedAnswer = parseAnswerResponse(await response.json());
-        if (closed) return;
+        if (isClosed()) return;
         if (parsedAnswer === null) {
           throw new Error("Invalid WebRTC signaling answer response");
         }
 
         await peer.setRemoteDescription(parsedAnswer);
-        if (closed || channelOpened) return;
+        if (!isConnecting()) return;
         emitPhase({ kind: "webrtc_ice_connecting", policy, icePath: lastDetectedPath });
       } catch (error) {
         failAndClose(error);
