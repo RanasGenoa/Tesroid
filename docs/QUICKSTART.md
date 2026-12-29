@@ -107,8 +107,10 @@ node setup.mjs
    sudo usermod -aG render,video,docker "$USER"
    # 権限反映のため一度ログアウト＆再ログイン
    ```
-2. `docker-compose.yml` があるフォルダに `.env` を作成します（`COMPOSE_PROFILES` は Intel/AMD=`vaapi`、NVIDIA=`nvidia`、GPU なし=`cpu`）：
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから `.env` を作成します（`COMPOSE_PROFILES` は Intel/AMD=`vaapi`、NVIDIA=`nvidia`、GPU なし=`cpu`）：
    ```bash
+   # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
+   cd ../..
    cat <<'EOF' > .env
    COMPOSE_PROFILES=vaapi
    TESROID_PORT=9001
@@ -175,8 +177,10 @@ volumes:
    ```powershell
    docker info --format "{{.OSType}} / {{.KernelVersion}}"
    ```
-2. `docker-compose.yml` があるフォルダで BOM なし UTF-8 の `.env` を作成します：
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから BOM なし UTF-8 の `.env` を作成します：
    ```powershell
+   # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
+   cd ../..
    $envText = @"
    COMPOSE_PROFILES=cpu
    TESROID_PORT=9001

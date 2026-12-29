@@ -25,7 +25,7 @@ HUD 右端の歯車アイコン ➔ **「品質統計」** タブを開くと、
 | :--- | :--- | :--- |
 | **`503` (`WEBRTC_RELAY_TOKEN is not configured`)** | Worker 側にシークレットが未登録 | 手元の PC で `npx wrangler secret put WEBRTC_RELAY_TOKEN` を実行する |
 | **`503` (`HOME_OFFLINE`)** | 自宅 Tesroid が停止中、または外向き WSS が未接続 | コンテナログを確認し、`TRANSPORT_MODE=webrtc`（または `both`）、`WEBRTC_SIGNALING_URL`（`wss://.../_relay/connect`）、`WEBRTC_RELAY_TOKEN` の一致を確認 |
-| **`401 DEVICE_UNAPPROVED`** | デバイス認証 ON で端末が未承認 | 管理用スマホ（`/pair/admin/`）で 6 桁コードを承認。スマホ紛失時は [デバイス認証の緊急復旧](/usage/device-auth#管理用スマホを紛失機種変更した場合の緊急復旧) を実施 |
+| **`401 DEVICE_UNAPPROVED`** | デバイス認証 ON で端末が未承認 | 管理用スマホ（`/pair/admin/`）で 6 桁コードを承認。スマホ紛失時は [デバイス認証の緊急復旧](/usage/device-auth#device-auth-recovery) を実施 |
 | **PIN 入力後に「接続中」から進まない / 15 秒で切れる** | ① **TURN 未設定またはデバイス認証 OFF**（テスラ車載は回線を問わず TURN 必須）<br>② `WEBRTC_ICE_SERVERS` の JSON 構文誤り | ① [方式 4（TURN リレー詳細）](/network/turn-relay) に沿って TURN を設定し、設定 ➔ 一般・配信 で **デバイス認証を ON** にする<br>② NAS GUI で JSON の外側に余計なクォートがないか確認 |
 | **TURN を設定したのに `WebRTCリレー (TURN)` にならない** | ① デバイス認証が OFF のまま<br>② `WEBRTC_TURN_API_URL` / トークン誤り | ① 設定 ➔ 一般・配信 で **デバイス認証を ON** にして承認済み端末で接続（OFF 時は安全ガードで TURN API を呼ばない）<br>② URL の `<TURN_KEY_ID>` とトークンに空白・改行がないか確認し、URL 末尾に `?ice=relay` を付けてテスト |
 
