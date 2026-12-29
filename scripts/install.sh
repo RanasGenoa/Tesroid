@@ -110,6 +110,66 @@ check_dri_group_permissions() {
   fi
 }
 
+is_valid_url_authority() {
+  local authority="$1"
+  local host port
+  if [[ -z "${authority}" ]]; then
+    return 1
+  fi
+  if [[ "${authority}" =~ ^\[([0-9A-Fa-f:]+)\](:([0-9]+))?$ ]]; then
+    host="${BASH_REMATCH[1]}"
+    port="${BASH_REMATCH[3]}"
+    [[ -n "${host}" ]] || return 1
+  elif [[ "${authority}" =~ ^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:([0-9]+))?$ ]]; then
+    host="${BASH_REMATCH[1]}"
+    port="${BASH_REMATCH[6]}"
+  else
+    return 1
+  fi
+  if [[ -n "${port}" ]]; then
+    [[ "${port}" =~ ^[0-9]+$ ]] || return 1
+    (( 10#${port} >= 1 && 10#${port} <= 65535 )) || return 1
+  fi
+  return 0
+}
+
+urlencode_rfc3986() {
+  local str="$1"
+  local i ch hex out=""
+  local LC_ALL=C
+  for (( i = 0; i < ${#str}; i++ )); do
+    ch="${str:i:1}"
+    case "${ch}" in
+      [a-zA-Z0-9.~_-]) out+="${ch}" ;;
+      *)
+        printf -v hex '%%%02X' "'${ch}"
+        out+="${hex}"
+        ;;
+    esac
+  done
+  printf '%s' "${out}"
+}
+
+format_env_value() {
+  local val="$1"
+  if [[ -z "${val}" ]]; then
+    printf '%s' ""
+    return 0
+  fi
+  if [[ "${val}" != *'$'* ]] && [[ "${val}" != "'"* ]] && [[ "${val}" != '"'* ]]; then
+    printf '%s' "${val}"
+    return 0
+  fi
+  if [[ "${val}" != *"'"* ]]; then
+    printf "'%s'" "${val}"
+    return 0
+  fi
+  local esc="${val//\\/\\\\}"
+  esc="${esc//\"/\\\"}"
+  esc="${esc//\$/\\\$}"
+  printf '"%s"' "${esc}"
+}
+
 normalize_signaling_url() {
   local raw="$1"
   if [[ -z "${raw}" ]]; then
@@ -119,19 +179,23 @@ normalize_signaling_url() {
   if [[ "${raw}" =~ [[:space:][:cntrl:]] ]]; then
     return 1
   fi
-  if [[ "${raw}" =~ ^https://([^/]+)(/.*)?$ ]]; then
+  if [[ "${raw}" =~ ^https://([^/?#]+)(/[^#\\]*)?$ ]]; then
+    is_valid_url_authority "${BASH_REMATCH[1]}" || return 1
     echo "wss://${BASH_REMATCH[1]}/_relay/connect"
     return 0
   fi
-  if [[ "${raw}" =~ ^http://([^/]+)(/.*)?$ ]]; then
+  if [[ "${raw}" =~ ^http://([^/?#]+)(/[^#\\]*)?$ ]]; then
+    is_valid_url_authority "${BASH_REMATCH[1]}" || return 1
     echo "ws://${BASH_REMATCH[1]}/_relay/connect"
     return 0
   fi
-  if [[ "${raw}" =~ ^(wss?)://([^/]+)/?$ ]]; then
+  if [[ "${raw}" =~ ^(wss?)://([^/?#]+)/?$ ]]; then
+    is_valid_url_authority "${BASH_REMATCH[2]}" || return 1
     echo "${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/_relay/connect"
     return 0
   fi
-  if [[ "${raw}" =~ ^(wss?)://([^/]+)(/.+)$ ]]; then
+  if [[ "${raw}" =~ ^(wss?)://([^/?#]+)(/[^#\\]+)$ ]]; then
+    is_valid_url_authority "${BASH_REMATCH[2]}" || return 1
     echo "${BASH_REMATCH[1]}://${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
     return 0
   fi
@@ -155,14 +219,15 @@ normalize_turn_api_url() {
   if [[ "${raw}" =~ [[:space:][:cntrl:]] ]]; then
     return 1
   fi
-  if [[ "${raw}" =~ ^https://[^/]+(/.*)?$ ]]; then
+  if [[ "${raw}" =~ ^https://([^/?#]+)(/[^#\\]*)?$ ]]; then
+    is_valid_url_authority "${BASH_REMATCH[1]}" || return 1
     echo "${raw}"
     return 0
   fi
   if [[ "${raw}" == *"://"* ]] || [[ "${raw}" == *"/"* ]] || [[ "${raw}" == *"\\"* ]] || [[ "${raw}" == *"?"* ]] || [[ "${raw}" == *"#"* ]]; then
     return 1
   fi
-  echo "https://rtc.live.cloudflare.com/v1/turn/keys/${raw}/credentials/generate-ice-servers"
+  echo "https://rtc.live.cloudflare.com/v1/turn/keys/$(urlencode_rfc3986 "${raw}")/credentials/generate-ice-servers"
   return 0
 }
 
@@ -243,10 +308,10 @@ prompt_inputs() {
 
 write_env_file() {
   local gpu_profile="$1"
-
-  (
-    umask 077
-    cat > .env <<EOF
+  local tmp_env
+  tmp_env="$(umask 077 && mktemp "./.env.tmp.XXXXXX")"
+  chmod 0600 "${tmp_env}"
+  if ! cat > "${tmp_env}" <<EOF
 COMPOSE_PROFILES=${gpu_profile}
 TESROID_PORT=${TESROID_PORT}
 PORT=8080
@@ -261,17 +326,22 @@ TELEMETRY_LOG_DIR=
 TESROID_LOG_DIR=
 TRUST_PROXY=false
 TRANSPORT_MODE=${TRANSPORT_MODE}
-WEBRTC_SIGNALING_URL=${WEBRTC_SIGNALING_URL}
-WEBRTC_RELAY_TOKEN=${WEBRTC_RELAY_TOKEN}
-WEBRTC_ICE_SERVERS=${WEBRTC_ICE_SERVERS}
-WEBRTC_TURN_API_URL=${WEBRTC_TURN_API_URL}
-WEBRTC_TURN_API_TOKEN=${WEBRTC_TURN_API_TOKEN}
+WEBRTC_SIGNALING_URL=$(format_env_value "${WEBRTC_SIGNALING_URL}")
+WEBRTC_RELAY_TOKEN=$(format_env_value "${WEBRTC_RELAY_TOKEN}")
+WEBRTC_ICE_SERVERS=$(format_env_value "${WEBRTC_ICE_SERVERS}")
+WEBRTC_TURN_API_URL=$(format_env_value "${WEBRTC_TURN_API_URL}")
+WEBRTC_TURN_API_TOKEN=$(format_env_value "${WEBRTC_TURN_API_TOKEN}")
 WEBRTC_TURN_TTL_SECONDS=${WEBRTC_TURN_TTL_SECONDS}
 BUFFER_HOLD_EXPIRE_MINUTES=10
 ALLOW_FILE_URL=false
 TUNNEL_TOKEN=
 EOF
-  )
+  then
+    rm -f "${tmp_env}"
+    return 1
+  fi
+  chmod 0600 "${tmp_env}"
+  mv -f "${tmp_env}" .env
   chmod 0600 .env
 }
 

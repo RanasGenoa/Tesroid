@@ -180,6 +180,7 @@ describe("仕様 08 AC-15 GET /api/status の requestViaRelay・webrtcTurnConfig
       expect(relayStatus.webrtcTurnConfigured).toBe(false);
     } finally {
       await noTurnApp.close();
+      await noTurnContainer.dispose();
     }
 
     const withTurnDir = await makeTempDir("tesroid-status-ac15-turn-", tempDirs);
@@ -215,6 +216,86 @@ describe("仕様 08 AC-15 GET /api/status の requestViaRelay・webrtcTurnConfig
       expect(raw).not.toContain("203.0.113.11");
     } finally {
       await withTurnApp.close();
+      await withTurnContainer.dispose();
+    }
+
+    const staticTurnDir = await makeTempDir("tesroid-status-ac15-static-", tempDirs);
+    const staticTurnContainer = createAppContainer(
+      {
+        ...makeRelayEnv(staticTurnDir, "webrtc", relay.wsUrl, relayToken),
+        webrtcIceServersJson: JSON.stringify([
+          {
+            urls: "turns:coturn.example.test:5349?transport=tcp",
+            username: "static-turn-user",
+            credential: "static-turn-secret",
+          },
+        ]),
+      },
+      { clock: new FakeClock(), browser: makeFakeBrowser(), encoder: makeFakeEncoder() },
+    );
+    await staticTurnContainer.coordinator.initialize();
+    const staticTurnApp = createHttpServer(staticTurnContainer);
+    try {
+      const res = await staticTurnApp.inject({
+        method: "GET",
+        url: "/api/status",
+        remoteAddress: "127.0.0.1",
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<SystemStatusResponse>().webrtcTurnConfigured).toBe(true);
+      expect(res.body).not.toContain("static-turn-user");
+      expect(res.body).not.toContain("static-turn-secret");
+    } finally {
+      await staticTurnApp.close();
+      await staticTurnContainer.dispose();
+    }
+
+    const wsModeDir = await makeTempDir("tesroid-status-ac15-ws-", tempDirs);
+    const wsModeContainer = createAppContainer(
+      {
+        ...makeRelayEnv(wsModeDir, "ws", relay.wsUrl, relayToken),
+        webrtcTurnApiUrl: turnApiUrl,
+        webrtcTurnApiToken: turnApiToken,
+      },
+      { clock: new FakeClock(), browser: makeFakeBrowser(), encoder: makeFakeEncoder() },
+    );
+    await wsModeContainer.coordinator.initialize();
+    const wsModeApp = createHttpServer(wsModeContainer);
+    try {
+      const res = await wsModeApp.inject({
+        method: "GET",
+        url: "/api/status",
+        remoteAddress: "127.0.0.1",
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<SystemStatusResponse>().webrtcTurnConfigured).toBe(false);
+    } finally {
+      await wsModeApp.close();
+      await wsModeContainer.dispose();
+    }
+
+    const partialDir = await makeTempDir("tesroid-status-ac15-partial-", tempDirs);
+    const partialContainer = createAppContainer(
+      {
+        ...makeRelayEnv(partialDir, "webrtc", relay.wsUrl, relayToken),
+        webrtcTurnApiUrl: turnApiUrl,
+        webrtcTurnApiToken: null,
+      },
+      { clock: new FakeClock(), browser: makeFakeBrowser(), encoder: makeFakeEncoder() },
+    );
+    await partialContainer.coordinator.initialize();
+    const partialApp = createHttpServer(partialContainer);
+    try {
+      const res = await partialApp.inject({
+        method: "GET",
+        url: "/api/status",
+        remoteAddress: "127.0.0.1",
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<SystemStatusResponse>().webrtcTurnConfigured).toBe(false);
+    } finally {
+      await partialApp.close();
+      await partialContainer.dispose();
     }
   });
 });
@@ -352,6 +433,7 @@ describe("仕様 08 AC-16 webrtc_ice_lifecycle 構造化ログの候補件数・
       expect(serialized).not.toContain("webrtc-1");
     } finally {
       await app.close();
+      await container.dispose();
     }
   });
 });

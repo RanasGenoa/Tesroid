@@ -18,14 +18,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_ICE_SERVERS_JSON = '[{"urls":"stun:stun.l.google.com:19302"}]';
 export const DEFAULT_TURN_TTL_SECONDS = 3600;
+export const MIN_RELAY_TOKEN_LENGTH = 16;
 export const CLOUDFLARE_TURN_API_URL_PLACEHOLDER =
   "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers";
 export const TURN_API_TOKEN_PLACEHOLDER = "<TURN API Token>";
 const ANSI_ESCAPE_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
+const DISALLOWED_CONTROL_OR_SPACE = new RegExp(`[\\s\\x00-\\x1f\\x7f]`);
 
 export function stripAnsi(text) {
   return String(text ?? "").replace(ANSI_ESCAPE_PATTERN, "");
@@ -178,12 +181,30 @@ export function buildSignalingUrl(workerHttpUrl) {
   return `${wsProtocol}//${parsed.host}/_relay/connect`;
 }
 
+export function validateRelayToken(rawInput) {
+  const trimmed = String(rawInput ?? "").trim();
+  if (trimmed.length < MIN_RELAY_TOKEN_LENGTH || DISALLOWED_CONTROL_OR_SPACE.test(trimmed)) {
+    throw new Error(
+      `Invalid WEBRTC_RELAY_TOKEN (minimum ${MIN_RELAY_TOKEN_LENGTH} characters, no whitespace or control characters).`,
+    );
+  }
+  return trimmed;
+}
+
+export function validateTurnApiToken(rawInput) {
+  const trimmed = String(rawInput ?? "").trim();
+  if (!trimmed || DISALLOWED_CONTROL_OR_SPACE.test(trimmed)) {
+    throw new Error("TURN API Token must be non-empty without whitespace or control characters.");
+  }
+  return trimmed;
+}
+
 export function resolveTurnApiUrlInput(rawInput) {
   const trimmed = stripAnsi(rawInput).trim();
   if (!trimmed) {
     return null;
   }
-  if (/[\s\x00-\x1f]/.test(trimmed)) {
+  if (DISALLOWED_CONTROL_OR_SPACE.test(trimmed)) {
     throw new Error("TURN Key ID / URL must not contain whitespace or control characters.");
   }
   if (trimmed.includes("://")) {
@@ -204,6 +225,40 @@ export function resolveTurnApiUrlInput(rawInput) {
   return `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(trimmed)}/credentials/generate-ice-servers`;
 }
 
+export function escapeEnvValue(rawValue) {
+  const value = String(rawValue ?? "");
+  if (/[\r\n]/.test(value)) {
+    throw new Error("Environment values must not contain newlines.");
+  }
+  if (!value) {
+    return "";
+  }
+  if (!value.includes("$") && !/^['"]/.test(value)) {
+    return value;
+  }
+  if (!value.includes("'")) {
+    return `'${value}'`;
+  }
+  return `"${value.replace(/\\/g, () => "\\\\").replace(/"/g, () => '\\"').replace(/\$/g, () => "\\$")}"`;
+}
+
+export function escapeComposeDoubleQuoted(rawValue) {
+  return String(rawValue ?? "")
+    .replace(/\\/g, () => "\\\\")
+    .replace(/"/g, () => '\\"')
+    .replace(/\r/g, () => "\\r")
+    .replace(/\n/g, () => "\\n")
+    .replace(/\$/g, () => "$$");
+}
+
+export function escapeComposeSingleQuoted(rawValue) {
+  const value = String(rawValue ?? "");
+  if (/[\r\n]/.test(value)) {
+    throw new Error("Compose YAML single-quoted values must not contain newlines.");
+  }
+  return value.replace(/'/g, () => "''").replace(/\$/g, () => "$$");
+}
+
 export function formatEnvSnippet({
   signalingUrl,
   relayToken,
@@ -215,15 +270,15 @@ export function formatEnvSnippet({
 }) {
   const lines = [
     "TRANSPORT_MODE=webrtc",
-    `WEBRTC_SIGNALING_URL=${signalingUrl}`,
-    `WEBRTC_RELAY_TOKEN=${relayToken}`,
-    `WEBRTC_ICE_SERVERS=${iceServersJson}`,
+    `WEBRTC_SIGNALING_URL=${escapeEnvValue(signalingUrl)}`,
+    `WEBRTC_RELAY_TOKEN=${escapeEnvValue(relayToken)}`,
+    `WEBRTC_ICE_SERVERS=${escapeEnvValue(iceServersJson)}`,
   ];
   if (includeTurn || turnApiUrl || turnApiToken) {
     lines.push(
-      `WEBRTC_TURN_API_URL=${turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER}`,
-      `WEBRTC_TURN_API_TOKEN=${turnApiToken || TURN_API_TOKEN_PLACEHOLDER}`,
-      `WEBRTC_TURN_TTL_SECONDS=${turnTtlSeconds}`,
+      `WEBRTC_TURN_API_URL=${escapeEnvValue(turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER)}`,
+      `WEBRTC_TURN_API_TOKEN=${escapeEnvValue(turnApiToken || TURN_API_TOKEN_PLACEHOLDER)}`,
+      `WEBRTC_TURN_TTL_SECONDS=${escapeEnvValue(turnTtlSeconds)}`,
     );
   }
   return lines.join("\n");
@@ -241,15 +296,15 @@ export function formatComposeYamlSnippet({
   const lines = [
     "environment:",
     '  TRANSPORT_MODE: "webrtc"',
-    `  WEBRTC_SIGNALING_URL: "${signalingUrl}"`,
-    `  WEBRTC_RELAY_TOKEN: "${relayToken}"`,
-    `  WEBRTC_ICE_SERVERS: '${iceServersJson}'`,
+    `  WEBRTC_SIGNALING_URL: "${escapeComposeDoubleQuoted(signalingUrl)}"`,
+    `  WEBRTC_RELAY_TOKEN: "${escapeComposeDoubleQuoted(relayToken)}"`,
+    `  WEBRTC_ICE_SERVERS: '${escapeComposeSingleQuoted(iceServersJson)}'`,
   ];
   if (includeTurn || turnApiUrl || turnApiToken) {
     lines.push(
-      `  WEBRTC_TURN_API_URL: "${turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER}"`,
-      `  WEBRTC_TURN_API_TOKEN: "${turnApiToken || TURN_API_TOKEN_PLACEHOLDER}"`,
-      `  WEBRTC_TURN_TTL_SECONDS: "${turnTtlSeconds}"`,
+      `  WEBRTC_TURN_API_URL: "${escapeComposeDoubleQuoted(turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER)}"`,
+      `  WEBRTC_TURN_API_TOKEN: "${escapeComposeDoubleQuoted(turnApiToken || TURN_API_TOKEN_PLACEHOLDER)}"`,
+      `  WEBRTC_TURN_TTL_SECONDS: "${escapeComposeDoubleQuoted(turnTtlSeconds)}"`,
     );
   }
   return lines.join("\n");
@@ -281,6 +336,7 @@ function runCommand(command, args, { cwd, stdinText = null, silent = false, env 
     }
 
     if (stdinText !== null && child.stdin) {
+      child.stdin.on("error", () => {});
       child.stdin.write(stdinText);
       child.stdin.end();
     }
@@ -337,6 +393,7 @@ async function main() {
   const wranglerTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tesroid-wrangler-"));
   const wranglerOutputFile = path.join(wranglerTmpDir, "output.json");
   let detectedWorkerUrl = null;
+  let deployExitCode = 0;
   try {
     const deploy = await runCommand("npx", ["--yes", "wrangler", "deploy"], {
       cwd: scriptDir,
@@ -344,9 +401,8 @@ async function main() {
     });
     if (deploy.code !== 0) {
       console.error("\nエラー: Worker のデプロイに失敗しました。上記のログを確認してください。");
-      process.exit(deploy.code);
-    }
-    if (fs.existsSync(wranglerOutputFile)) {
+      deployExitCode = deploy.code;
+    } else if (fs.existsSync(wranglerOutputFile)) {
       detectedWorkerUrl = extractWorkerUrlFromWranglerOutput(
         fs.readFileSync(wranglerOutputFile, "utf8"),
       );
@@ -354,8 +410,33 @@ async function main() {
   } finally {
     fs.rmSync(wranglerTmpDir, { recursive: true, force: true });
   }
+  if (deployExitCode !== 0) {
+    process.exit(deployExitCode);
+  }
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let muteOutput = false;
+  const isTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const rlOutput = new Writable({
+    write(chunk, encoding, callback) {
+      if (!muteOutput) {
+        process.stdout.write(chunk, encoding);
+      }
+      callback();
+    },
+  });
+  const rl = readline.createInterface({ input: process.stdin, output: rlOutput, terminal: isTty });
+  const askSecret = async (prompt) => {
+    process.stdout.write(prompt);
+    muteOutput = isTty;
+    try {
+      return await rl.question("");
+    } finally {
+      muteOutput = false;
+      if (isTty) {
+        process.stdout.write("\n");
+      }
+    }
+  };
   try {
     let workerUrl = detectedWorkerUrl;
     if (workerUrl) {
@@ -383,10 +464,13 @@ async function main() {
 
     let relayToken;
     if (/^n(o)?$/i.test(reuseAnswer)) {
-      relayToken = (await rl.question("再利用する WEBRTC_RELAY_TOKEN を貼り付けてください: ")).trim();
-      if (!relayToken) {
-        console.error("エラー: トークンが空のため中止しました。");
-        process.exit(1);
+      const rawRelayToken = await askSecret("再利用する WEBRTC_RELAY_TOKEN を貼り付けてください: ");
+      try {
+        relayToken = validateRelayToken(rawRelayToken);
+      } catch (err) {
+        console.error(`エラー: ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 1;
+        return;
       }
     } else {
       relayToken = generateRelayToken();
@@ -399,7 +483,8 @@ async function main() {
     });
     if (secret.code !== 0) {
       console.error("\nエラー: WEBRTC_RELAY_TOKEN の登録に失敗しました。");
-      process.exit(secret.code);
+      process.exitCode = secret.code;
+      return;
     }
 
     console.log("\n[5/5] Cloudflare Realtime TURN を設定します（テスラ車載ブラウザ接続に必須）...");
@@ -425,12 +510,12 @@ async function main() {
     }
     if (turnApiUrl) {
       while (!turnApiToken) {
-        const enteredToken = (await rl.question("TURN API Token を貼り付けてください: ")).trim();
-        if (!enteredToken || /[\s\x00-\x1f]/.test(enteredToken)) {
+        const enteredToken = await askSecret("TURN API Token を貼り付けてください: ");
+        try {
+          turnApiToken = validateTurnApiToken(enteredToken);
+        } catch {
           console.error("空白や改行を含まない有効な TURN API Token を入力してください。");
-          continue;
         }
-        turnApiToken = enteredToken;
       }
     }
 
