@@ -1,11 +1,15 @@
 ---
-title: "方式 3: WebRTC + Cloudflare Workers（推奨）"
-description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で始められる BYO Cloudflare Workers + WebRTC P2P リレーの仕組みと完全導入手順です。
+title: "方式 3: WebRTC + Cloudflare Workers + TURN（推奨）"
+description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で確実にテスラ車載ブラウザへ接続できる BYO Cloudflare Workers + WebRTC + TURN リレーの仕組みと導入手順です。
 ---
 
-# 方式 3: WebRTC + Cloudflare Workers（推奨）
+# 方式 3: WebRTC + Cloudflare Workers + TURN（推奨）
 
-自宅ルーターの **ポート開放なし**・**自宅グローバル IP 非公開**・**VPS 契約なし**・**Workers Free プラン無料枠** で安全に外部接続できる方式です（[クイックスタート](/quickstart) の標準構成）。
+自宅ルーターの **ポート開放なし**・**自宅グローバル IP 非公開**・**VPS 契約なし** で確実に外部接続できる方式です（[クイックスタート](/quickstart) の標準構成）。
+
+::: warning テスラ車載ブラウザでは TURN リレー設定が必須です
+テスラ車載ブラウザは固定回線 Wi-Fi・スマホテザリング・プレミアムコネクティビティを問わず、車載 OS 側の制約により P2P 直結できないケースが確認されています。本方式では最初から **Cloudflare Realtime TURN（月 1,000 GB 無料）**（または自前 `coturn`）を組み込み、**デバイス認証を ON（必須）** にして運用します。
+:::
 
 ## 仕組みと安全性
 
@@ -16,9 +20,9 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
 
 ## 全体フロー（PC 作業とサーバー / NAS 作業の分離）
 
-1. **手元の PC（Windows / macOS / Linux）**: Node.js で `deploy/relay-worker` を Cloudflare へデプロイし、URL と共有トークン（`WEBRTC_RELAY_TOKEN`）を控える。
-2. **自宅サーバー / NAS**: 控えた 4 つの環境変数を設定して Tesroid を起動する。
-3. **ブラウザ**: Worker の `https://...` URL を開いて初期 PIN 設定と **デバイス認証 ON** を完了する。
+1. **手元の PC（Windows / macOS / Linux）**: Node.js で `deploy/relay-worker` を Cloudflare へデプロイして URL・`WEBRTC_RELAY_TOKEN` を控え、あわせて [方式 4: Cloudflare Realtime TURN](/network/turn-relay) で **TURN Key ID と API Token** を作成する。
+2. **自宅サーバー / NAS**: 控えた 7 つの環境変数を設定して Tesroid を起動する。
+3. **ブラウザ**: Worker の `https://...` URL を開いて初期 PIN 設定と **デバイス認証 ON（必須）** を完了する。
 
 ## 手順 1: 手元の PC で Worker をデプロイする
 
@@ -79,13 +83,16 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 
 ## 手順 2: Tesroid サーバー / NAS 側の環境変数
 
-以下の 4 変数を `.env` または NAS の Docker GUI 環境変数欄へ設定してコンテナを起動します。
+以下の 7 変数を `.env` または NAS の Docker GUI 環境変数欄へ設定してコンテナを起動します（TURN Key の作成手順と料金・安全ガード詳細は [方式 4: TURN リレー設定詳細](/network/turn-relay)）。
 
 ```dotenv
 TRANSPORT_MODE=webrtc
 WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
 WEBRTC_RELAY_TOKEN=<生成した 64 文字のトークン>
 WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+WEBRTC_TURN_API_TOKEN=<TURN API Token>
+WEBRTC_TURN_TTL_SECONDS=3600
 ```
 
 ::: tip LAN 内から WebSocket でも直結したい場合
@@ -97,12 +104,12 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 - 仮想スイッチ等で NAT が二重になり P2P 成立率が低い NAS では、`network_mode: host` に切り替えると改善する場合があります（`ports:` を外し、`PORT` 環境変数がホストポートになります）。
 :::
 
-## 手順 3: 初回 PIN 設定とデバイス認証 ON
+## 手順 3: 初回 PIN 設定とデバイス認証 ON（必須）
 
 1. 手元の PC / スマホで `https://<worker>.<subdomain>.workers.dev` を開き、初期 PIN（4〜8 桁）を設定します（この時点では WebRTC 接続なしで完了できます）。
-2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON** にし、管理用スマホで招待 QR を登録します（詳細は [デバイス認証ガイド](/usage/device-auth)）。
-3. テスラ車載ブラウザで同じ URL を開き、接続後に設定 ➔ **「品質統計」** タブで **`WebRTCリレー (P2P)`** と表示されれば完了です。
+2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON（必須）** にし、管理用スマホで招待 QR を登録します（OFF のままでは安全ガードにより TURN API が呼ばれません。詳細は [デバイス認証ガイド](/usage/device-auth)）。
+3. テスラ車載ブラウザで同じ URL を開き、接続後に設定 ➔ **「品質統計」** タブで **`WebRTCリレー (TURN)`** と表示されれば完了です（PC / スマホ等では `WebRTCリレー (P2P)` になる場合もあります）。
 
-## P2P が繋がらない場合（次のステップ）
+## 従量課金リスクをゼロにしたい場合（代替構成）
 
-車載プレコネ回線と自宅回線の組み合わせ（Symmetric NAT 等）で「接続中」から進まない場合は、[方式 4: TURN リレー追加](/network/turn-relay) に進んで TURN サーバーを追加してください。
+Cloudflare Realtime TURN（月 1,000 GB 無料・自動停止非対応）を使わずに定額運用したい場合は、[方式 4 の自前 `coturn`](/network/turn-relay#選択肢-b-自前-coturn-を-vps-等に構築する場合定額運用)・[方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws)・[VPS 中継](/network/vps) を利用してください。

@@ -9,14 +9,14 @@ description: TrueNAS SCALE、UGREEN NASync、QNAP Container Station、Synology C
 
 ## 全 NAS 共通の 4 つの重要ポイント
 
-1. **Cloudflare Worker のデプロイは手元の PC で行う**: NAS の Docker GUI では `npx wrangler` を動かしにくいため、[方式 3（WebRTC + Cloudflare Workers）](/network/cloudflare-webrtc) を使う場合は手元の PC（Windows / macOS / Linux）で Worker をデプロイし、控えた 4〜7 個の環境変数だけを NAS へ貼り付けます。
+1. **Cloudflare Worker のデプロイと TURN Key 作成は手元の PC で行う**: NAS の Docker GUI では `npx wrangler` を動かしにくいため、[方式 3（WebRTC + Cloudflare Workers + TURN）](/network/cloudflare-webrtc) を使う場合は手元の PC（Windows / macOS / Linux）で Worker をデプロイし、さらに Cloudflare ダッシュボードで TURN Key を作成して、控えた 7 つの環境変数を NAS へ貼り付けます（テスラ車載ブラウザでは TURN 必須・デバイス認証 ON 必須）。
 2. **`shm_size: "1g"` を必ず設定する**: Docker の既定（64 MB）のままだと Chrome のタブが頻繁にクラッシュします（メモリ 8 GB 以上の NAS では `"2g"` へ増やしても問題ありません）。
 3. **`WEBRTC_ICE_SERVERS` のクォートに注意**:
    - **GUI の Key / Value フォーム**: 外側の `'...'` を付けず `[{"urls":"stun:stun.l.google.com:19302"}]` をそのまま入力。
    - **Compose YAML に直書き**: YAML 構文エラー防止のためシングルクォートで囲む（`'[{"urls":"stun:stun.l.google.com:19302"}]'`）。
 4. **Intel iGPU（VAAPI）のパススルー**: `/dev/dri:/dev/dri` をデバイス追加します（ドライバ `iHD` / `i965` は自動判定）。GPU なし NAS やエラー時は `devices:` を外すと自動で `libx264` にフォールバックします。
 
-## 最小 Docker Compose YAML（方式 3: Cloudflare Workers + WebRTC 例）
+## 最小 Docker Compose YAML（方式 3: Cloudflare Workers + WebRTC + TURN 例）
 
 Portainer / UGREEN Docker / QNAP Container Station / TrueNAS SCALE（Install via YAML）/ Synology Container Manager の Compose 画面にそのまま貼り付けられます。
 
@@ -39,10 +39,9 @@ services:
       WEBRTC_SIGNALING_URL: "wss://<worker>.<subdomain>.workers.dev/_relay/connect"
       WEBRTC_RELAY_TOKEN: "<生成した 64 文字のトークン>"
       WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
-      # --- P2P 不可時（方式 4: Cloudflare Realtime TURN）を使う場合のみ追記 ---
-      # WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
-      # WEBRTC_TURN_API_TOKEN: "<TURN API Token>"
-      # WEBRTC_TURN_TTL_SECONDS: "3600"
+      WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
+      WEBRTC_TURN_API_TOKEN: "<TURN API Token>"
+      WEBRTC_TURN_TTL_SECONDS: "3600"
     volumes:
       - tesroid-data:/data
 

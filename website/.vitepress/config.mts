@@ -62,8 +62,8 @@ export default defineConfig({
         text: "ネットワーク・外部公開（4 方式）",
         items: [
           { text: "4 つのネットワーク方式の選び方", link: "/network/" },
-          { text: "方式 3: WebRTC + Cloudflare Workers（推奨）", link: "/network/cloudflare-webrtc" },
-          { text: "方式 4: TURN リレー追加（P2P 不可時）", link: "/network/turn-relay" },
+          { text: "方式 3: WebRTC + Cloudflare Workers + TURN（推奨）", link: "/network/cloudflare-webrtc" },
+          { text: "方式 4: TURN リレー詳細（車載必須・自前 coturn）", link: "/network/turn-relay" },
           { text: "方式 1: WebSocket + 自宅ポート開放", link: "/network/selfhost-ws" },
           { text: "方式 2: WebRTC + 自宅ポート開放", link: "/network/selfhost-webrtc" },
           { text: "応用: VPS 中継 / VPS 直接ホスト", link: "/network/vps" },

@@ -10,7 +10,7 @@ description: 自宅ポート開放（Caddy/Nginx）で HTTPS 公開しつつ、�
 ## 方式 1（WebSocket）との違い
 
 - **メリット**: 携帯回線などパケットロスが起きやすい環境で、TCP ベースの WebSocket よりヘッドオブラインブロッキングの影響を受けにくいケースがあります。また `TRANSPORT_MODE=both` にしておけば、URL 末尾に `?transport=webrtc` を付けて WebSocket と WebRTC をいつでも比較できます。
-- **注意点**: HTTPS 入口は自宅リバースプロキシ（ポート 443）を使いますが、WebRTC のメディア経路は STUN（および必要時 TURN）経由の UDP 通信になります。車載回線との相性で P2P が通らない場合は、[方式 4（TURN リレー追加）](/network/turn-relay) または [方式 1（WebSocket）](/network/selfhost-ws) を利用してください。
+- **注意点**: HTTPS 入口は自宅リバースプロキシ（ポート 443）を使いますが、WebRTC のメディア経路は STUN / TURN 経由の UDP 通信になります。テスラ車載ブラウザでは固定回線 Wi-Fi を含め P2P 直結が通らないケースがあるため、車載利用時は **[方式 4（TURN リレー）](/network/turn-relay)** の併用が必須です。TURN なしの完全セルフホストをご希望の場合は **[方式 1（WebSocket）](/network/selfhost-ws)** を利用してください。
 
 ## 設定手順
 
@@ -26,8 +26,8 @@ TRUST_PROXY=loopback
 ```
 
 3. ブラウザで公開 URL を開いて接続します（`TRANSPORT_MODE=both` の場合は、URL 末尾に `?transport=webrtc` を付けて WebRTC 接続を指定します）。
-4. 映像表示後、設定 ➔ **「品質統計」** タブで **`WebRTC直結 (P2P)`** と表示されれば成功です。
+4. 映像表示後、設定 ➔ **「品質統計」** タブで接続状況を確認します（テスラ車載ブラウザでは TURN 併用時 **`WebRTC直結 (TURN)`**、PC 等 P2P 可能な環境では **`WebRTC直結 (P2P)`** と表示されます）。
 
-::: tip プレコネ回線で繋がらない場合
-自宅 Wi-Fi では `WebRTC直結 (P2P)` で繋がるのに車載プレコネ回線で繋がらない場合は、① `TRANSPORT_MODE=ws`（方式 1）に戻すか、② [方式 4（TURN リレー追加）](/network/turn-relay) を追加してください。
+::: tip テスラ車載ブラウザで繋がらない場合
+テスラ車載ブラウザは固定回線 Wi-Fi を含め P2P が通らない場合があるため、① **[方式 4（TURN リレー）](/network/turn-relay)** を設定する、または ② TURN 不要な **`TRANSPORT_MODE=ws`（[方式 1](/network/selfhost-ws)）** を利用してください。
 :::

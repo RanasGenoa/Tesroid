@@ -2,10 +2,10 @@
 
 自宅ルーターの **ポート開放なし**・**自宅グローバル IP 非公開**・**VPS 契約なし** で、自宅の NAS（TrueNAS SCALE / UGREEN / QNAP / Synology 等）や PC 上の Tesroid へテスラ車載ブラウザから安全に接続するための手順書です。
 
-> [!TIP]
-> **まずは無料で試せる「2 段階導入」をおすすめします**
-> 1. **第 1 段階（完全無料・クレカ不要）**: Cloudflare Workers（Free プラン）＋ 公開 STUN のみで構築して接続テスト。自宅回線が通常の光回線であれば、これだけで P2P 直結できるケースが多くあります。
-> 2. **第 2 段階（必要な人だけ追加）**: テスラ車載回線（プレミアムコネクティビティ）と自宅回線の相性（Symmetric NAT 等）で P2P が通らない場合のみ、**Cloudflare Realtime (Calls) TURN**（月 1,000 GB 無料）を追加します。
+> [!WARNING]
+> **テスラ車載ブラウザでは TURN リレー設定が必須です**
+> 実車検証の結果、テスラ車載ブラウザは **固定回線 Wi-Fi・スマホテザリング・プレミアムコネクティビティのいずれでも車載 OS 側のネットワーク制約により P2P 直結できないケースがある** ことが確認されています。
+> そのため本ガイドでは、最初から **Cloudflare Workers（Free プラン）＋ Cloudflare Realtime (Calls) TURN（月 1,000 GB 無料・クレカ登録必要・自動停止非対応）＋ デバイス認証 ON（必須）** を標準構成として案内します（PC / スマホ等の P2P が通る端末は自動で P2P を利用します）。クレカ登録や従量超過リスクを構造的にゼロにしたい場合は、自前 `coturn`・方式 1（WebSocket + 自宅ポート開放）・VPS 中継を選択してください。
 
 ---
 
@@ -18,9 +18,9 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
 │  ① 手元の PC（Windows / macOS / Linux）での作業（初回のみ）│
 │   1. Node.js 準備 & deploy/relay-worker を取得            │
 │   2. setup.mjs（または手動 wrangler）で Worker をデプロイ │
-│   3. （任意・第2段階）Cloudflare TURN Key を作成          │
+│   3. Cloudflare Realtime TURN Key を作成（車載接続に必須） │
 └───────────────────────────┬──────────────────────────────┘
-                            │ 控えた 3〜5 個の値をコピペ
+                            │ 控えた 7 個の値をコピペ
                             ▼
 ┌──────────────────────────────────────────────────────────┐
 │  ② NAS（Docker GUI / .env）での作業                       │
@@ -28,7 +28,7 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
 │   ・WEBRTC_SIGNALING_URL=wss://.../_relay/connect        │
 │   ・WEBRTC_RELAY_TOKEN=<生成したトークン>                 │
 │   ・WEBRTC_ICE_SERVERS=[{"urls":"stun:..."}]             │
-│   ・（任意）WEBRTC_TURN_API_URL / TOKEN / TTL            │
+│   ・WEBRTC_TURN_API_URL / TOKEN / TTL（標準必須）         │
 └───────────────────────────┬──────────────────────────────┘
                             │ コンテナ起動 → ブラウザで開く
                             ▼
@@ -53,7 +53,7 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
 ## Step 1: 事前準備（手元の PC 側）
 
 ### 1-1. Cloudflare アカウントと Node.js の準備
-1. [Cloudflare](https://dash.cloudflare.com/) の無料アカウントを作成しておきます（第 1 段階の Workers Free プランのみであればクレジットカード登録は不要です）。
+1. [Cloudflare](https://dash.cloudflare.com/) のアカウントを作成しておきます（Cloudflare Realtime TURN を利用するため **支払い方法の登録が必要** です）。
 2. 手元の PC（Windows / macOS / Linux）に **Node.js 22 LTS 以上**（最低 18+、`npx` が使える状態）をインストールします。
    - 公式サイト（[nodejs.org](https://nodejs.org/)）から LTS 版インストーラーを入れて、ターミナル（Windows は PowerShell、macOS はターミナル）で次を確認します：
      ```bash
@@ -155,13 +155,16 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 
 ここから NAS 側の作業です。Tesroid コンテナの環境変数（Docker GUI の環境変数設定欄、または `.env`）へ、以下の **4 つ** を追加してコンテナを起動（または再作成）します。
 
-### 3-1. 第 1 段階（無料・STUN のみ）の必須 4 変数
+### 3-1. 標準必須の 7 変数（Step 5 で作成する TURN Key を含む）
 
 ```dotenv
 TRANSPORT_MODE=webrtc
 WEBRTC_SIGNALING_URL=wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect
 WEBRTC_RELAY_TOKEN=<Step 2 で控えた 64 文字のトークン>
 WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+WEBRTC_TURN_API_TOKEN=<Step 5 で控えた API Token>
+WEBRTC_TURN_TTL_SECONDS=3600
 ```
 
 > [!TIP]
@@ -207,15 +210,14 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    - 車載ブラウザで `https://<your-worker>.<your-subdomain>.workers.dev` を開きます。
    - デバイス認証 ON 時は、車載画面に 6 桁の確認コードが表示されるので、管理用スマホ（`/pair/admin/`）で承認すれば接続開始します（未承認の第三者には Answer SDP＝自宅 IP 候補を一切返さず `401` で即時遮断されます）。
 
-> [!TIP]
-> この時点でテスラ車載ブラウザ（プレミアムコネクティビティ回線）から問題なく映像が流れれば、**第 1 段階（完全無料・STUN のみ）で導入完了** です！ Step 6 の接続確認だけ実施してください。
-> もし「接続中」から進まない・プレコネ回線だと繋がらない場合のみ、次の **Step 5（TURN 追加）** へ進んでください。
+> [!IMPORTANT]
+> テスラ車載ブラウザは固定回線 Wi-Fi を含め P2P が通らないケースがあるため、**Step 5（TURN 設定）とデバイス認証 ON は必須** です。設定後に映像が流れれば導入完了です。
 
 ---
 
-## Step 5（任意・Symmetric NAT 対策）: Cloudflare Realtime (Calls) TURN の追加
+## Step 5（テスラ車載接続に必須）: Cloudflare Realtime (Calls) TURN の設定
 
-テスラ車載の携帯キャリア回線（CGNAT / Symmetric NAT）と自宅回線（CGNAT / IPoE MAP-E 等）の組み合わせでは、STUN だけの P2P 穴あけが失敗する場合があります。このとき **TURN サーバー** を追加すると、P2P が通らない回線だけ自動で暗号化中継へフォールバックできます。
+テスラ車載ブラウザは **固定回線 Wi-Fi・テザリング・プレミアムコネクティビティを問わず** 車載 OS 側の制約により P2P 穴あけが失敗するケースが確認されています。そのため **TURN サーバーの設定を必須** としています。
 
 ### 5-1. 料金体系と安全ガード（必ず事前にお読みください）
 
@@ -229,8 +231,8 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 > - Cloudflare Realtime TURN には上限で自動停止する機能がないため、第三者に TURN 資格情報を悪用されると従量課金が発生するリスクがあります。
 > - そのため Tesroid は **デバイス認証（`deviceGate`）が ON かつ承認済み端末からのリクエスト時のみ** TURN API を呼び出して資格情報を返す安全設計になっています（デバイス認証が OFF のままだと、環境変数を設定しても TURN API は呼ばれず STUN のみにフォールバックします）。
 > - **従量課金リスクを構造的にゼロにしたい場合**:
->   - まず STUN のみで運用する、または
->   - 定額の安価な VPS で自前の `coturn` を立てる（あるいは [VPS リバースプロキシ中継](NETWORK.md#vps-中継-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) を使う）構成を選択してください。
+>   - 定額の安価な VPS で自前の `coturn` を立てる、または
+>   - [VPS リバースプロキシ中継](NETWORK.md#vps-中継-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) / 方式 1（WebSocket + 自宅ポート開放）を選択してください。
 
 ### 5-2. Cloudflare ダッシュボードでの TURN Key 作成手順
 1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) にログインし、左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回は支払い方法の登録が求められます）。
@@ -260,8 +262,8 @@ WEBRTC_TURN_TTL_SECONDS=3600
 
 | 接続状況の表示 | 意味 | TURN 無料枠の消費 |
 | :--- | :--- | :---: |
-| **`WebRTCリレー (P2P)`** | 入口（認証・シグナリング）は Worker、映像・音声は自宅と **P2P 直結**（最も理想的な状態） | **消費なし（0 GB）** |
-| **`WebRTCリレー (TURN)`** | 入口は Worker、映像・音声も **TURN 経由**（Symmetric NAT 回避が正常動作中） | **消費あり**（月 1,000 GB 枠） |
+| **`WebRTCリレー (P2P)`** | 入口（認証・シグナリング）は Worker、映像・音声は自宅と **P2P 直結**（主に PC / スマホ等で成立） | **消費なし（0 GB）** |
+| **`WebRTCリレー (TURN)`** | 入口は Worker、映像・音声は **TURN 中継**（テスラ車載ブラウザの標準経路） | **消費あり**（月 1,000 GB 枠） |
 | **`WebRTC直結 (P2P)`** | Worker を通さず直接アクセス＋映像は P2P 直結（`TRANSPORT_MODE=both` 時の LAN/直結など） | **消費なし** |
 | **`WebRTC直結 (TURN)`** | Worker を通さず直接アクセス＋映像は TURN 経由 | **消費あり** |
 | **`WebSocket直結`** | 従来の WebSocket 接続 | 対象外 |
@@ -285,7 +287,7 @@ https://<your-worker>.<your-subdomain>.workers.dev/?ice=relay
 | **`503` (`WEBRTC_RELAY_TOKEN is not configured`)** | Worker 側に `WEBRTC_RELAY_TOKEN` シークレットが未登録 | 手元の PC で `npx wrangler secret put WEBRTC_RELAY_TOKEN` を実行する（Step 2-3） |
 | **`503` (`HOME_OFFLINE`)** | 自宅 Tesroid コンテナが停止中、または外向き WSS が張れていない | NAS の Tesroid ログを確認し、`TRANSPORT_MODE=webrtc`（または `both`）、`WEBRTC_SIGNALING_URL`（`wss://.../_relay/connect`）、`WEBRTC_RELAY_TOKEN` の一致を確認 |
 | **`401 DEVICE_UNAPPROVED`** | デバイス認証が ON で、アクセスした端末が未承認 | 管理用スマホの `/pair/admin/` から車載画面に表示された 6 桁コードを承認する。管理スマホを紛失した場合は [docs/DEPLOYMENT.md](DEPLOYMENT.md#1-2-デバイス認証の運用前提管理用スマホ紛失時の緊急復旧) の `device-auth.json` 削除復旧を実施 |
-| **PIN 入力後に「接続中」から進まない / 15 秒で切れる** | ① `WEBRTC_ICE_SERVERS` が空・JSON 構文エラー<br>② 両側 Symmetric NAT や UDP ブロックで P2P 失敗 | ① NAS GUI で JSON の外側に余計なクォートが付いていないか確認（Step 3-2）<br>② 自宅 Wi-Fi で繋がりプレコネ回線だけ失敗する場合は Step 5 の TURN を追加して `?ice=relay` で確認 |
+| **PIN 入力後に「接続中」から進まない / 15 秒で切れる** | ① **TURN 未設定またはデバイス認証 OFF**（テスラ車載は回線を問わず TURN 必須）<br>② `WEBRTC_ICE_SERVERS` が空・JSON 構文エラー | ① Step 5 の TURN を設定し、設定 ➔ 一般・配信 で **デバイス認証を ON** にする<br>② NAS GUI で JSON の外側に余計なクォートが付いていないか確認（Step 3-2） |
 | **TURN を設定したのに `WebRTCリレー (TURN)` にならない（`?ice=relay` で失敗）** | ① デバイス認証が OFF のまま<br>② `WEBRTC_TURN_API_URL` の `<TURN_KEY_ID>` やトークン誤り | ① 設定 ➔ 一般・配信 で **デバイス認証を ON** にして承認済み端末で接続する（OFF 時は安全のため TURN API が呼ばれない）<br>② URL が `https://` 始まりか、Key ID と API Token に余計な空白・改行がないか確認 |
 
 ---

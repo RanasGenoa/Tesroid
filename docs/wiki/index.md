@@ -18,11 +18,11 @@ hero:
       link: /usage/
 features:
   - title: 迷わない 1 本道クイックスタート
-    details: Linux / NAS（Docker GUI）/ Windows の 3 環境別に、ポート開放不要・無料枠で始められる「方式 3（WebRTC + Cloudflare Workers）」の手順をまとめています。
+    details: Linux / NAS（Docker GUI）/ Windows の 3 環境別に、ポート開放不要で確実に車載接続できる「方式 3（WebRTC + Cloudflare Workers + TURN）」の手順をまとめています。
     link: /quickstart
     linkText: クイックスタートを見る
   - title: 4 つのネットワーク方式を体系化
-    details: 自宅ポート開放（WebSocket / WebRTC）、ポート開放ゼロ（Cloudflare Workers）、P2P 不可時の TURN リレー追加、さらに VPS 中継まで用途別に選べます。
+    details: 自宅ポート開放（WebSocket / WebRTC）、ポート開放ゼロ（Cloudflare Workers + TURN）、自前 coturn / TURN リレー設定詳細、さらに VPS 中継まで用途別に選べます。
     link: /network/
     linkText: ネットワーク方式を比較する
   - title: 車載操作・デバイス認証マニュアル
