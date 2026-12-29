@@ -92,7 +92,10 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 
 お使いのサーバー環境（**Linux / NAS / Windows**）のタブを選んで進めてください。
 
-### A. Linux（Ubuntu / Debian / ミニ PC）
+<EnvTabs>
+<template #linux>
+
+### Linux（Ubuntu / Debian / ミニ PC）
 
 1. GPU 権限を確認します（Intel / AMD GPU の場合。NVIDIA GPU の場合は NVIDIA Container Toolkit を事前導入）。
    ```bash
@@ -123,7 +126,10 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
    curl -s http://127.0.0.1:9001/api/health
    ```
 
-### B. NAS（TrueNAS SCALE / UGREEN / QNAP / Synology）
+</template>
+<template #nas>
+
+### NAS（TrueNAS SCALE / UGREEN / QNAP / Synology）
 
 NAS の Docker GUI（Custom App / Compose / Container Station / Portainer）で新規プロジェクトを作成し、以下を設定します。機種ごとの細かい画面手順は [NAS 別ガイド](/nas/) も参照してください。
 
@@ -155,7 +161,10 @@ NAS の Docker GUI（Custom App / Compose / Container Station / Portainer）で�
    :::
 2. プロジェクトを起動し、ログにリレー接続完了が出ていることを確認します。
 
-### C. Windows 10 / 11（Docker Desktop for Windows）
+</template>
+<template #windows>
+
+### Windows 10 / 11（Docker Desktop for Windows）
 
 ::: info Windows での注意点
 Windows PC はスリープや Windows Update で切断されやすいため、24 時間常時運用には Linux / NAS を推奨します。
@@ -184,6 +193,9 @@ Windows PC はスリープや Windows Update で切断されやすいため、24
    docker compose up -d
    curl.exe -s http://127.0.0.1:9001/api/health
    ```
+
+</template>
+</EnvTabs>
 
 ---
 

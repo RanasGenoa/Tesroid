@@ -81,6 +81,9 @@ function extractSummary(frontmatter, body) {
 
 function normalizeForLlm(body) {
   return body
+    .replace(/^<\/?EnvTabs>\s*$/gm, "")
+    .replace(/^<template\s+#[a-z0-9_-]+>\s*$/gim, "")
+    .replace(/^<\/template>\s*$/gm, "")
     .replace(/^:::\s*code-group\s*$/gm, "")
     .replace(/^:::\s*(tip|info|warning|danger)\s*(.*)$/gm, (_, kind, label) => {
       const tag = label.trim() || kind.toUpperCase();
