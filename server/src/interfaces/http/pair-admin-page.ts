@@ -31,7 +31,7 @@ export function renderAdminPairingHtml(): string {
       </div>
       <ul class="notice-list">
         <li><strong>「ホーム画面に追加（アプリ化）」は非対応</strong>です。OS 仕様で Cookie 領域が標準ブラウザと分離され未登録扱いになるため、必ず標準ブラウザのブックマークから開いてください。</li>
-        <li><strong>固定ドメインの HTTPS URL が必須</strong>です（再起動等で URL が変わる環境では Cookie が引き継がれず非対応）。</li>
+        <li><strong>固定ドメインの HTTPS URL（*.workers.dev や独自ドメイン等）が必須</strong>です（再起動のたびに URL が変わる一時トンネル等では Cookie が引き継がれず非対応）。</li>
         <li>端末識別は <strong>Cookie</strong> で行うため、別ブラウザ・シークレットモード・Cookie 削除・機種変更では未承認扱いになります。</li>
         <li>万一スマホ紛失等で入れなくなった場合は、サーバーの <code>device-auth.json</code> を削除して再起動すると、設定や Chrome ログインを保持したまま解除できます。</li>
       </ul>

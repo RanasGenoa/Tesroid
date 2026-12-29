@@ -12,7 +12,7 @@ description: 自宅ポート開放なし・NAT 相性なし・定額課金で TC
 自宅の NAS / PC（VAAPI / NVENC 等のハードウェアエンコード活用）から、安価な定額 VPS（メモリ 512 MB〜1 GB 程度で十分）へ **外向きトンネル（WireGuard または SSH リモートポートフォワード）** を張り、VPS 側の Caddy / Nginx で HTTPS 終端する構成です。
 
 - **メリット**: 自宅ポート開放不要・自宅 IP 非公開・自宅 GPU の高画質配信をそのまま活用可能・定額 VPS なら帯域従量リスクなし。
-- **Tesroid 側設定**: `TRANSPORT_MODE=ws`、`TRUST_PROXY=true`（VPS からの転送 IP を信頼）。
+- **Tesroid 側設定**: `TRANSPORT_MODE=ws`、`TRUST_PROXY=true`（VPS からの転送 IP を信頼。**ポート `9001` は外部・非信頼ネットワークへ直接公開せず、SSH トンネル / WireGuard 経由のみ許可してください**）。
 - **SSH トンネル例（自宅サーバー側）**:
   ```bash
   ssh -N -R 127.0.0.1:9001:127.0.0.1:9001 <VPS_USER>@<VPS_HOST>

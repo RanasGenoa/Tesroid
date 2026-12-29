@@ -48,7 +48,7 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - `TRUST_PROXY`（既定 `"false"`）: 認証 IP レート制限用の実クライアント IP 解決モード。前後空白トリム・小文字化で `"false"` / `"loopback"` / `"true"` のみ受理し、未設定・空文字・不正値は安全側 `"false"` へフォールバックする。
 - **`TRANSPORT_MODE` / `WEBRTC_*` オプトイン設定（Plan 010）**:
   - `TRANSPORT_MODE`（既定 `"ws"`、`ws | webrtc | both`）: 既定 `"ws"` では外部依存・追加ポートなしで動作する。`webrtc` / `both` 時もサーバー側 WebRTC 実装には Pure TypeScript の `werift` を採用し、ネイティブ C++ アドオンビルドなしで Linux / Windows Docker Desktop / 商用 NAS GUI の単一イメージ互換を維持する。
-  - **`WEBRTC_RELAY_TOKEN`（Phase 3・既定空）**: 外向き外部リレー（`WEBRTC_SIGNALING_URL`）との認証用共有シークレット。前後空白をトリムして空文字の場合は `null` とし、`WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の **双方が非空で揃った場合のみ** 外向きリレー接続を有効化する（片方のみ指定時は fail-closed で接続しない）。トークンは必ず `Authorization: Bearer <WEBRTC_RELAY_TOKEN>` ヘッダーで送信し、URL クエリ文字列・構造化ログ・`GET /api/status`・Chrome 等の子プロセス環境へ一切露出させない。
+  - **`WEBRTC_RELAY_TOKEN`（Phase 3・既定空）**: 外向き外部リレー（`WEBRTC_SIGNALING_URL`）との認証用共有シークレット。前後空白をトリムして空文字の場合は `null` とし、`WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の **双方が非空で揃った場合のみ** 外向きリレー接続を有効化する（片方のみ指定時は fail-closed で接続しない）。トークンは必ず `Authorization: Bearer <WEBRTC_RELAY_TOKEN>` ヘッダーで送信し、URL クエリ文字列・構造化ログ・`GET /api/status`・Chrome/FFmpeg 等の子プロセス環境（`sanitizeChildProcessEnv` / `buildChromeProcessEnv` / `buildEncoderProcessEnv` で `TUNNEL_TOKEN` と共に除去し、`startServer` 起動後に `process.env` からも削除）へ一切露出させない。
   - **`WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS`（時限 TURN 自動発行・既定空）**: 任意の BYO 時限 TURN 発行 API（Cloudflare Realtime TURN 互換: `POST` + `Authorization: Bearer` + `{ ttl }` → `{ iceServers }`）から短命クレデンシャルを取得するオプトイン設定。`WEBRTC_TURN_API_URL` は **`https://` のみ受理** し、非 `https://`・不正 URL・空白は `null` とする。`WEBRTC_TURN_API_TOKEN` は前後空白をトリムし空文字時は `null`、URL クエリ・ログ・`GET /api/status`・子プロセス環境へ一切露出しない。`WEBRTC_TURN_TTL_SECONDS` は整数 `60〜86,400`（既定 `3,600`）へ制限し、範囲外・非数は既定値へフォールバックする。
   - **完全 BYO 原則 & 認証情報非露出**: Tesroid 公式の共有リレー／共有 TURN サーバーは提供しない。`WEBRTC_ICE_SERVERS` に認証情報（`username`/`credential`）が含まれる場合でも認証前公開の `GET /api/status` へ露出せず、同一オリジン Phase 2 運用時はホスト／LAN UDP 疎通（必要に応じ公開 STUN）を利用する。
 
@@ -61,8 +61,8 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
     - `nvidia`（Linux / Windows Docker Desktop WSL2 共通）: `driver: nvidia` + `NVIDIA_VISIBLE_DEVICES=all` / `NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`
   - ローカルソースビルドは `docker build -t ghcr.io/ranasgenoa/tesroid:latest .`（または NAS 向けタグ）として運用手順へ分離する。
 - **ワンショット対話導入スクリプト（`scripts/install.sh` / `scripts/install.ps1`）**:
-  - Linux (`scripts/install.sh`): x86_64 チェック、メモリ 2GB 推奨確認、Docker/Compose 導入確認、NVIDIA NVENC / `/dev/dri` 自動検出とグループ権限設定、トークン形式検証、`.env`（権限 `0600`・`COMPOSE_PROFILES`・`ENCODER_MODE=auto`・`ALLOW_FILE_URL=false`）出力および起動を自動実行する。
-  - Windows (`scripts/install.ps1`): PowerShell から Docker Desktop 稼働確認・`nvidia-smi` による `nvidia` / `cpu` 自動判定、`.env`（BOM なし UTF-8）出力および起動を自動実行する。
+  - Linux (`scripts/install.sh`): x86_64 チェック（ARM64 は `docs/DEPLOYMENT.md` のローカル CPU ビルドへ案内）、メモリ 2GB 推奨確認、Docker/Compose 導入確認、NVIDIA NVENC / `/dev/dri` 自動検出とグループ権限設定、任意 BYO WebRTC リレー設定（`WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` 入力時は `TRANSPORT_MODE=webrtc`＋既定 STUN を設定、スキップまたは非 TTY 時は `TRANSPORT_MODE=ws`）、全 `.env.example` キーを含む `.env`（権限 `0600`・`COMPOSE_PROFILES`・`ENCODER_MODE=auto`・`ALLOW_FILE_URL=false`・`TRUST_PROXY=false`）出力および起動を自動実行する。
+  - Windows (`scripts/install.ps1`): PowerShell から Docker Desktop 稼働確認・`nvidia-smi` による `nvidia` / `cpu` 自動判定、任意 BYO WebRTC リレー設定、全 `.env.example` キーを含む `.env`（BOM なし UTF-8）出力および起動を自動実行する。
 - **ローカル検証プロキシ（`scripts/pc-proxy.mjs`）**: LAN 内別 PC 等から HTTPS 公開前にテストできるよう、`http://127.0.0.1:<ポート>`（WebCodecs セキュアコンテキスト扱い）として HTTP + WebSocket を転送する。
 
 ### 2.6 CI/CD & 品質ガードレール

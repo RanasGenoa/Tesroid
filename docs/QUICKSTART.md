@@ -114,9 +114,11 @@ NAS の Docker GUI（Install via YAML / Compose / Container Station / Portainer�
 services:
   tesroid:
     image: ghcr.io/ranasgenoa/tesroid:latest
+    platform: linux/amd64
     container_name: tesroid
+    init: true
     restart: unless-stopped
-    shm_size: "2gb"
+    shm_size: "1g"
     ports:
       - "9001:8080"
     devices:
@@ -128,14 +130,15 @@ services:
       WEBRTC_RELAY_TOKEN: "<Step 1 の 64 文字トークン>"
       WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
     volumes:
-      - tesroid_data:/data
+      - tesroid-data:/data
 
 volumes:
-  tesroid_data:
+  tesroid-data:
 ```
 
 > [!TIP]
-> GUI の Key / Value フォームに個別入力する場合、`WEBRTC_ICE_SERVERS` の Value 欄には外側の `'...'` を付けず `[{"urls":"stun:stun.l.google.com:19302"}]` と入力してください。
+> - 搭載メモリに余裕のある NAS（8 GB 以上）では `shm_size: "2g"` に増やしても問題ありません。
+> - GUI の Key / Value フォームに個別入力する場合、`WEBRTC_ICE_SERVERS` の Value 欄には外側の `'...'` を付けず `[{"urls":"stun:stun.l.google.com:19302"}]` と入力してください。
 
 ### C. Windows 10 / 11（Docker Desktop for Windows）
 

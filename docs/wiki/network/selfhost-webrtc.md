@@ -21,6 +21,7 @@ description: 自宅ポート開放（Caddy/Nginx）で HTTPS 公開しつつ、�
 # WebRTC 専用にする場合は webrtc、WebSocket と併用して試す場合は both
 TRANSPORT_MODE=webrtc
 WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+# ホスト上のプロキシ + network_mode: host は loopback、ブリッジ構成では ports を 127.0.0.1 限定にして true
 TRUST_PROXY=loopback
 ```
 

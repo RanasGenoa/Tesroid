@@ -111,6 +111,11 @@ export async function startServer(env?: ServerEnvConfig): Promise<{
   readonly container: AppContainer;
 }> {
   const config = env ?? new ProcessEnvReader().read();
+  if (env === undefined) {
+    delete process.env.TUNNEL_TOKEN;
+    delete process.env.WEBRTC_RELAY_TOKEN;
+    delete process.env.WEBRTC_TURN_API_TOKEN;
+  }
   const container = createAppContainer(config);
 
   try {

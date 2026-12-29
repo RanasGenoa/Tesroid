@@ -11,6 +11,8 @@ import {
   buildChromeProcessEnv,
   PROHIBITED_CHROME_FLAGS,
 } from "../../server/src/domains/browser/index.js";
+import { buildEncoderProcessEnv } from "../../server/src/domains/encoder/index.js";
+import { sanitizeChildProcessEnv } from "../../server/src/infra/process.js";
 import {
   renderAdminPairingHtml,
   renderCarPairingHtml,
@@ -307,7 +309,12 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     }
 
     const chromeEnv = buildChromeProcessEnv(
-      { GALLIUM_DRIVER: "d3d12" },
+      {
+        GALLIUM_DRIVER: "d3d12",
+        TUNNEL_TOKEN: "secret-tunnel",
+        WEBRTC_RELAY_TOKEN: "secret-relay",
+        WEBRTC_TURN_API_TOKEN: "secret-turn",
+      },
       "ja-JP",
       "Asia/Tokyo",
       ":99",
@@ -315,6 +322,33 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     );
     expect(chromeEnv.GALLIUM_DRIVER).toBeUndefined();
     expect(chromeEnv.LIBVA_DRIVER_NAME).toBeUndefined();
+    expect(chromeEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+
+    const encoderEnv = buildEncoderProcessEnv(
+      {
+        TUNNEL_TOKEN: "secret-tunnel",
+        WEBRTC_RELAY_TOKEN: "secret-relay",
+        WEBRTC_TURN_API_TOKEN: "secret-turn",
+      },
+      null,
+      "/tmp/pulse-socket",
+    );
+    expect(encoderEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+
+    const sanitizedEnv = sanitizeChildProcessEnv({
+      PATH: "/usr/bin",
+      TUNNEL_TOKEN: "secret-tunnel",
+      WEBRTC_RELAY_TOKEN: "secret-relay",
+      WEBRTC_TURN_API_TOKEN: "secret-turn",
+    });
+    expect(sanitizedEnv.PATH).toBe("/usr/bin");
+    expect(sanitizedEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
   });
 
   const ABOLISHED_ENV_KEYS = [
@@ -570,6 +604,10 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(installScript).toContain("COMPOSE_PROFILES=");
     expect(installScript).toContain("ENCODER_MODE=auto");
     expect(installScript).toContain("ALLOW_FILE_URL=false");
+    expect(installScript).toContain("TRANSPORT_MODE=");
+    expect(installScript).toContain("WEBRTC_SIGNALING_URL=");
+    expect(installScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(installScript).toContain("TRUST_PROXY=false");
     expect(installScript).toContain("chmod 0600 .env");
 
     const psInstallScript = fs.readFileSync(path.join(rootDir, "scripts/install.ps1"), "utf8");
@@ -577,6 +615,10 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(psInstallScript).toContain("nvidia-smi");
     expect(psInstallScript).toContain("ENCODER_MODE=auto");
     expect(psInstallScript).toContain("ALLOW_FILE_URL=false");
+    expect(psInstallScript).toContain("TRANSPORT_MODE=");
+    expect(psInstallScript).toContain("WEBRTC_SIGNALING_URL=");
+    expect(psInstallScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(psInstallScript).toContain("TRUST_PROXY=false");
 
     expect(ciWorkflow).toContain("node-version: 22");
     expect(ciWorkflow).toContain("contents: read");

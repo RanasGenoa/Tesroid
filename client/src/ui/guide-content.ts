@@ -37,7 +37,7 @@ export function buildOnboardingGuideElement(
     el(doc, "div", { className: "onboarding-callout onboarding-callout--ssl" }, [
       svgSpan(doc, ICONS.lock),
       el(doc, "div", {}, [
-        el(doc, "strong", { text: "公的 CA 証明書による HTTPS / WSS 接続が必要です" }),
+        el(doc, "strong", { text: "公的 CA 証明書による有効な HTTPS 接続が必要です" }),
         el(doc, "span", {
           text: "車載ブラウザで WebCodecs を動作させるため、Cloudflare Workers + WebRTC やリバースプロキシ等の有効な HTTPS 環境からアクセスしてください。",
         }),

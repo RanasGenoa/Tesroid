@@ -3,6 +3,7 @@ import {
   type EncoderBackend,
   isPresetCompatibleWithBackend,
   isValidPin,
+  type OnlineHelpInfoResponse,
   SETUP_CLIENT_PROFILE_CHOICES,
   SETUP_CPU_SERVER_PRESETS,
   SETUP_GPU_SERVER_PRESETS,
@@ -44,6 +45,8 @@ export class SetupWizardView {
   private clientProfileDraft: SetupClientProfileChoice = "standard";
   private localError: string | null = null;
   private submitting = false;
+  private onlineHelpInfo: OnlineHelpInfoResponse | null = null;
+  private onlineHelpLoading = false;
   private readonly pickerHost = new TouchPickerHost();
 
   // Spec: docs/specs/01-auth-security.md#2.3
@@ -96,6 +99,7 @@ export class SetupWizardView {
     this.container.className = "screen-shell";
 
     if (this.step === 1) {
+      this.ensureOnlineHelpLoaded();
       const card = el(doc, "section", {
         className: "screen-card onboarding-card",
         attrs: { "data-testid": "setup-wizard" },
@@ -108,7 +112,12 @@ export class SetupWizardView {
           ]),
         ]),
       );
-      card.appendChild(buildOnboardingGuideElement(doc));
+      card.appendChild(
+        buildOnboardingGuideElement(doc, {
+          appVersion: state.systemStatus?.appVersion ?? null,
+          onlineHelp: this.onlineHelpInfo,
+        }),
+      );
       card.appendChild(
         el(doc, "div", { className: "row-actions" }, [
           touchButton(
@@ -277,6 +286,22 @@ export class SetupWizardView {
     );
 
     this.container.replaceChildren(card);
+  }
+
+  private ensureOnlineHelpLoaded(): void {
+    if (this.onlineHelpInfo !== null || this.onlineHelpLoading) {
+      return;
+    }
+    this.onlineHelpLoading = true;
+    void this.store.getOnlineHelp().then((res) => {
+      this.onlineHelpLoading = false;
+      if (res.ok) {
+        this.onlineHelpInfo = res.data;
+        if (this.container !== null && this.step === 1 && this.store.getState().route === "SETUP") {
+          this.render(this.store.getState());
+        }
+      }
+    });
   }
 
   private async handleSubmit(): Promise<void> {

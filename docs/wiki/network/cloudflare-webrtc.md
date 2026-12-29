@@ -16,7 +16,7 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
 
 ## 全体フロー（PC 作業とサーバー / NAS 作業の分離）
 
-1. **手元の PC（Windows / macOS）**: Node.js で `deploy/relay-worker` を Cloudflare へデプロイし、URL と共有トークン（`WEBRTC_RELAY_TOKEN`）を控える。
+1. **手元の PC（Windows / macOS / Linux）**: Node.js で `deploy/relay-worker` を Cloudflare へデプロイし、URL と共有トークン（`WEBRTC_RELAY_TOKEN`）を控える。
 2. **自宅サーバー / NAS**: 控えた 4 つの環境変数を設定して Tesroid を起動する。
 3. **ブラウザ**: Worker の `https://...` URL を開いて初期 PIN 設定と **デバイス認証 ON** を完了する。
 
@@ -25,6 +25,7 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
 1. **[Cloudflare](https://dash.cloudflare.com/) の無料アカウント** と、手元の PC に **Node.js 22 LTS 以上（最低 18+）** を用意します（サーバー／NAS 側への Node.js 導入は不要です）。
    - **Windows**: [nodejs.org](https://nodejs.org/) から LTS 版インストーラー（`.msi`）を導入し、PowerShell を開き直します。
    - **macOS**: [nodejs.org](https://nodejs.org/) の LTS 版インストーラー（`.pkg`）または `brew install node` で導入します。
+   - **Linux**: パッケージマネージャまたは [nodejs.org](https://nodejs.org/) の手順で Node.js 22 LTS を導入します。
    - 確認: ターミナルで `node -v` と `npx -v` が表示されれば準備完了です。
 2. [GitHub リポジトリ](https://github.com/RanasGenoa/Tesroid) の `deploy/relay-worker` フォルダを取得します（`git` がない場合は「Code ➔ Download ZIP」で展開）。
 

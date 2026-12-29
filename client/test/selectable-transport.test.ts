@@ -9,7 +9,9 @@ import {
   resolveClientIceTransportPolicy,
   resolveClientTransportKind,
   SelectableClientTransport,
+  WebRtcClientTransport,
   type WsClientHandlers,
+  type WsCloseEventInfo,
   type WsConnectionStatus,
   type WsTransportPort,
 } from "../src/transport/index.js";
@@ -235,7 +237,7 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     channel.close();
     expect(peers[0]?.closed).toBe(true);
 
-    // Signaling HTTP failure closes PeerConnection and notifies onerror + onclose.
+    // Signaling HTTP 500 failure closes PeerConnection and notifies onerror + onclose.
     const failPeers: FakeBrowserRtcPeer[] = [];
     const failFactory = createBrowserWebRtcChannelFactory({
       clock: makeManualClock(),
@@ -245,8 +247,7 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
         failPeers.push(peer);
         return peer;
       },
-      fetchImpl: async () =>
-        new Response(JSON.stringify({ ok: false, code: "DEVICE_UNAPPROVED" }), { status: 401 }),
+      fetchImpl: async () => new Response(JSON.stringify({ ok: false }), { status: 500 }),
     });
 
     const failChannel = failFactory("ws://localhost:3000/ws");
@@ -262,6 +263,59 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     expect(errorCount).toBe(1);
     expect(closeCount).toBe(1);
     expect(failPeers[0]?.closed).toBe(true);
+  });
+
+  it("emits terminal DEVICE_REVOKED (4401) close without retry loop when ice-config or signal returns 401 DEVICE_UNAPPROVED", async () => {
+    const closesFromSignal: WsCloseEventInfo[] = [];
+    const signalFactory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      iceServers: [],
+      createPeerConnection: () => new FakeBrowserRtcPeer(),
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ ok: false, code: "DEVICE_UNAPPROVED" }), { status: 401 }),
+    });
+    const signalTransport = new WebRtcClientTransport({
+      clock: makeManualClock(),
+      createChannel: (url) => signalFactory(url),
+    });
+    signalTransport.connect("rtc://local/session", {
+      onBinaryMessage: () => {},
+      onClose: (info) => closesFromSignal.push(info),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(signalTransport.getStatus()).toBe("TERMINAL_CLOSED");
+    expect(closesFromSignal).toEqual([
+      { code: WS_CLOSE_CODE.DEVICE_REVOKED, reason: "DEVICE_UNAPPROVED", terminal: true },
+    ]);
+
+    let signalCalled = false;
+    const iceCloses: WsCloseEventInfo[] = [];
+    const iceFactory = createBrowserWebRtcChannelFactory({
+      clock: makeManualClock(),
+      createPeerConnection: () => new FakeBrowserRtcPeer(),
+      fetchImpl: async (input) => {
+        if (input === "/api/webrtc/signal") {
+          signalCalled = true;
+        }
+        return new Response(JSON.stringify({ ok: false, code: "DEVICE_UNAPPROVED" }), {
+          status: 401,
+        });
+      },
+    });
+    const iceTransport = new WebRtcClientTransport({
+      clock: makeManualClock(),
+      createChannel: (url) => iceFactory(url),
+    });
+    iceTransport.connect("rtc://local/session", {
+      onBinaryMessage: () => {},
+      onClose: (info) => iceCloses.push(info),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(signalCalled).toBe(false);
+    expect(iceTransport.getStatus()).toBe("TERMINAL_CLOSED");
+    expect(iceCloses).toEqual([
+      { code: WS_CLOSE_CODE.DEVICE_REVOKED, reason: "DEVICE_UNAPPROVED", terminal: true },
+    ]);
   });
 
   it("delivers onerror and onclose even when createPeerConnection throws synchronously", async () => {

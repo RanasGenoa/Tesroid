@@ -1,7 +1,9 @@
 import {
+  encodeTransportCloseFrame,
   WEBRTC_SIGNALING_LIMITS,
   type WebRtcSignalAnswerResponse,
   type WebRtcSignalOfferRequest,
+  WS_CLOSE_CODE,
 } from "@tesroid/shared";
 import {
   type ClientClock,
@@ -178,12 +180,32 @@ function parseIceConfigResponse(raw: unknown): RTCIceServer[] {
   return result;
 }
 
+async function isDeviceUnapprovedResponse(response: {
+  readonly status: number;
+  json(): Promise<unknown>;
+}): Promise<boolean> {
+  if (response.status !== 401) {
+    return false;
+  }
+  try {
+    const body = await response.json();
+    return (
+      typeof body === "object" &&
+      body !== null &&
+      !Array.isArray(body) &&
+      (body as Record<string, unknown>).code === "DEVICE_UNAPPROVED"
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42) — 取得失敗時は空配列へ安全フォールバックする
 async function fetchIceServers(
   baseUrl: string,
   fetchImpl: FetchLike,
   signal?: AbortSignal,
-): Promise<RTCIceServer[]> {
+): Promise<{ readonly iceServers: RTCIceServer[]; readonly deviceUnapproved: boolean }> {
   try {
     const response = await fetchImpl(`${baseUrl}/api/webrtc/ice-config`, {
       method: "GET",
@@ -192,11 +214,17 @@ async function fetchIceServers(
       ...(signal !== undefined ? { signal } : {}),
     });
     if (!response.ok) {
-      return [];
+      return {
+        iceServers: [],
+        deviceUnapproved: await isDeviceUnapprovedResponse(response),
+      };
     }
-    return parseIceConfigResponse(await response.json());
+    return {
+      iceServers: parseIceConfigResponse(await response.json()),
+      deviceUnapproved: false,
+    };
   } catch {
-    return [];
+    return { iceServers: [], deviceUnapproved: false };
   }
 }
 
@@ -265,6 +293,15 @@ export function createBrowserWebRtcChannelFactory(
       notifyCloseOnce();
     };
 
+    const closeAsDeviceRevoked = () => {
+      if (closed) return;
+      wrapper.onmessage?.(
+        encodeTransportCloseFrame(WS_CLOSE_CODE.DEVICE_REVOKED, "DEVICE_UNAPPROVED"),
+      );
+      cleanup();
+      notifyCloseOnce();
+    };
+
     const wrapper: WebRtcClientChannelLike = {
       get readyState() {
         return currentState;
@@ -307,10 +344,20 @@ export function createBrowserWebRtcChannelFactory(
         if (closed) {
           return;
         }
-        const resolvedIceServers =
-          iceServers !== undefined
-            ? [...iceServers]
-            : await fetchIceServers(baseUrl, fetchImpl, abortController?.signal);
+        let resolvedIceServers: RTCIceServer[];
+        if (iceServers !== undefined) {
+          resolvedIceServers = [...iceServers];
+        } else {
+          const iceResult = await fetchIceServers(baseUrl, fetchImpl, abortController?.signal);
+          if (closed) {
+            return;
+          }
+          if (iceResult.deviceUnapproved) {
+            closeAsDeviceRevoked();
+            return;
+          }
+          resolvedIceServers = iceResult.iceServers;
+        }
         if (closed) {
           return;
         }
@@ -385,6 +432,10 @@ export function createBrowserWebRtcChannelFactory(
         });
         if (closed) return;
         if (!response.ok) {
+          if (await isDeviceUnapprovedResponse(response)) {
+            closeAsDeviceRevoked();
+            return;
+          }
           throw new Error(`WebRTC signaling failed with HTTP ${response.status}`);
         }
 

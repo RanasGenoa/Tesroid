@@ -75,4 +75,44 @@ describe("仕様 07 AC-33: 設定ヘッダーおよびガイドモーダルか�
 
     h.dispose();
   });
+
+  it("初期セットアップウィザード Step 1 でも /api/help を読み込みバージョン対応 URL と QR を表示する", async () => {
+    const h = createHarness();
+    const expectedUrl = buildOnlineHelpUrl("2.4.0");
+    h.rest.statusResult = {
+      ok: true,
+      status: 200,
+      data: {
+        ...(h.rest.statusResult.ok ? h.rest.statusResult.data : ({} as never)),
+        isSetupCompleted: false,
+        appVersion: "2.4.0",
+      },
+    };
+    h.rest.onlineHelpResult = {
+      ok: true,
+      status: 200,
+      data: {
+        appVersion: "2.4.0",
+        docsVersion: "v2.4",
+        url: expectedUrl,
+        latestUrl: `${ONLINE_HELP_BASE_URL}/latest/`,
+        qrSvg:
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+      },
+    };
+
+    await h.store.bootstrap();
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+
+    expect(h.store.getState().route).toBe("SETUP");
+    expect(h.statusRoot.querySelector('[data-testid="online-help-version"]')?.textContent).toBe(
+      "v2.4 対応",
+    );
+    expect(h.statusRoot.querySelector('[data-testid="online-help-url"]')?.textContent).toBe(
+      expectedUrl,
+    );
+    expect(h.statusRoot.querySelector('[data-testid="online-help-qr-svg"]')).not.toBeNull();
+
+    h.dispose();
+  });
 });

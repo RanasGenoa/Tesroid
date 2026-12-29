@@ -14,6 +14,10 @@ function resolveDocsVersion() {
   if (process.env.DOCS_VERSION && process.env.DOCS_VERSION.trim().length > 0) {
     return process.env.DOCS_VERSION.trim();
   }
+  const refMatch = /^(?:release\/)?v(\d+)\.(\d+)/.exec(String(process.env.GITHUB_REF_NAME ?? ""));
+  if (refMatch) {
+    return `v${refMatch[1]}.${refMatch[2]}`;
+  }
   const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   const match = /^v?(\d+)\.(\d+)/.exec(String(rootPkg.version ?? ""));
   return match ? `v${match[1]}.${match[2]}` : "latest";
@@ -22,7 +26,8 @@ function resolveDocsVersion() {
 function buildVariant(segment) {
   const base = `/Tesroid/${segment}/`;
   console.log(`Building VitePress docs for ${segment} (base: ${base})...`);
-  execFileSync("npx", ["vitepress", "build"], {
+  const vitepressBin = path.join(websiteDir, "node_modules", "vitepress", "bin", "vitepress.js");
+  execFileSync(process.execPath, [vitepressBin, "build"], {
     cwd: websiteDir,
     stdio: "inherit",
     env: {

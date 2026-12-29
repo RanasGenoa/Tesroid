@@ -84,8 +84,42 @@ function Get-GpuProfile {
   return "cpu"
 }
 
-function Read-TunnelToken {
-  $secure = Read-Host "Cloudflare TUNNEL_TOKEN (deprecated/testing only, press Enter to skip)" -AsSecureString
+function ConvertTo-SignalingUrl {
+  param([string]$RawUrl)
+  if ([string]::IsNullOrWhiteSpace($RawUrl)) {
+    return ""
+  }
+  $trimmed = $RawUrl.Trim()
+  if ($trimmed -match '[\s\x00-\x1F]') {
+    throw "Invalid WebRTC Signaling URL format."
+  }
+  $parsed = $null
+  if (-not [System.Uri]::TryCreate($trimmed, [System.UriKind]::Absolute, [ref]$parsed)) {
+    throw "Invalid WebRTC Signaling URL format."
+  }
+  switch ($parsed.Scheme.ToLowerInvariant()) {
+    "https" { return "wss://$($parsed.Authority)/_relay/connect" }
+    "http" { return "ws://$($parsed.Authority)/_relay/connect" }
+    "wss" {
+      if ($parsed.AbsolutePath -eq "/" -or [string]::IsNullOrEmpty($parsed.AbsolutePath)) {
+        return "wss://$($parsed.Authority)/_relay/connect"
+      }
+      return "wss://$($parsed.Authority)$($parsed.PathAndQuery)"
+    }
+    "ws" {
+      if ($parsed.AbsolutePath -eq "/" -or [string]::IsNullOrEmpty($parsed.AbsolutePath)) {
+        return "ws://$($parsed.Authority)/_relay/connect"
+      }
+      return "ws://$($parsed.Authority)$($parsed.PathAndQuery)"
+    }
+    default {
+      throw "Invalid WebRTC Signaling URL scheme: $($parsed.Scheme)"
+    }
+  }
+}
+
+function Read-RelayToken {
+  $secure = Read-Host "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs)" -AsSecureString
   if ($null -eq $secure -or $secure.Length -eq 0) {
     return ""
   }
@@ -128,11 +162,20 @@ $tz = if ([string]::IsNullOrWhiteSpace($inputTz)) { "Asia/Tokyo" } else { $input
 $inputLocale = Read-Host "Browser locale [ja-JP]"
 $locale = if ([string]::IsNullOrWhiteSpace($inputLocale)) { "ja-JP" } else { $inputLocale.Trim() }
 
-$tunnelToken = (Read-TunnelToken).Trim()
-if (-not [string]::IsNullOrEmpty($tunnelToken)) {
-  if ($tunnelToken.Length -lt 20 -or $tunnelToken -notmatch "\A[A-Za-z0-9_=.-]+\z") {
-    throw "Invalid TUNNEL_TOKEN format."
+$inputSignalUrl = Read-Host "WebRTC Signaling URL (wss://.../_relay/connect or https://...workers.dev, press Enter for local/WS mode)"
+$transportMode = "ws"
+$webrtcSignalingUrl = ""
+$webrtcRelayToken = ""
+$webrtcIceServers = ""
+
+if (-not [string]::IsNullOrWhiteSpace($inputSignalUrl)) {
+  $webrtcSignalingUrl = ConvertTo-SignalingUrl -RawUrl $inputSignalUrl
+  $webrtcRelayToken = (Read-RelayToken).Trim()
+  if ($webrtcRelayToken.Length -lt 16 -or $webrtcRelayToken -match '[\s\x00-\x1F]') {
+    throw "Invalid WEBRTC_RELAY_TOKEN (minimum 16 characters, no whitespace)."
   }
+  $transportMode = "webrtc"
+  $webrtcIceServers = '[{"urls":"stun:stun.l.google.com:19302"}]'
 }
 
 $envLines = @(
@@ -146,16 +189,25 @@ $envLines = @(
   "ENCODER_MODE=auto"
   "VAAPI_DEVICE="
   "LIBVA_DRIVER_NAME="
-  "TUNNEL_TOKEN=$tunnelToken"
   "TELEMETRY_LOG_DIR="
+  "TESROID_LOG_DIR="
+  "TRUST_PROXY=false"
+  "TRANSPORT_MODE=$transportMode"
+  "WEBRTC_SIGNALING_URL=$webrtcSignalingUrl"
+  "WEBRTC_RELAY_TOKEN=$webrtcRelayToken"
+  "WEBRTC_ICE_SERVERS=$webrtcIceServers"
+  "WEBRTC_TURN_API_URL="
+  "WEBRTC_TURN_API_TOKEN="
+  "WEBRTC_TURN_TTL_SECONDS="
   "BUFFER_HOLD_EXPIRE_MINUTES=10"
   "ALLOW_FILE_URL=false"
+  "TUNNEL_TOKEN="
 )
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $envContent = ($envLines -join "`n") + "`n"
 [System.IO.File]::WriteAllText($envPath, $envContent, $utf8NoBom)
-$tunnelToken = $null
+$webrtcRelayToken = $null
 
 if ($DryRun) {
   Write-Host "Dry run complete: generated .env with COMPOSE_PROFILES=$gpuProfile."

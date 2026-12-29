@@ -149,7 +149,7 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-2 の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1 で控えた 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    EOF
    chmod 600 .env
@@ -172,9 +172,11 @@ NAS の Docker GUI（Custom App / Compose / Container Station / Portainer）で�
    services:
      tesroid:
        image: ghcr.io/ranasgenoa/tesroid:latest
+       platform: linux/amd64
        container_name: tesroid
+       init: true
        restart: unless-stopped
-       shm_size: "2gb"
+       shm_size: "1g"
        ports:
          - "9001:8080"
        devices:
@@ -183,15 +185,15 @@ NAS の Docker GUI（Custom App / Compose / Container Station / Portainer）で�
          ENCODER_MODE: "auto"
          TRANSPORT_MODE: "webrtc"
          WEBRTC_SIGNALING_URL: "wss://<worker>.<subdomain>.workers.dev/_relay/connect"
-         WEBRTC_RELAY_TOKEN: "<Step 1-2 の 64 文字トークン>"
+         WEBRTC_RELAY_TOKEN: "<Step 1 で控えた 64 文字トークン>"
          WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
        volumes:
-         - tesroid_data:/data
+         - tesroid-data:/data
    volumes:
-     tesroid_data:
+     tesroid-data:
    ```
    ::: tip GUI の Key / Value フォームで環境変数を個別入力する場合
-   `WEBRTC_ICE_SERVERS` の Value 欄には外側の `'...'` を付けず、そのまま `[{"urls":"stun:stun.l.google.com:19302"}]` と入力してください。
+   `WEBRTC_ICE_SERVERS` の Value 欄には外側の `'...'` を付けず、そのまま `[{"urls":"stun:stun.l.google.com:19302"}]` と入力してください。メモリに余裕がある NAS（8 GB 以上）では `shm_size: "2g"` に増やしても問題ありません。
    :::
 2. プロジェクトを起動し、ログにリレー接続完了が出ていることを確認します。
 
@@ -217,7 +219,7 @@ Windows PC はスリープや Windows Update で切断されやすいため、24
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-2 の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1 で控えた 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    "@ -replace "`r`n", "`n"
    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))

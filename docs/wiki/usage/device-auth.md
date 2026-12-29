@@ -38,9 +38,18 @@ iOS / Android の「ホーム画面に追加（PWA）」は標準ブラウザと
 
 管理用スマホにアクセスできなくなった場合は、サーバー側の永続ボリューム（`/data`）内にある `device-auth.json` を削除してコンテナを再起動すると、デバイス認証が OFF（初期状態）へ戻ります。
 
-```bash
-docker exec tesroid rm -f /data/device-auth.json
-docker restart tesroid
-```
+- **コンテナ稼働中の場合**:
+  ```bash
+  docker exec tesroid rm -f /data/device-auth.json
+  docker restart tesroid
+  ```
+- **コンテナが停止中・再起動ループ中の場合（名前付きボリューム）**:
+  ```bash
+  # まず実際のボリューム名を確認（標準 compose では <ディレクトリ名>_tesroid-data）
+  docker volume ls | grep tesroid
+  docker run --rm -v <確認したボリューム名>:/data alpine rm -f /data/device-auth.json
+  docker compose up -d
+  ```
+- **NAS のホストフォルダへマウントしている場合**: NAS のファイル管理画面または SSH でマウント先フォルダ内の `device-auth.json` を削除し、コンテナを起動してください。
 
 再起動後、既存の PIN でログインして新しい管理用スマホを再登録してください。

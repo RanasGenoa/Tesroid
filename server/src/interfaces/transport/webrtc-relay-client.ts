@@ -16,6 +16,7 @@ import type { Clock, ServerEnvConfig, StructuredLogger, TimerHandle } from "../.
 import { isLoopbackAddress } from "../http/auth-middleware.js";
 
 const NON_LOOPBACK_FALLBACK_IP = "0.0.0.0";
+const RELAY_WS_PING_INTERVAL_MS = 30_000;
 
 export const INTERNAL_RELAY_HEADER = "x-tesroid-internal-relay";
 
@@ -141,39 +142,61 @@ function createDefaultOutboundSocket(
   headers: Readonly<Record<string, string>>,
 ): RelayOutboundSocketLike {
   const ws = new WebSocket(wsUrl, { headers: { ...headers } });
+  let pongAlive = true;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  const clearPing = () => {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  };
   const adapter: RelayOutboundSocketLike = {
     get readyState() {
       return ws.readyState;
     },
     send(data: string) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(data);
-      }
+      if (ws.readyState === WebSocket.OPEN) ws.send(data);
     },
     close() {
-      if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
-        ws.close();
-      }
+      clearPing();
+      if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close();
     },
     onopen: null,
     onmessage: null,
     onclose: null,
     onerror: null,
   };
-
-  ws.on("open", () => adapter.onopen?.());
+  ws.on("open", () => {
+    pongAlive = true;
+    clearPing();
+    pingTimer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (!pongAlive) {
+        clearPing();
+        ws.terminate();
+        return;
+      }
+      pongAlive = false;
+      ws.ping();
+    }, RELAY_WS_PING_INTERVAL_MS);
+    pingTimer.unref?.();
+    adapter.onopen?.();
+  });
+  ws.on("pong", () => {
+    pongAlive = true;
+  });
   ws.on("message", (raw) => {
-    const text =
-      typeof raw === "string"
-        ? raw
-        : Buffer.isBuffer(raw)
-          ? raw.toString("utf8")
-          : Array.isArray(raw)
-            ? Buffer.concat(raw).toString("utf8")
-            : Buffer.from(raw).toString("utf8");
+    const text = Buffer.isBuffer(raw)
+      ? raw.toString("utf8")
+      : Array.isArray(raw)
+        ? Buffer.concat(raw).toString("utf8")
+        : Buffer.from(raw).toString("utf8");
     adapter.onmessage?.(text);
   });
-  ws.on("close", () => adapter.onclose?.());
+  ws.on("close", () => {
+    clearPing();
+    adapter.onclose?.();
+  });
   ws.on("error", () => adapter.onerror?.());
   return adapter;
 }
@@ -184,10 +207,9 @@ function sanitizeRequestHeaders(
   const out: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(headers)) {
     const lower = key.toLowerCase();
-    if (STRIPPED_REQUEST_HEADERS.has(lower)) {
-      continue;
+    if (!STRIPPED_REQUEST_HEADERS.has(lower)) {
+      out[lower] = typeof value === "string" ? value : [...value];
     }
-    out[lower] = typeof value === "string" ? value : [...value];
   }
   return out;
 }
@@ -197,14 +219,7 @@ function serializeResponseHeaders(
 ): Record<string, RelayHeaderValue> {
   const out: Record<string, RelayHeaderValue> = {};
   for (const [key, value] of Object.entries(headers)) {
-    if (value === undefined) {
-      continue;
-    }
-    if (Array.isArray(value)) {
-      out[key] = value.map(String);
-    } else {
-      out[key] = String(value);
-    }
+    if (value !== undefined) out[key] = Array.isArray(value) ? value.map(String) : String(value);
   }
   return out;
 }
@@ -423,12 +438,16 @@ export class WebRtcRelayClient {
   ): Promise<void> {
     this.inFlightRequests += 1;
     let settled = false;
-
-    const timer = this.clock.setTimeout(() => {
-      if (settled) return;
+    const settle = () => {
+      if (settled) return false;
       settled = true;
+      this.clock.clearTimeout(timer);
       this.requestTimers.delete(timer);
       this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      return true;
+    };
+    const timer = this.clock.setTimeout(() => {
+      if (!settle()) return;
       this.sendEnvelope(
         makeJsonErrorEnvelope(request.id, 504, "RELAY_TIMEOUT", "Relay request timed out"),
       );
@@ -455,13 +474,7 @@ export class WebRtcRelayClient {
         payload,
         remoteAddress,
       });
-
-      if (settled) return;
-      settled = true;
-      this.clock.clearTimeout(timer);
-      this.requestTimers.delete(timer);
-      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
-
+      if (!settle()) return;
       this.sendEnvelope({
         type: "http_response",
         id: request.id,
@@ -470,11 +483,7 @@ export class WebRtcRelayClient {
         bodyBase64: res.rawPayload.toString("base64"),
       });
     } catch {
-      if (settled) return;
-      settled = true;
-      this.clock.clearTimeout(timer);
-      this.requestTimers.delete(timer);
-      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      if (!settle()) return;
       this.sendEnvelope(
         makeJsonErrorEnvelope(request.id, 502, "RELAY_INJECT_FAILED", "Internal relay error"),
       );
