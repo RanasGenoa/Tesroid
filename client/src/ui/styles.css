@@ -2339,3 +2339,66 @@ textarea {
   flex-direction: column;
   gap: 4px;
 }
+
+.settings-header__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.online-help-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(62, 106, 225, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.4);
+}
+
+.online-help-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.online-help-card__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.online-help-version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.online-help-card__qr {
+  flex-shrink: 0;
+}
+
+.online-help-card__qr .qr-svg-wrap svg {
+  width: 112px;
+  height: 112px;
+}
+
+@media (max-width: 640px) {
+  .online-help-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

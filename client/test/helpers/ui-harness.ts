@@ -12,6 +12,7 @@ import {
   type HealthResponse,
   type MediaFrame,
   type MetricsSummary,
+  type OnlineHelpInfoResponse,
   type PowerActionResult,
   type PowerStatusSnapshot,
   type PrimarySyncMetadata,
@@ -506,9 +507,18 @@ export class FakeRestClient implements RestApiClientPort {
   setToken(token: string | null): void {
     this.token = token;
   }
+  onlineHelpResult: RestApiResult<OnlineHelpInfoResponse> = {
+    ok: false,
+    status: 503,
+    error: "unavailable",
+  };
   async getStatus(): Promise<RestApiResult<SystemStatusResponse>> {
     this.calls.push("GET /api/status");
     return this.statusResult;
+  }
+  async getOnlineHelp(): Promise<RestApiResult<OnlineHelpInfoResponse>> {
+    this.calls.push("GET /api/help");
+    return this.onlineHelpResult;
   }
   async getHealth(): Promise<RestApiResult<HealthResponse>> {
     this.calls.push("GET /api/health");

@@ -12,6 +12,11 @@
   <img src="docs/assets/hero-playback.jpg" alt="テスラ車載ブラウザでの動画再生と上部常設 HUD（LIVE 表示）" width="760" />
 </p>
 
+> [!TIP]
+> **詳しい使い方・4 つのネットワーク方式・NAS 別ガイド・トラブルシュートはオンラインヘルプ（Wiki）へ集約しました**
+> - **まずはここから（最短導入）**: [かんたん導入ガイド](docs/QUICKSTART.md)（Linux / NAS / Windows 別にポート開放不要の推奨構成を 1 本道で案内）
+> - **オンラインヘルプ（Wiki）**: [docs/wiki/index.md](docs/wiki/index.md)（起動後の設定画面 `?` ボタンからバージョン対応 URL とスマホ用 QR も開けます）
+
 ---
 
 ## 何ができるアプリなのか（Tesroid の魅力）
@@ -65,68 +70,19 @@ Tesroid は「車内で気楽に・クリーンに・安定して動画を観た
 
 ---
 
-## 車載ブラウザでの操作方法 & ログイン手順
+## 車載ブラウザでの操作の概要
 
-車載ブラウザからサーバーの URL を開くと、フルスクリーン PIN 認証画面が表示されます。半角数字 4〜8 桁の PIN を入力して接続すると、そのまま自宅 Chrome の画面を利用できます。
-
-テスラ車載ディスプレイ（15/17インチ）での快適な操作のために、画面上部に **常設 HUD（ヘッドアップディスプレイ）** を搭載しています。
-
-```text
-[ Top HUD ] ── [停止] [15ms / 60FPS] [LIVE] [60FPS] [2.0M] ── [YT検索] [キーボード] [戻る] [ホーム] [お気に入り] [設定]
-  │
-  ├── (YouTube 検索ボタンをタップで展開 ※YouTube 閲覧中のみ表示)
-  │    [ YouTube 検索ドロワー ] ── [ 検索語 / URL 入力欄 ] [検索] [閉じる]
-  │
-  ├── (キーボードボタンをタップで展開)
-  │    [ キーボードバー ] ── [ 入力欄 (テスラキーボード起動) ] [送信] [Enter] [BS] [Tab] [閉じる]
-  │
-  └── (お気に入りボタンをタップで展開)
-       [ お気に入りドロワー ] ── [＋ 現在のページを追加] [編集 / 管理] [閉じる]
-                              ── [YouTube (ホーム)] [Netflix] [ABEMA] ...
-```
+URL を開いて 4〜8 桁の PIN（または承認済み端末の PIN 省略ログイン）で接続すると、画面上部の **常設 HUD** から片手で操作できます。
 
 ![YouTube 閲覧時の上部常設 HUD と専用検索アイコン表示](docs/assets/youtube-browse.jpg)
-*▲ 固定幅の上部常設 HUD（YouTube 閲覧時は右側に専用検索ボタンを表示）*
+*▲ 上部常設 HUD（YouTube 閲覧時は右側に専用検索ボタンを表示）*
 
-### 1. 基本操作 (タッチ & ナビゲーション)
-- **タップ / スワイプ**: 画面内の動画サムネイルやボタンを直接タップ。上下にスワイプすると慣性スクロールします。
-- **戻る / ホーム**: ブラウザ履歴を戻る、またはお気に入りで「ホーム」に設定したサイトへ瞬時にジャンプします（初期設定は YouTube）。
-- **YouTube 専用検索ボタン**: YouTube 閲覧中のみ HUD 右側先頭に虫眼鏡アイコンが表示され、タップすると検索ドロワーが展開して車載キーボードから検索語や URL を直接送信できます。他サイト閲覧時は自動的に非表示になります。
-- **LIVE ボタン**: ネットワーク一時途絶時の追っかけ再生バッファをスキップし、最新の低遅延ライブ配信へ強制同期します。
-- **画質・レート切替**: `24 / 30 / 60 FPS`（軽量プロファイル時は `24 / 30 FPS`）、`0.25M 〜 2.0M` ビットレートをワンタップで切り替え可能です。
-- **先行バッファ深度 / 音質調整・完全リセット（設定ボタン）**: 走行環境に合わせて先行バッファ（オフ〜最大 30 秒）や音声ビットレート（128k〜320k）を調整でき、設定の「一般・配信」タブ最下部から保存データを完全リセットしてオンボードガイドからやり直すことも可能です。
+- **タッチ / スワイプ**: 画面を直接タップ＆慣性スクロール。**`LIVE`** ボタンでバッファをスキップして最新位置へ即時同期。
+- **YouTube 専用検索 / キーボードバー**: 車載ソフトウェアキーボードから検索語や Google ログイン情報を入力（パスキー選択ダイアログも自動抑止）。
+- **お気に入り / サイト別 UA**: 登録済み動画サイトへ 1〜2 タップで切り替え（既定で TVer は Windows UA を割り当て済み）。
+- **設定・品質統計・オンラインヘルプ**: 歯車アイコンから画質・デバイス認証（管理スマホ承認）・品質統計（P2P / TURN / WebSocket・エンコーダ・CPU）を確認でき、ヘッダーの **`?`** ボタンからバージョン対応オンラインヘルプ URL とスマホ用 QR を表示できます。
 
-![設定モーダル「一般・配信」タブ（タッチ専用ピッカー・即時反映・VAAPI 状態表示）](docs/assets/settings-console.jpg)
-*▲ 設定・管理コンソール「一般・配信」タブ（すべての項目がタッチ専用ピッカー・即時反映に対応）*
-
-### 2. お気に入り機能・ホーム設定の使い方
-上部 HUD の **お気に入りボタン（星アイコン）** から、映像配信サービスやよく使うサイトへ 1〜2 タップで切り替えられます。
-
-- **サイト切り替え**: お気に入りドロワーを開き、登録済みのサイトボタンを押すと即座に移動し、ドロワーは自動で閉じます。
-- **閲覧中のページをお気に入りに追加**: ドロワー上部の **「＋ 現在のページを追加」** をタップすると、現在開いているページのタイトルと URL がそのまま登録されます。
-- **お気に入りの編集・並び替え・ホーム変更**:
-  - ドロワーの **「編集 / 管理」**（または HUD 右端の設定ボタン ➔ **「ブラウザ」タブ**）から管理画面を開きます。
-  - サイトの追加・編集・削除・上下の並び替え、**「ホームに設定」** の切り替え、**「初期プリセットに戻す」** が行えます。
-  - 設定内容はサーバー側（`/data/settings.json`）に保存されるため、スマホや PC から事前登録したお気に入りをそのまま車内で利用でき、コンテナ起動時の初期ページも「ホーム」に設定したサイトと連動します。
-- **グローバル／サイト別 User-Agent（UA）設定**:
-  - 設定の **「ブラウザ」タブ** から、全サイト共通のグローバル UA（標準・Windows・Android・任意に追加できるカスタムプリセット最大 20 件）と、お気に入りサイト別の個別 UA を表示名から選択できます（既定プリセットの TVer には標準で Windows UA が割り当てられています）。
-  - 変更は Chrome を再起動せず CDP 経由で即時反映され、別サイトへ遷移した際も対象サイトの UA へ自動で切り替わります。
-
-![お気に入りドロワーのワンタップ切り替えグリッド](docs/assets/favorites-drawer.jpg)
-*▲ お気に入りドロワー（1〜2 タップで動画サイトへ切り替え・現在ページ登録が可能）*
-
-### 3. Google / YouTube へのサインイン手順（文字入力方法）
-テスラ車載ブラウザでは、映像キャンバスを直接タップしても車載キーボードが起動しない仕様となっています。サインインや検索は以下の手順で行ってください：
-
-1. 画面上の **「Sign in (ログイン)」** ボタンをタップして Google ログイン画面を開きます。
-2. 上部 HUD の **キーボードボタン** をタップして、キーボード入力バーを展開します。
-3. 入力バーのテキスト欄をタップすると、**テスラ車載のソフトウェアキーボードが起動** します。
-4. メールアドレスを入力し、**「送信」**（または **「Enter」**）を押すと、画面内の入力欄へ即座に入力されます。
-5. **「次へ (Next)」** を押してパスワード入力画面へ進みます。
-   > [!NOTE]
-   > **パスキー（Passkey）が有効なアカウントの場合**:
-   > 通常の Chrome では操作不能なパスキー選択ダイアログが出現しますが、Tesroid はこれを自動抑止します。画面内に **「別の方法を試す」** または **「パスワードを入力」** が表示されますので、パスワードを入力してサインインを完了してください。
-6. パスワードも同様にキーボードバーから入力して **「Enter」** を押せばサインイン完了です。ログイン状態は永続化ボリュームに保存され、次回以降は自動ログインされます。
+詳しい操作マニュアルは **[使い方ガイド（docs/wiki/usage/index.md）](docs/wiki/usage/index.md)** および **[デバイス認証ガイド（docs/wiki/usage/device-auth.md）](docs/wiki/usage/device-auth.md)** をご覧ください。
 
 ---
 
@@ -188,70 +144,24 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 ---
 
-## クイックスタート (Docker Compose)
+## クイックスタート & 4 つのネットワーク方式
 
-公開済みイメージ（`ghcr.io/ranasgenoa/tesroid:latest`）を使うことで、**ビルド不要** で最短構築でき、リバースプロキシ（Caddy / Nginx）または VPS 経由でテスラ車載ブラウザ向けに HTTPS 公開できます（初回起動時にコンテナが Google Chrome を自動取得します）。
+公開イメージ（初回起動時に Google Chrome を自動取得）を使うことで、**ビルド不要** で導入できます。
 
-> [!TIP]
-> 公開済みイメージの起動〜HTTPS 公開（Caddy / Nginx / VPS 中継）までの全体手順は、**[かんたん導入ガイド (docs/QUICKSTART.md)](docs/QUICKSTART.md)** をご覧ください。`git` をインストールしていない環境でも必要ファイルだけ取得して始められます。
-
-- **方法 A: 自動判定スクリプト（おすすめ・GPU を意識せず 1 コマンド導入）**
-  [`docker-compose.yml`](docker-compose.yml) を配置したフォルダで以下を実行すると、GPU を自動判定して `.env`（`COMPOSE_PROFILES` / `ENCODER_MODE=auto`）を生成・起動します（`git` 不要の取得コマンドを含む詳細手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-2-docker-compose-で-tesroid-を起動する)）：
-  - **Windows (PowerShell)**: `powershell -ExecutionPolicy Bypass -File scripts\install.ps1`（[`scripts/install.ps1`](scripts/install.ps1)）
-  - **Linux (Ubuntu / Debian 等)**: `bash scripts/install.sh`（[`scripts/install.sh`](scripts/install.sh)）
-- **方法 B: 手動で `.env` を書いて起動する場合**
-  [`docker-compose.yml`](docker-compose.yml) を取得し、`.env` に `COMPOSE_PROFILES`（`vaapi` / `nvidia` / `cpu`）を設定して `docker compose up -d` を実行します。
-- **NAS の Docker GUI（UGREEN NAS / QNAP Container Station / Portainer 等）の場合**
-  GUI に Compose YAML を貼り付けて運用する場合は、環境変数に `COMPOSE_PROFILES=vaapi` を指定するか、[docs/DEPLOYMENT.md の NAS GUI 向け手順](docs/DEPLOYMENT.md#3-nas-環境ugreen--qnap--truenas-scale-等でのデプロイ) の最小 YAML 例をご利用ください。
-
-### 高度なセットアップ（ローカルビルド・自前リバースプロキシ・NAS 運用向け）
-
-ソースコードからのローカルイメージビルド、NAS 環境（UGREEN / QNAP / TrueNAS SCALE）での構築、ローカルメディア再生（`ALLOW_FILE_URL`）、Caddy / Nginx / DDNS 分離構成 / VPS 中継を用いた公開構成については、以下の詳細ガイドを参照してください：
-- **デプロイ・NAS GUI / TrueNAS・ローカルメディア・トラブルシューティング**: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **外部公開・リバースプロキシ（Caddy / Nginx / DDNS 分離構成 / VPS 中継）**: [docs/NETWORK.md](docs/NETWORK.md)
-
-> [!IMPORTANT]
-> 本リポジトリの `Dockerfile` からビルドした Google Chrome 同梱イメージは、Google Chrome の利用規約に基づきパブリックレジストリへ再配布しないでください。配布済みの `ghcr.io/ranasgenoa/tesroid:latest` は Chrome 非同梱のベースイメージであり、ユーザー環境での初回起動時に公式パッケージを取得します。
-
-### 主要な環境変数 (`.env`)
-
-| 変数名 | デフォルト値 | 説明 |
-| :--- | :--- | :--- |
-| `COMPOSE_PROFILES` | `cpu` | 使用する GPU プロファイル（`vaapi`: Linux Intel/AMD / `nvidia`: Linux・Windows WSL2 NVIDIA / `cpu`: デバイス指定なし） |
-| `TESROID_PORT` | `9001` | ホスト側に公開する HTTP / WebSocket ポート |
-| `ENCODER_MODE` | `auto` | エンコーダ動作モード（`auto`: NVENC → VAAPI 優先・不可時 `libx264` 自動フォールバック / `nvenc` / `vaapi` / `software`） |
-| `VAAPI_DEVICE` | *(自動検出)* | 使用する VAAPI レンダーノード（未指定時は `/dev/dri/renderD*` を走査し Intel/AMD を優先選択） |
-| `LIBVA_DRIVER_NAME` | *(自動判定)* | VAAPI ドライバ名（空欄または `auto` で自動判定。手動指定: `iHD` / `i965` / `radeonsi`） |
-| `TRANSPORT_MODE` | `ws` | トランスポート方式（`ws`: 既定・100% セルフホスト / `webrtc`: WebRTC DataChannel / `both`: 併用） |
-| `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` | *(空)* | ポート開放ゼロの BYO 外部リレー接続先（`wss://.../_relay/connect`）と共有トークン（双方設定時のみ有効・[導入ガイド](docs/CLOUDFLARE_WEBRTC_GUIDE.md)） |
-| `WEBRTC_ICE_SERVERS` | *(空)* | WebRTC 用 STUN / TURN サーバーの JSON 配列（例: `[{"urls":"stun:stun.l.google.com:19302"}]`） |
-| `WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS` | *(空 / `3600`)* | 任意の BYO 時限 TURN クレデンシャル自動発行 API（Cloudflare Realtime TURN 等・デバイス認証 ON 時のみ発行） |
-| `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（**非推奨・検証/互換用**。Public Hostname 経由の動画配信は Cloudflare CDN 規約制限の対象。詳細は [docs/NETWORK.md](docs/NETWORK.md)） |
-| `TESROID_LOG_DIR` | *(空)* | 構造化イベントログの日次 JSONL 保存先ディレクトリ（例: `/data/logs`。未指定時は無効、UTC 日付ローテーション・14 日超自動削除） |
-| `TRUST_PROXY` | `false` | リバースプロキシ配下の認証 IP レート制限用実 IP 解決モード（`false` / `loopback` / `true`。詳細は [docs/NETWORK.md](docs/NETWORK.md)） |
-| `ALLOW_FILE_URL` | `false` | コンテナにマウントしたローカルメディア / HTML プレイヤー向けに `file://` URL を許可するか（`true` / `1` で有効化） |
-
----
-
-## 外部公開 & テスラ車載ブラウザ接続
-
-テスラ車載ブラウザ（Chromium）のセキュリティ仕様により、`WebCodecs API` は **セキュアコンテキスト（HTTPS）** でのみ有効化されます（非暗号化 HTTP や自己署名証明書では動作しません）。
-
-環境に応じた推奨構築手順と設定テンプレートは **[docs/NETWORK.md](docs/NETWORK.md)** および **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください：
-
-- **パターン A: Caddy / Nginx リバースプロキシ（第 1 推奨・無料）**: 独自ドメインまたは無料 DDNS + Let's Encrypt 自動証明書取得と低遅延設定（`proxy_buffering off`）
-- **パターン B: クラウド VM / VPS（第 2 推奨・CGNAT 対策）**: 自宅サーバーから外向きトンネル（SSH / WireGuard）で VPS へ中継（自宅ポート開放不要）、または VPS 上での直接ホスト
-- **パターン C: BYO Cloudflare Workers + WebRTC（オプトイン・ポート開放不要 / 自宅 IP 非公開 / VPS 不要）**: 軽量な認証・シグナリングのみ自前 Worker（Free プラン対応）経由とし、映像・音声は WebRTC DataChannel で直接転送（Cloudflare CDN 動画規約非抵触）。PC 側デプロイ〜NAS 環境変数転記・時限 TURN 追加までの完全手順は **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)** を参照
+- **最短導入（ここだけ見れば OK）**: **[docs/QUICKSTART.md](docs/QUICKSTART.md)**
+  - **Linux / NAS（Docker GUI）/ Windows** の 3 環境別に、自宅ポート開放不要・自宅 IP 非公開・無料枠で始められる **方式 3（WebRTC + Cloudflare Workers + STUN）** の 1 本道手順を案内しています。
+- **4 つのネットワーク方式（＋ VPS 応用）から選ぶ**: **[docs/wiki/network/index.md](docs/wiki/network/index.md)**
+  - **方式 1**: WebSocket + 自宅ポート開放（Caddy / Nginx による 100% セルフホスト）
+  - **方式 2**: WebRTC + 自宅ポート開放（100% セルフホスト）
+  - **方式 3**: WebRTC + Cloudflare Workers（ポート開放不要・クイックスタート標準）
+  - **方式 4**: P2P 不可時の TURN リレー追加（Cloudflare Realtime TURN / 自前 `coturn`）
+- **環境変数リファレンス / NAS 別ガイド / トラブルシュート**: [環境変数一覧](docs/wiki/reference/env.md) / [NAS ガイド](docs/wiki/nas/index.md) / [トラブルシューティング](docs/wiki/reference/troubleshooting.md)
 
 > [!WARNING]
-> Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は、Cloudflare CDN 利用規約上の動画配信制限対象となるため **常用非推奨** です（詳細は [docs/NETWORK.md](docs/NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
+> Cloudflare Tunnel（Public Hostname）および Quick Tunnels は Cloudflare CDN 利用規約上の動画配信制限対象となるため **常用非推奨** です（詳細は [docs/NETWORK.md](docs/NETWORK.md)）。
 
-### PC ブラウザでのローカル検証
-LAN 内の別 PC から HTTPS 構成前に動作テストを行う場合は、付属のローカルプロキシを使用することで `http://localhost:9001`（セキュアコンテキスト扱い）として検証できます：
-
-```bash
-TARGET_HOST=<DOCKER_HOST_IP> npm run proxy
-```
+> [!IMPORTANT]
+> 本リポジトリの `Dockerfile` からビルドした Google Chrome 同梱イメージは、Google Chrome の利用規約に基づきパブリックレジストリへ再配布しないでください。
 
 ---
 
@@ -329,14 +239,12 @@ COMPOSE_PROFILES=vaapi docker compose up -d --remove-orphans
 
 ## ドキュメント一覧
 
-- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: かんたん導入ガイド（Docker Compose 起動 〜 公開方式の選択・HTTPS 公開）
-- **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)**: ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド（NAS / 初心者向け・時限 TURN・品質統計確認）
-- **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**: 高度なデプロイメント・運用・保守ガイド（ローカルビルド / NAS / ロックアウト解除 / VAAPI 診断）
-- **[docs/NETWORK.md](docs/NETWORK.md)**: 外部公開 & ネットワーク設定詳細ガイド（Caddy / Nginx / VPS 中継・直接ホスト / パターン C 概要 / Cloudflare 規約上の注意）
-- **[CONTRIBUTING.md](CONTRIBUTING.md)**: コントリビューション・ブランチ運用 & バージョニングガイド
+- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: 最短クイックスタート（Linux / NAS / Windows × 方式 3）
+- **[docs/wiki/index.md](docs/wiki/index.md)**: オンラインヘルプ Wiki（使い方・4 つのネットワーク方式・NAS ガイド・環境変数・トラブルシュート）
+- **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)**: ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド（時限 TURN・品質統計確認）
+- **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** / **[docs/NETWORK.md](docs/NETWORK.md)**: 高度なデプロイ・ローカルビルド・保守・ネットワーク詳細
 - **[docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md)**: 描画最適化・ヒステリシス制御・CDP ネイティブタッチ技術仕様書
 - **[AGENTS.md](AGENTS.md)**: 開発者・コントリビューター・AI エージェント向け設計ガイド
-- **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**: サードパーティライセンス表記および再配布に関する注意事項
 
 ---
 

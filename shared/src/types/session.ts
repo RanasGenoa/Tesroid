@@ -60,6 +60,7 @@ export interface SystemStatusResponse {
   readonly legacyPinRequired?: boolean;
   readonly devicePinlessEligible?: boolean;
   readonly transportMode?: TransportMode;
+  readonly appVersion?: string;
 }
 
 export interface SystemResetResponse {
