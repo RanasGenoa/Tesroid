@@ -178,7 +178,9 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.systemStatus !== nextState.systemStatus &&
       nextState.systemStatus?.transportMode !== undefined
     ) {
-      transport.setServerTransportMode(nextState.systemStatus.transportMode);
+      transport.setServerTransportMode(nextState.systemStatus.transportMode, {
+        requestViaRelay: nextState.systemStatus.requestViaRelay === true,
+      });
     }
 
     if (

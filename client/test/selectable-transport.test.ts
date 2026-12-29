@@ -118,6 +118,9 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
     expect(resolveClientTransportKind("webrtc", "")).toBe("webrtc");
     expect(resolveClientTransportKind("webrtc", "?transport=ws")).toBe("webrtc");
     expect(resolveClientTransportKind("both", "")).toBe("ws");
+    expect(resolveClientTransportKind("both", "", false)).toBe("ws");
+    expect(resolveClientTransportKind("both", "", true)).toBe("webrtc");
+    expect(resolveClientTransportKind("both", "?transport=ws", true)).toBe("webrtc");
     expect(resolveClientTransportKind("both", "?transport=ws")).toBe("ws");
     expect(resolveClientTransportKind("both", "?foo=1&transport=webrtc")).toBe("webrtc");
     expect(resolveClientTransportKind("both", "?transport=WEBRTC")).toBe("webrtc");
@@ -162,10 +165,14 @@ describe("仕様 03 AC-38 GET /api/status と ?transport=webrtc に基づくク�
       selectable.disconnect(WS_CLOSE_CODE.NORMAL, "bye");
       expect(rtc.disconnectCalls).toBe(1);
 
-      // Server announces "both" without query -> falls back to ws
+      // Server announces "both" without query on direct access -> falls back to ws
       search = "";
-      selectable.setServerTransportMode("both");
+      selectable.setServerTransportMode("both", { requestViaRelay: false });
       expect(selectable.getSelectedKind()).toBe("ws");
+
+      // Server announces "both" without query via external relay -> auto-selects webrtc
+      selectable.setServerTransportMode("both", { requestViaRelay: true });
+      expect(selectable.getSelectedKind()).toBe("webrtc");
 
       // Server announces "webrtc" -> forces webrtc regardless of query
       selectable.setServerTransportMode("webrtc");

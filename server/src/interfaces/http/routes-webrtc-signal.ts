@@ -64,6 +64,7 @@ export function registerWebRtcSignalRoutes(
     new WebRtcIceServerProvider({
       env: container.env,
       clock: container.clock,
+      logger: container.logger,
       fetchImpl: options?.turnFetch,
     });
 

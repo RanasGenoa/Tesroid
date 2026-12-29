@@ -67,6 +67,7 @@ export const SERVER_SECRET_ENV_KEYS = [
   "TUNNEL_TOKEN",
   "WEBRTC_RELAY_TOKEN",
   "WEBRTC_TURN_API_TOKEN",
+  "WEBRTC_ICE_SERVERS",
 ] as const;
 
 // Spec: docs/specs/09-deploy-infra.md#2.4 — サーバー専用シークレットを Chrome / FFmpeg 等の子プロセス環境へ一切露出させない。

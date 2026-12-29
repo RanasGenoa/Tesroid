@@ -13,7 +13,8 @@ export type ServerLogEvent =
   | "device_pairing_lifecycle"
   | "device_trust_lifecycle"
   | "webrtc_relay_lifecycle"
-  | "webrtc_ice_lifecycle";
+  | "webrtc_ice_lifecycle"
+  | "webrtc_turn_fetch_failed";
 
 export type ServerLogFields = Readonly<Record<string, string | number | boolean | null>>;
 
