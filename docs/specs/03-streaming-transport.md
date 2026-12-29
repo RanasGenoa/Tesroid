@@ -1,10 +1,10 @@
-# 仕様書 03: ストリーミング転送・WS プロトコル・輻輳／バッファ制御
+# 仕様書 03: ストリーミング転送・WS / WebRTC プロトコル・輻輳／バッファ制御
 
 > 関連: Issue #104
 
 ## 1. 概要と目的
 
-単一の WebSocket（WSS）接続上で映像・音声・タッチ入力・制御・計測データを低遅延で多重転送し、トンネルや地下駐車場などの一時通信断（サーバー側保持最大 10 秒、ローカル保持最大 30 秒と合わせ合計最大 40 秒）および狭帯域モバイル LTE 回線の輻輳環境下でも、明示的なストリーム世代 ID（`streamEpoch`）を中核とした一貫した状態管理により、破綻や恒久的な音ズレを起こさない安定した追っかけ視聴と自動復旧を実現する。
+単一の多重化接続（既定の WebSocket [WSS] またはオプトインの WebRTC DataChannel）上で映像・音声・タッチ入力・制御・計測データを低遅延で多重転送し、トンネルや地下駐車場などの一時通信断（サーバー側保持最大 10 秒、ローカル保持最大 30 秒と合わせ合計最大 40 秒）および狭帯域モバイル LTE 回線の輻輳環境下でも、明示的なストリーム世代 ID（`streamEpoch`）を中核とした一貫した状態管理により、破綻や恒久的な音ズレを起こさない安定した追っかけ視聴と自動復旧を実現する。
 
 ---
 
@@ -130,7 +130,7 @@
 - **同一オリジン シグナリング API（`POST /api/webrtc/signal` / Phase 2）**:
   - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。
   - **Vanilla ICE（1 往復完結）**: クライアントは `ordered: true`・ラベル `"tesroid"` の DataChannel を作成し、ICE gathering 完了（上限 `3,000 ms` タイムアウト）後の Offer SDP を `{ type: "offer", sdp: string }` として `credentials: "same-origin"` 付きで送信する。サーバーは `WebRtcPeerPort`（Pure TypeScript `werift` を単一アダプタへ隔離）で受理し、ICE gathering 完了後の Answer SDP を `{ type: "answer", sdp: string }`（`Cache-Control: no-store`）で返却する。
-  - **セキュリティ同等性（v2.3.0）**: `AuthRateLimiter`（`surface: "webrtc_signal"`、60 秒 20 回上限・`429`）と `deviceGate`（未承認 `401`・Answer SDP 非返却）を `preHandler` へ必須適用し、リクエスト Cookie から `deviceId`・`trustToken` を抽出して `WebRtcDataChannelAdapter` へ引き継ぐ（[01-auth-security.md](01-auth-security.md) AC-33 / AC-34）。
+  - **セキュリティ同等性**: `AuthRateLimiter`（`surface: "webrtc_signal"`、60 秒 20 回上限・`429`）と `deviceGate`（未承認 `401`・Answer SDP 非返却）を `preHandler` へ必須適用し、リクエスト Cookie から `deviceId`・`trustToken` を抽出して `WebRtcDataChannelAdapter` へ引き継ぐ（[01-auth-security.md](01-auth-security.md) AC-33 / AC-34）。
   - **DoS・リソースリーク防御**: Offer SDP は最大 **`64 KiB`（`65,536` bytes）** かつ必須形式に限定（超過・不正は HTTP `400`）、同時アクティブ PeerConnection 上限は **`8`**（超過は HTTP `503`）、Offer 受理から **`15,000 ms`** 以内に DataChannel が開通しない場合は自動クローズし、サーバー終了時（`onClose` / `dispose`）に残存 PeerConnection をすべて解放する。
 - **クライアント ICE 設定配布 API（`GET /api/webrtc/ice-config`）**:
   - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。応答は `Cache-Control: no-store`・`{ iceServers: readonly WebRtcIceServerConfig[] }`（未設定時は `[]`）。
@@ -153,7 +153,7 @@
 
 ## 3. 非機能要件・制約条件
 
-- **単一接続原則**: 動画・音声・操作・テレメトリを単一の WSS 接続上で多重化すること。
+- **単一接続原則**: 動画・音声・操作・テレメトリを単一の接続（WSS または WebRTC DataChannel）上で多重化すること。
 - **無欠落耐性**: 60fps 映像 + 50pps 音声環境での一時通信断（サーバー側保持最大 10 秒・ローカル保持最大 30 秒と合わせ合計最大 40 秒、最大 6,600 フレーム / 48 MiB）からの復帰時に GOP 途中破棄を起こさず、10 秒超の未送出滞留時は `BUFFER_HOLD` で生成停止して待機すること。
 - **ビット完全対称性**: メディアパケットヘッダ（Channel・Flags・`streamEpoch`・PTS）のバイナリレイアウトをクライアント・サーバー間で完全一致させること。
 - **ホットパス低負荷・ゼロコピー規律**: `decodeMediaFrame` は受信バッファから `subarray` によるゼロコピービューを返し、毎フレームの不要なペイロード複製を行わないこと。またサーバー側の `MediaRingBuffer`（最新/最古 PTS 取得・未消費バイト集計・先頭退避）および `CatchupPacer`（先頭送出デキュー）は、毎パケット O(N) の全件走査や `shift()` / `splice(0, n)` による O(N) 配列シフトを避け、先頭インデックス管理と増分キャッシュで低負荷かつ簡潔に実装すること。
