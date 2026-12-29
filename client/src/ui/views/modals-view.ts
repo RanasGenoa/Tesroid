@@ -1,4 +1,4 @@
-import { AUTH_SECURITY_CONSTANTS, isValidPin } from "@tesroid/shared";
+import { AUTH_SECURITY_CONSTANTS, isValidPin, type OnlineHelpInfoResponse } from "@tesroid/shared";
 import { type AppState, type AppStore, isPrimaryAuthorityRole } from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { buildOnboardingGuideElement } from "../guide-content.js";
@@ -68,6 +68,8 @@ export class AppModalsView {
   private reauthPinBuffer = "";
   private reauthError: string | null = null;
   private factoryResetSubmitting = false;
+  private onlineHelpInfo: OnlineHelpInfoResponse | null = null;
+  private onlineHelpLoading = false;
   private lastModalKind = "none";
   private lastRenderKey: string | null = null;
 
@@ -162,6 +164,7 @@ export class AppModalsView {
 
     switch (state.activeModal.kind) {
       case "onboarding_guide":
+        this.ensureOnlineHelpLoaded();
         card.appendChild(
           el(doc, "div", { className: "screen-topbar" }, [
             el(doc, "span", { className: "screen-topbar__title" }, [
@@ -171,7 +174,12 @@ export class AppModalsView {
             closeIconButton(doc, () => this.store.closeModal()),
           ]),
         );
-        card.appendChild(buildOnboardingGuideElement(doc));
+        card.appendChild(
+          buildOnboardingGuideElement(doc, {
+            appVersion: state.systemStatus?.appVersion ?? null,
+            onlineHelp: this.onlineHelpInfo,
+          }),
+        );
         break;
 
       case "power_control": {
@@ -412,7 +420,29 @@ export class AppModalsView {
     if (kind === "pin_reauth" || kind === "factory_reset_confirm") {
       return `${kind}|${state.remainingPinAttempts}|${this.reauthPinBuffer}|${this.reauthError ?? ""}|${state.errorBanner ?? ""}|${this.factoryResetSubmitting ? "1" : "0"}`;
     }
+    if (kind === "onboarding_guide") {
+      return `${kind}|${state.systemStatus?.appVersion ?? ""}|${this.onlineHelpInfo?.url ?? ""}|${this.onlineHelpInfo?.qrSvg.length ?? 0}`;
+    }
     return kind;
+  }
+
+  private ensureOnlineHelpLoaded(): void {
+    if (this.onlineHelpInfo !== null || this.onlineHelpLoading) return;
+    this.onlineHelpLoading = true;
+    void this.store
+      .getOnlineHelp()
+      .then((res) => {
+        if (res.ok) {
+          this.onlineHelpInfo = res.data;
+          if (this.store.getState().activeModal.kind === "onboarding_guide") {
+            this.render(this.store.getState());
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.onlineHelpLoading = false;
+      });
   }
 
   private handleReauthKey(key: string): void {

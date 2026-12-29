@@ -214,6 +214,23 @@ export class SettingsModalView {
       tabBar.appendChild(btn);
     }
 
+    const helpBtn = el(
+      doc,
+      "button",
+      {
+        className: "btn modal-close-btn",
+        attrs: {
+          type: "button",
+          "aria-label": "オンラインヘルプ",
+          "data-action": "open-online-help",
+        },
+      },
+      [svgSpan(doc, ICONS.help)],
+    );
+    helpBtn.addEventListener("click", () => {
+      this.store.openModal({ kind: "onboarding_guide" });
+    });
+
     card.appendChild(
       el(doc, "header", { className: "settings-header" }, [
         el(doc, "span", { className: "settings-header__brand" }, [
@@ -221,7 +238,7 @@ export class SettingsModalView {
           el(doc, "span", { text: "設定" }),
         ]),
         tabBar,
-        closeBtn,
+        el(doc, "div", { className: "settings-header__actions" }, [helpBtn, closeBtn]),
       ]),
     );
 

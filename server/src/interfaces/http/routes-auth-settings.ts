@@ -19,6 +19,7 @@ import {
   extractVerifiedPinlessDeviceId,
   isRequestPinlessEligible,
 } from "./device-gate-middleware.js";
+import { buildServerOnlineHelpInfo, resolveServerAppVersion } from "./help-info.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,11 +62,19 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
 
   app.get("/api/status", { preHandler: deviceGate }, (request, reply) => {
+    const appVersion = resolveServerAppVersion();
     return reply.header("cache-control", "no-store").send({
       ...container.coordinator.getSystemStatus(),
       devicePinlessEligible: isRequestPinlessEligible(request, container.deviceAuth),
       transportMode: container.env.transportMode ?? "ws",
+      ...(appVersion !== null ? { appVersion } : {}),
     });
+  });
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+  app.get("/api/help", { preHandler: deviceGate }, async (_request, reply) => {
+    const info = await buildServerOnlineHelpInfo();
+    return reply.header("cache-control", "no-store").send(info);
   });
 
   app.post("/api/setup", { preHandler: [rateLimitSetup, deviceGate] }, async (request) => {

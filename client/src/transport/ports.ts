@@ -8,6 +8,7 @@ import type {
   DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
+  OnlineHelpInfoResponse,
   PowerActionResult,
   PowerStatusSnapshot,
   PublicAppSettings,
@@ -140,6 +141,7 @@ export interface PinVerifyApiResponse {
 export interface RestApiClientPort {
   setToken(token: string | null): void;
   getStatus(): Promise<RestApiResult<SystemStatusResponse>>;
+  getOnlineHelp?(): Promise<RestApiResult<OnlineHelpInfoResponse>>;
   getHealth(): Promise<RestApiResult<HealthResponse>>;
   completeSetup(input: SetupRequestInput): Promise<RestApiResult<PublicAppSettings>>;
   verifyPin(pin: string): Promise<RestApiResult<PinVerifyApiResponse>>;

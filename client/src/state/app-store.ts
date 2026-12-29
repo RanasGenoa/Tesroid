@@ -5,6 +5,7 @@ import type {
   DeviceGateStatusResponse,
   DeviceOnboardingCompleteRequest,
   DeviceOnboardingCompleteResponse,
+  OnlineHelpInfoResponse,
   PublicAppSettings,
   ResizeFrame,
   SettingsUpdateInput,
@@ -334,6 +335,14 @@ export class AppStore {
     input: DeviceOnboardingCompleteRequest,
   ): Promise<RestApiResult<DeviceOnboardingCompleteResponse>> {
     return this.deps.rest.completeDeviceOnboarding(input);
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+  getOnlineHelp(): Promise<RestApiResult<OnlineHelpInfoResponse>> {
+    if (typeof this.deps.rest.getOnlineHelp !== "function") {
+      return Promise.resolve({ ok: false, status: 0, error: "Not supported" });
+    }
+    return this.deps.rest.getOnlineHelp();
   }
 
   // Spec: docs/architecture.md#3.3

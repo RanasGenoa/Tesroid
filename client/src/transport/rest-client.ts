@@ -7,6 +7,7 @@ import type {
   DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
+  OnlineHelpInfoResponse,
   PowerActionResult,
   PowerStatusSnapshot,
   PublicAppSettings,
@@ -50,6 +51,11 @@ export class FetchRestApiClient implements RestApiClientPort {
   // Spec: docs/specs/01-auth-security.md#2.1
   getStatus(): Promise<RestApiResult<SystemStatusResponse>> {
     return this.request<SystemStatusResponse>("GET", "/api/status");
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+  getOnlineHelp(): Promise<RestApiResult<OnlineHelpInfoResponse>> {
+    return this.request<OnlineHelpInfoResponse>("GET", "/api/help");
   }
 
   // Spec: docs/specs/08-observability.md#2.1

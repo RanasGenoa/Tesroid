@@ -1,0 +1,74 @@
+name: Deploy Online Help (GitHub Pages)
+
+on:
+  push:
+    branches: [main, "release/**"]
+    tags: ["v*.*.*"]
+    paths:
+      - "docs/wiki/**"
+      - "website/**"
+      - "package.json"
+      - ".github/workflows/docs-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install VitePress dependencies
+        working-directory: website
+        run: npm ci
+
+      - name: Resolve docs version from tag or package.json
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+) ]]; then
+            echo "docs_version=v${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          else
+            ver=$(node -p 'const v = require("./package.json").version; const m = /^(\d+)\.(\d+)/.exec(v); m ? `v${m[1]}.${m[2]}` : "latest"')
+            echo "docs_version=${ver}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build versioned GitHub Pages site + llms.txt
+        working-directory: website
+        env:
+          DOCS_VERSION: ${{ steps.ver.outputs.docs_version }}
+        run: npm run build:pages
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist-pages
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
