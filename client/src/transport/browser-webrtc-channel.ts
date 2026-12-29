@@ -38,6 +38,7 @@ export interface BrowserRtcSessionDescriptionLike {
 
 export interface BrowserRtcPeerConnectionLike {
   readonly iceGatheringState: string;
+  readonly iceConnectionState?: string;
   readonly connectionState?: string;
   readonly localDescription: BrowserRtcSessionDescriptionLike | null;
   createDataChannel(
@@ -50,6 +51,7 @@ export interface BrowserRtcPeerConnectionLike {
   getStats?(): Promise<BrowserRtcStatsReportLike>;
   close(): void;
   onicegatheringstatechange: ((event: unknown) => void) | null;
+  oniceconnectionstatechange?: ((event: unknown) => void) | null;
   onconnectionstatechange: ((event: unknown) => void) | null;
 }
 
@@ -139,34 +141,23 @@ function parseAnswerResponse(raw: unknown): WebRtcSignalAnswerResponse | null {
 }
 
 function parseIceConfigResponse(raw: unknown): RTCIceServer[] {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return [];
-  }
-  const record = raw as Record<string, unknown>;
-  if (!Array.isArray(record.iceServers)) {
-    return [];
-  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  const iceServers = (raw as Record<string, unknown>).iceServers;
+  if (!Array.isArray(iceServers)) return [];
   const result: RTCIceServer[] = [];
-  for (const item of record.iceServers) {
-    if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      continue;
-    }
+  for (const item of iceServers) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
     const entry = item as Record<string, unknown>;
-    let urls: string | string[] | null = null;
-    if (typeof entry.urls === "string" && entry.urls.trim().length > 0) {
-      urls = entry.urls.trim();
-    } else if (Array.isArray(entry.urls)) {
-      const list = entry.urls
-        .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
-        .map((u) => u.trim());
-      if (list.length > 0) {
-        urls = list;
-      }
-    }
-    if (urls === null) {
-      continue;
-    }
-    const server: RTCIceServer = {
+    const urls =
+      typeof entry.urls === "string" && entry.urls.trim().length > 0
+        ? entry.urls.trim()
+        : Array.isArray(entry.urls)
+          ? entry.urls
+              .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+              .map((u) => u.trim())
+          : [];
+    if (urls.length === 0) continue;
+    result.push({
       urls,
       ...(typeof entry.username === "string" && entry.username.length > 0
         ? { username: entry.username }
@@ -174,8 +165,7 @@ function parseIceConfigResponse(raw: unknown): RTCIceServer[] {
       ...(typeof entry.credential === "string" && entry.credential.length > 0
         ? { credential: entry.credential }
         : {}),
-    };
-    result.push(server);
+    });
   }
   return result;
 }
@@ -249,7 +239,31 @@ export function createBrowserWebRtcChannelFactory(
     let closeNotified = false;
     let pc: BrowserRtcPeerConnectionLike | null = null;
     let dc: BrowserRtcDataChannelLike | null = null;
+    let channelOpened = false;
+    let lastDetectedPath: WebRtcIcePath = "unknown";
     const abortController = typeof AbortController === "function" ? new AbortController() : null;
+
+    const emitPhase = (
+      phase: Parameters<NonNullable<WebRtcClientChannelLike["onphasechange"]>>[0],
+    ) => {
+      if (closed) return;
+      wrapper.onphasechange?.(phase);
+    };
+
+    const probeIcePath = async (): Promise<WebRtcIcePath> => {
+      if (closed || pc === null || typeof pc.getStats !== "function") {
+        return lastDetectedPath;
+      }
+      try {
+        const path = classifyWebRtcIcePathFromStats(await pc.getStats());
+        if (path !== "unknown") {
+          lastDetectedPath = path;
+        }
+        return lastDetectedPath;
+      } catch {
+        return lastDetectedPath;
+      }
+    };
 
     const notifyCloseOnce = () => {
       if (closeNotified) return;
@@ -276,6 +290,7 @@ export function createBrowserWebRtcChannelFactory(
       }
       if (pc !== null) {
         pc.onicegatheringstatechange = null;
+        pc.oniceconnectionstatechange = null;
         pc.onconnectionstatechange = null;
         try {
           pc.close();
@@ -335,6 +350,7 @@ export function createBrowserWebRtcChannelFactory(
       onmessage: null,
       onclose: null,
       onerror: null,
+      onphasechange: null,
     };
 
     void (async () => {
@@ -344,6 +360,7 @@ export function createBrowserWebRtcChannelFactory(
         if (closed) {
           return;
         }
+        emitPhase({ kind: "webrtc_fetching_ice" });
         let resolvedIceServers: RTCIceServer[];
         if (iceServers !== undefined) {
           resolvedIceServers = [...iceServers];
@@ -361,8 +378,9 @@ export function createBrowserWebRtcChannelFactory(
         if (closed) {
           return;
         }
+        const policy: RTCIceTransportPolicy = getIceTransportPolicy?.() ?? iceTransportPolicy;
         const rtcConfig: RTCConfiguration = {
-          iceTransportPolicy: getIceTransportPolicy?.() ?? iceTransportPolicy,
+          iceTransportPolicy: policy,
           ...(resolvedIceServers.length > 0 ? { iceServers: resolvedIceServers } : {}),
         };
         const peer = createPeerConnection(rtcConfig);
@@ -371,6 +389,18 @@ export function createBrowserWebRtcChannelFactory(
           return;
         }
         pc = peer;
+
+        peer.oniceconnectionstatechange = () => {
+          if (closed || channelOpened) return;
+          const iceState = peer.iceConnectionState;
+          if (iceState === "checking" || iceState === "connected" || iceState === "completed") {
+            void probeIcePath().then((icePath) => {
+              if (!closed && !channelOpened && icePath !== "unknown") {
+                emitPhase({ kind: "webrtc_ice_connecting", policy, icePath });
+              }
+            });
+          }
+        };
 
         peer.onconnectionstatechange = () => {
           if (closed) return;
@@ -386,8 +416,16 @@ export function createBrowserWebRtcChannelFactory(
 
         channel.onopen = () => {
           if (closed) return;
+          channelOpened = true;
           currentState = "open";
+          emitPhase({ kind: "transport_open", transport: "webrtc", icePath: lastDetectedPath });
           wrapper.onopen?.();
+          const prevPath = lastDetectedPath;
+          void probeIcePath().then((icePath) => {
+            if (!closed && icePath !== "unknown" && icePath !== prevPath) {
+              emitPhase({ kind: "transport_open", transport: "webrtc", icePath });
+            }
+          });
         };
         channel.onmessage = (event) => {
           if (closed) return;
@@ -407,6 +445,7 @@ export function createBrowserWebRtcChannelFactory(
           notifyCloseOnce();
         };
 
+        emitPhase({ kind: "webrtc_gathering_ice", policy });
         const offer = await peer.createOffer();
         if (closed) return;
         await peer.setLocalDescription(offer);
@@ -419,6 +458,7 @@ export function createBrowserWebRtcChannelFactory(
           throw new Error("Failed to create local offer SDP");
         }
 
+        emitPhase({ kind: "webrtc_signaling", policy });
         const requestBody: WebRtcSignalOfferRequest = { type: "offer", sdp: offerSdp };
         const response = await fetchImpl(`${baseUrl}/api/webrtc/signal`, {
           method: "POST",
@@ -446,6 +486,8 @@ export function createBrowserWebRtcChannelFactory(
         }
 
         await peer.setRemoteDescription(parsedAnswer);
+        if (closed || channelOpened) return;
+        emitPhase({ kind: "webrtc_ice_connecting", policy, icePath: lastDetectedPath });
       } catch (error) {
         failAndClose(error);
       }

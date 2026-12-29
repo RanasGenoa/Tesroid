@@ -21,6 +21,7 @@
   - `GET /api/metrics/summary`: 全保持サンプルの統計サマリ（サンプル数、計測時間秒、現在/平均/最小/最大 FPS、平均/最大 RTT、**10 秒窓差分値の合算による正確な総ドロップ数・総デコーダエラー数**、平均ビットレート、**符号付き平均 A/V ドリフトおよび先行/遅延が判別可能な統計値**、最終更新時刻）に加え、呼び出し時のみオンデマンド算出するオプショナルな `server` 診断ブロック（`cpuUsagePercent`（Linux `/proc/stat` 先頭行差分 %、初回・非 Linux・失敗時は `null`）、`loadAvg1m`、`cpuCores`、`requestViaRelay`（BYO 外部リレー経由の内部転送リクエストか））を返却（未計測時はサマリ数値項目 0 値）。常駐タイマーや外部コマンドは一切使用せず、内部リレー判定は起動時ランダムマーカーの定数時間比較＋外部からの同名ヘッダー除去により偽装を拒否し、トークン・内部マーカー・URL・IP は一切露出しない。
   - `GET /api/metrics/history?limit=`: 時系列履歴を返却（既定 `60` 件、正の整数へサニタイズ）。
   - `GET /api/health`（公開）: 稼働状態、稼働時間、現在時刻、エンコーダ稼働状態（実行有無、バックエンド、動作モード、圧縮設定、x264 プリセット、ドライバ名、直近フォールバック理由・時刻、キャプチャ解像度、エンコード解像度）、および**配信診断ブロック `streaming`**（ストリーミング状態 `stateKind`、現在 `streamEpoch`、リングバッファ使用バイト数 `ringBytes` と上限 `ringMaxBytes`・エントリ数 `ringEntryCount`、未消費占有率 `unconsumedOccupancyRatio`（[仕様書 03 §2.4](03-streaming-transport.md) の `calculateBufferHoldOccupancy` と同一式、確認済み PTS 未確立時は `0`）、CATCHUP 送出キュー長 `catchupQueueSize`）を返却する。セッション ID・IP・トークン等の識別子は含めない。
+  - `GET /api/status`（公開・端末ゲート配下）: 既存の認証・電源・`transportMode` 等に加え、初回ロード時点の接続診断フィールド `requestViaRelay: boolean`（`GET /api/metrics/summary` と同一の定数時間内部リレーマーカー比較。外部からの同名ヘッダー偽装は無視）および `webrtcTurnConfigured: boolean`（動的 TURN API または静的 TURN サーバーが設定済みか。URL・トークン・資格情報・IP は一切非露出）を返却する。
   - ※ メトリクスおよびテレメトリ REST API は、機密情報やサービス停止を伴わないためループバック接続の認証免除を維持し、外部 IP からの接続には Bearer トークンを必須とする。
   - ※ テスト音声出力機能（`POST /api/audio/test`）は不要のため仕様から完全削除する。
 
@@ -55,6 +56,9 @@
   - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`/`DEVICE`/`SECONDARY_DEVICE`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
   - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。
   - `webrtc_relay_lifecycle`: 外向き外部リレー接続の遷移（`phase`: `connecting` / `connected` / `disconnected` / `stopped`）。
+  - `webrtc_ice_lifecycle`: WebRTC シグナリングおよび ICE 経路確定の診断イベント。**IP アドレス・ポート・SDP 原文・資格情報・トークン・セッション ID は一切含めない**。
+    - `phase: "negotiated"`: Offer / Answer SDP 内の ICE 候補種別件数（`offerHost`, `offerSrflx`, `offerRelay`, `offerUdp`, `offerTcp`, `answerHost`, `answerSrflx`, `answerRelay`, `answerUdp`, `answerTcp`）、`answerGatherMs`、`viaRelay`。
+    - `phase: "connected" | "failed" | "timeout"`: サーバー側で選択された候補ペアの種別サマリ（`path`: `p2p` / `turn` / `unknown`、`localType`、`remoteType`、`protocol`: `udp` / `tcp` / `unknown`、`elapsedMs`）。
   - `auth_rate_limited`（Plan 009 Phase 1）: 認証 IP レート制限超過（`surface`: `http_auth` / `http_setup` / `http_reset_legacy` / `ws_upgrade` / `webrtc_signal`）。
   - `device_pairing_lifecycle`（Plan 009 Phase 2）: 端末承認ゲート操作（`action`: `invite_created` / `invite_consumed` / `pairing_started` / `pairing_approved` / `pairing_rejected` / `device_revoked` / `onboarding_completed` / `gate_disabled_reset` / `gate_toggled`（`enabled` 真偽値付き））。
   - `device_trust_lifecycle`（Plan 009 Phase 3）: PIN 省略記憶トークン操作（`action`: `issued` / `verified` / `rejected` / `revoked` / `revoked_all`）。
@@ -144,6 +148,14 @@
   - **Given** 稼働中のサーバー（認証 Bearer またはループバック）と BYO 外部リレークライアント
   - **When** 直接 HTTP 呼び出し（偽装ヘッダー付与含む）および外部リレー経由で `GET /api/metrics/summary` を呼び出す
   - **Then** 直接呼び出しでは `server` ブロックに CPU 使用率・1 分ロードアベレージ・コア数と `requestViaRelay: false` が返り（偽装ヘッダーは無視）、外部リレー経由の呼び出しでのみ `requestViaRelay: true` となり、レスポンスに内部マーカー・リレートークン・URL・IP が一切含まれない。
+- **AC-15 (`GET /api/status` の `requestViaRelay`・`webrtcTurnConfigured` 診断フィールドと偽装拒否)**:
+  - **Given** 稼働中のサーバー（TURN 構成あり／なし、BYO 外部リレークライアントあり）
+  - **When** 直接 HTTP 呼び出し（偽装 `x-tesroid-internal-relay` ヘッダー付与含む）および外部リレー経由で `GET /api/status` を呼び出す
+  - **Then** 直接呼び出しでは `requestViaRelay: false`（偽装ヘッダーは無視）、リレー経由では `requestViaRelay: true` となり、TURN 構成有無が `webrtcTurnConfigured` 真偽値として返り、レスポンスに URL・トークン・資格情報・内部マーカー・IP が一切含まれない。
+- **AC-16 (`webrtc_ice_lifecycle` 構造化ログの候補件数・経路サマリ記録と機密非出力)**:
+  - **Given** 記録用 `StructuredLogger` を注入した WebRTC シグナリングサーバー
+  - **When** Offer/Answer ネゴシエーション後に DataChannel が開通（`connected`）・開通前切断（`failed`）・タイムアウト（`timeout`）する
+  - **Then** `negotiated` で Offer/Answer の `host`/`srflx`/`relay`/`udp`/`tcp` 件数・`answerGatherMs`・`viaRelay`、`connected`/`failed`/`timeout` で `path`/`localType`/`remoteType`/`protocol`/`elapsedMs` が 1 行 JSON 記録され、出力文字列に IP アドレス・ポート・SDP 原文・トークン・セッション ID が一切含まれない。
 
 ---
 

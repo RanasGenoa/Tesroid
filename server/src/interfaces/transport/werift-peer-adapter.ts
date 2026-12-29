@@ -1,14 +1,31 @@
-import { WEBRTC_SIGNALING_LIMITS, type WebRtcIceServerConfig } from "@tesroid/shared";
+import {
+  classifyWebRtcIcePath,
+  normalizeWebRtcIceCandidateType,
+  normalizeWebRtcIceProtocol,
+  WEBRTC_SIGNALING_LIMITS,
+  type WebRtcIceCandidateType,
+  type WebRtcIcePath,
+  type WebRtcIceProtocol,
+  type WebRtcIceServerConfig,
+} from "@tesroid/shared";
 import { type RTCDataChannel, RTCPeerConnection } from "werift";
 import type {
   WebRtcChannelReadyState,
   WebRtcDataChannelLike,
 } from "./webrtc-data-channel-adapter.js";
 
+export interface WebRtcSelectedIcePairInfo {
+  readonly localType: WebRtcIceCandidateType;
+  readonly remoteType: WebRtcIceCandidateType;
+  readonly protocol: WebRtcIceProtocol;
+  readonly path: WebRtcIcePath;
+}
+
 export interface WebRtcServerPeerPort {
   acceptOfferAndCreateAnswer(offerSdp: string): Promise<string>;
   onDataChannel(handler: (channel: WebRtcDataChannelLike) => void): void;
   onDisconnected(handler: () => void): void;
+  getSelectedIcePair?(): WebRtcSelectedIcePairInfo | null;
   close(): void;
 }
 
@@ -260,6 +277,29 @@ export function createWeriftServerPeer(options?: WeriftServerPeerOptions): WebRt
 
     onDisconnected(handler: () => void): void {
       disconnectedHandler = handler;
+    },
+
+    getSelectedIcePair(): WebRtcSelectedIcePairInfo | null {
+      try {
+        for (const transport of pc.iceTransports) {
+          const pair = transport.getSelectedCandidatePair();
+          if (pair === null) {
+            continue;
+          }
+          const localType = normalizeWebRtcIceCandidateType(pair.local.type);
+          const remoteType = normalizeWebRtcIceCandidateType(pair.remote.type);
+          const protocol = normalizeWebRtcIceProtocol(pair.local.protocol ?? pair.remote.protocol);
+          return {
+            localType,
+            remoteType,
+            protocol,
+            path: classifyWebRtcIcePath(localType, remoteType),
+          };
+        }
+        return null;
+      } catch {
+        return null;
+      }
     },
 
     close(): void {

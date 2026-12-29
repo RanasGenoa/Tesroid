@@ -1,6 +1,7 @@
 import type { AppState, AppStore } from "../../state/index.js";
 import { el, touchButton } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
+import { formatConnectionAttemptDetail } from "./connection-status-formatter.js";
 
 export type StatusCardRoute =
   | "CONNECTING"
@@ -17,7 +18,8 @@ export function renderStatusScreenCard(
   store: AppStore,
 ): HTMLElement {
   switch (route) {
-    case "CONNECTING":
+    case "CONNECTING": {
+      const attempt = formatConnectionAttemptDetail(state.connectionPhase);
       return el(
         doc,
         "section",
@@ -25,9 +27,19 @@ export function renderStatusScreenCard(
         [
           el(doc, "div", { className: "spinner" }),
           el(doc, "h2", { text: "接続中..." }),
-          el(doc, "p", { text: "Tesroid サーバーへ接続しています。" }),
+          el(doc, "span", {
+            className: `connection-phase-badge connection-phase-badge--${attempt.tone}`,
+            text: attempt.badge,
+            attrs: { "data-testid": "connecting-transport-badge" },
+          }),
+          el(doc, "p", {
+            className: "connection-phase-detail",
+            text: attempt.detail,
+            attrs: { "data-testid": "connecting-transport-detail" },
+          }),
         ],
       );
+    }
 
     case "CONNECTION_ERROR":
       return el(

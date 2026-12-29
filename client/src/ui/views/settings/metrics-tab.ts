@@ -12,11 +12,12 @@ function formatConnectionStatus(
   transportKind: AppState["transportKind"],
   webrtcIcePath: AppState["webrtcIcePath"],
   server: ServerDiagnosticsSnapshot | undefined,
+  fallbackViaRelay: boolean,
 ): string {
   if (transportKind !== "webrtc") {
     return "WebSocket直結";
   }
-  const viaRelay = server?.requestViaRelay === true;
+  const viaRelay = server?.requestViaRelay ?? fallbackViaRelay;
   switch (webrtcIcePath) {
     case "p2p":
       return viaRelay ? "WebRTCリレー (P2P)" : "WebRTC直結 (P2P)";
@@ -102,7 +103,12 @@ export function renderMetricsTab(
   const statusCards: readonly [string, string, string][] = [
     [
       "接続状況",
-      formatConnectionStatus(state.transportKind, state.webrtcIcePath, summary?.server),
+      formatConnectionStatus(
+        state.transportKind,
+        state.webrtcIcePath,
+        summary?.server,
+        state.systemStatus?.requestViaRelay === true,
+      ),
       "metric-value metric-value--blue",
     ],
     [

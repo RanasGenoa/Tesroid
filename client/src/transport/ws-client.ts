@@ -143,12 +143,18 @@ export class ReconnectingWsClient implements WsTransportPort {
     const ws = this.createSocket(url);
     ws.binaryType = "arraybuffer";
     this.socket = ws;
+    this.handlers.onPhaseChange?.({ kind: "ws_connecting" });
 
     ws.onopen = () => {
       if (this.socket !== ws || this.lifecycle.kind === "MANUAL_DISCONNECTED") {
         return;
       }
       this.dispatch({ type: "SOCKET_OPENED" });
+      this.handlers?.onPhaseChange?.({
+        kind: "transport_open",
+        transport: "ws",
+        icePath: "unknown",
+      });
       this.handlers?.onOpen?.();
     };
 

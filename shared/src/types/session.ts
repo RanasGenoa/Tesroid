@@ -60,6 +60,8 @@ export interface SystemStatusResponse {
   readonly legacyPinRequired?: boolean;
   readonly devicePinlessEligible?: boolean;
   readonly transportMode?: TransportMode;
+  readonly requestViaRelay?: boolean;
+  readonly webrtcTurnConfigured?: boolean;
   readonly appVersion?: string;
 }
 

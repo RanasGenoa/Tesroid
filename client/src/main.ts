@@ -196,6 +196,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.route !== nextState.route ||
       prev.powerState !== nextState.powerState ||
       prev.wsStatus !== nextState.wsStatus ||
+      prev.connectionPhase !== nextState.connectionPhase ||
       prev.role !== nextState.role ||
       prev.health !== nextState.health ||
       prev.audioUnlockNeeded !== nextState.audioUnlockNeeded ||
@@ -224,6 +225,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
 
     if (
       prev.route !== nextState.route ||
+      prev.connectionPhase !== nextState.connectionPhase ||
       prev.systemStatus !== nextState.systemStatus ||
       prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
       prev.errorBanner !== nextState.errorBanner ||

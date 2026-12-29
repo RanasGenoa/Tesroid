@@ -12,6 +12,10 @@ import {
   LOCAL_SURVIVAL_MIN_BUFFERED_MS,
 } from "./app-state.js";
 import {
+  buildConnectionSessionPhase,
+  mapTransportPhaseToConnectionPhase,
+} from "./connection-phase.js";
+import {
   clearPausedLocationHash,
   isPausedLocationHash,
   markPausedLocationHash,
@@ -45,6 +49,7 @@ export class AuthSessionSlice {
   // Spec: docs/specs/01-auth-security.md#2.2
   async bootstrap(): Promise<void> {
     this.ctx.dispatch({ type: "SET_ROUTE", route: "CONNECTING" });
+    this.ctx.dispatch({ type: "SET_CONNECTION_PHASE", phase: { kind: "bootstrapping" } });
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
 
     const statusResult = await this.ctx.deps.rest.getStatus();
@@ -224,6 +229,7 @@ export class AuthSessionSlice {
     });
     this.ctx.syncPlaybackStateFromController();
     this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "DISCONNECTED" });
+    this.ctx.dispatch({ type: "SET_CONNECTION_PHASE", phase: { kind: "idle" } });
     this.ctx.dispatch({ type: "SET_LOCAL_BUFFER_SURVIVAL", active: false });
     this.ctx.dispatch({ type: "SET_AUTHENTICATED", authenticated: false });
     this.ctx.dispatch({ type: "SET_ROLE", role: null });
@@ -233,15 +239,31 @@ export class AuthSessionSlice {
     this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "CONNECTING" });
 
     this.ctx.deps.transport.connect(this.ctx.wsUrl, {
-      onOpen: () => {
-        if (this.ctx.isDisposed()) {
-          return;
-        }
-        this.authFrameSentOnCurrentConnection = false;
-        this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "CONNECTED" });
+      onPhaseChange: (phase) => {
+        if (this.ctx.isDisposed()) return;
         this.ctx.dispatch({
-          type: "SET_TRANSPORT_KIND",
-          transportKind: this.ctx.deps.transport.getTransportKind?.() ?? "ws",
+          type: "SET_CONNECTION_PHASE",
+          phase: mapTransportPhaseToConnectionPhase(phase, this.ctx.getState().systemStatus),
+        });
+        if (phase.kind === "transport_open" && phase.icePath !== "unknown") {
+          this.ctx.dispatch({ type: "SET_WEBRTC_ICE_PATH", icePath: phase.icePath });
+        }
+      },
+      onOpen: () => {
+        if (this.ctx.isDisposed()) return;
+        this.authFrameSentOnCurrentConnection = false;
+        const transportKind = this.ctx.deps.transport.getTransportKind?.() ?? "ws";
+        const { systemStatus, webrtcIcePath } = this.ctx.getState();
+        this.ctx.dispatch({ type: "SET_WS_STATUS", wsStatus: "CONNECTED" });
+        this.ctx.dispatch({ type: "SET_TRANSPORT_KIND", transportKind });
+        this.ctx.dispatch({
+          type: "SET_CONNECTION_PHASE",
+          phase: buildConnectionSessionPhase(
+            "authenticating",
+            transportKind,
+            systemStatus,
+            webrtcIcePath,
+          ),
         });
         this.ctx.dispatch({ type: "SET_LOCAL_BUFFER_SURVIVAL", active: false });
         if (this.ctx.deps.playback.getStreamingState().kind !== "STANDBY") {
@@ -386,6 +408,12 @@ export class AuthSessionSlice {
     this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: null });
     this.ctx.dispatch({ type: "SET_LAST_CLOSE_REASON", reason: null });
     this.ctx.dispatch({ type: "SET_AUDIO_UNLOCK_NEEDED", needed: false });
+    const transport = this.ctx.deps.transport.getTransportKind?.() ?? "ws";
+    const { systemStatus, webrtcIcePath } = this.ctx.getState();
+    this.ctx.dispatch({
+      type: "SET_CONNECTION_PHASE",
+      phase: buildConnectionSessionPhase("connected", transport, systemStatus, webrtcIcePath),
+    });
     this.ctx.dispatch({ type: "SET_ROUTE", route: "STREAMING" });
     this.ctx.applyAuthoritativeSettings(message.settings);
 
