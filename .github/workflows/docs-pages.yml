@@ -2,7 +2,7 @@ name: Deploy Online Help (GitHub Pages)
 
 on:
   push:
-    branches: [main, "release/**"]
+    branches: [main]
     tags: ["v*.*.*"]
     paths:
       - "docs/wiki/**"
@@ -38,12 +38,10 @@ jobs:
         working-directory: website
         run: npm ci
 
-      - name: Resolve docs version from tag, release branch, or package.json
+      - name: Resolve docs version from tag or package.json
         id: ver
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+) ]]; then
-            echo "docs_version=v${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-          elif [[ "${GITHUB_REF_NAME}" =~ ^release/v([0-9]+\.[0-9]+) ]]; then
             echo "docs_version=v${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
           else
             ver=$(node -p 'const v = require("./package.json").version; const m = /^(\d+)\.(\d+)/.exec(v); m ? `v${m[1]}.${m[2]}` : "latest"')
