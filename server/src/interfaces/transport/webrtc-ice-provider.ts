@@ -118,6 +118,48 @@ interface CachedTurnServers {
   readonly expiresAtMs: number;
 }
 
+function hasTurnSchemeUrl(server: WebRtcIceServerConfig): boolean {
+  const urls = typeof server.urls === "string" ? [server.urls] : server.urls;
+  return urls.some((raw) => {
+    const lower = raw.trim().toLowerCase();
+    return lower.startsWith("turn:") || lower.startsWith("turns:");
+  });
+}
+
+function isDynamicTurnEnvConfigured(
+  env: Pick<ServerEnvConfig, "transportMode" | "webrtcTurnApiUrl" | "webrtcTurnApiToken">,
+): boolean {
+  if ((env.transportMode ?? "ws") === "ws") {
+    return false;
+  }
+  const url = env.webrtcTurnApiUrl ?? null;
+  const token = env.webrtcTurnApiToken ?? null;
+  if (url === null || token === null || token.trim().length === 0) {
+    return false;
+  }
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// Spec: docs/specs/08-observability.md#2.1 (AC-15)
+export function isWebRtcTurnConfigured(
+  env: Pick<
+    ServerEnvConfig,
+    "transportMode" | "webrtcIceServersJson" | "webrtcTurnApiUrl" | "webrtcTurnApiToken"
+  >,
+): boolean {
+  if ((env.transportMode ?? "ws") === "ws") {
+    return false;
+  }
+  if (isDynamicTurnEnvConfigured(env)) {
+    return true;
+  }
+  return parseClientIceServers(env.webrtcIceServersJson, true).some(hasTurnSchemeUrl);
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-42, AC-43) / docs/specs/09-deploy-infra.md#2.4 (AC-11)
 export class WebRtcIceServerProvider {
   private readonly env: WebRtcIceServerProviderOptions["env"];
@@ -135,19 +177,11 @@ export class WebRtcIceServerProvider {
   }
 
   isDynamicTurnEnabled(): boolean {
-    if ((this.env.transportMode ?? "ws") === "ws") {
-      return false;
-    }
-    const url = this.env.webrtcTurnApiUrl ?? null;
-    const token = this.env.webrtcTurnApiToken ?? null;
-    if (url === null || token === null || token.trim().length === 0) {
-      return false;
-    }
-    try {
-      return new URL(url).protocol === "https:";
-    } catch {
-      return false;
-    }
+    return isDynamicTurnEnvConfigured(this.env);
+  }
+
+  isTurnConfigured(): boolean {
+    return isWebRtcTurnConfigured(this.env);
   }
 
   async getIceServers(options: {

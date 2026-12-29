@@ -21,6 +21,7 @@ import type {
   WsConnectionStatus,
   WsTransportPort,
 } from "../transport/ports.js";
+import type { ConnectionAttemptPhase } from "./connection-phase.js";
 import type { TabSessionStoragePort } from "./session-storage.js";
 
 export type AppRoute =
@@ -71,6 +72,7 @@ export interface HudUiState {
 export interface AppState {
   readonly route: AppRoute;
   readonly wsStatus: WsConnectionStatus;
+  readonly connectionPhase: ConnectionAttemptPhase;
   readonly transportKind: ClientTransportKind;
   readonly webrtcIcePath: WebRtcIcePath;
   readonly powerState: PowerState;
@@ -94,6 +96,7 @@ export type AppAction =
   | { readonly type: "SET_ROUTE"; readonly route: AppRoute }
   | { readonly type: "SET_SYSTEM_STATUS"; readonly status: SystemStatusResponse }
   | { readonly type: "SET_WS_STATUS"; readonly wsStatus: WsConnectionStatus }
+  | { readonly type: "SET_CONNECTION_PHASE"; readonly phase: ConnectionAttemptPhase }
   | { readonly type: "SET_TRANSPORT_KIND"; readonly transportKind: ClientTransportKind }
   | { readonly type: "SET_WEBRTC_ICE_PATH"; readonly icePath: WebRtcIcePath }
   | { readonly type: "SET_POWER_STATE"; readonly powerState: PowerState }
@@ -226,6 +229,7 @@ export function createInitialAppState(): AppState {
   return {
     route: "CONNECTING",
     wsStatus: "DISCONNECTED",
+    connectionPhase: { kind: "bootstrapping" },
     transportKind: "ws",
     webrtcIcePath: "unknown",
     powerState: "STOPPED",

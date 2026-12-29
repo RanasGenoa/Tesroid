@@ -18,8 +18,11 @@ import type {
   SystemResetResponse,
   SystemStatusResponse,
   TelemetrySessionSummary,
+  WebRtcIcePath,
   WsCloseCode,
 } from "@tesroid/shared";
+
+export type { WebRtcIcePath };
 
 export interface ClientTimerHandle {
   cancel(): void;
@@ -86,14 +89,29 @@ export interface WsCloseEventInfo {
   readonly terminal: boolean;
 }
 
+export type TransportAttemptPhase =
+  | { readonly kind: "ws_connecting" }
+  | { readonly kind: "webrtc_fetching_ice" }
+  | { readonly kind: "webrtc_gathering_ice"; readonly policy: RTCIceTransportPolicy }
+  | { readonly kind: "webrtc_signaling"; readonly policy: RTCIceTransportPolicy }
+  | {
+      readonly kind: "webrtc_ice_connecting";
+      readonly policy: RTCIceTransportPolicy;
+      readonly icePath: WebRtcIcePath;
+    }
+  | {
+      readonly kind: "transport_open";
+      readonly transport: ClientTransportKind;
+      readonly icePath: WebRtcIcePath;
+    };
+
 export interface WsClientHandlers {
   readonly onOpen?: () => void;
   readonly onBinaryMessage: (data: Uint8Array) => void;
   readonly onClose?: (info: WsCloseEventInfo) => void;
   readonly onError?: () => void;
+  readonly onPhaseChange?: (phase: TransportAttemptPhase) => void;
 }
-
-export type WebRtcIcePath = "p2p" | "turn" | "unknown";
 
 export interface WsTransportPort {
   connect(url: string, handlers: WsClientHandlers): void;
@@ -116,6 +134,7 @@ export interface WebRtcClientChannelLike {
   onmessage: ((data: Uint8Array) => void) | null;
   onclose: (() => void) | null;
   onerror: ((error: unknown) => void) | null;
+  onphasechange?: ((phase: TransportAttemptPhase) => void) | null;
 }
 
 export type WebRtcClientChannelFactory = (url: string) => WebRtcClientChannelLike;

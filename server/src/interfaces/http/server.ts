@@ -69,7 +69,7 @@ export function createHttpServer(
   });
 
   const internalRelayMarker = randomBytes(16).toString("hex");
-  registerAuthAndSettingsRoutes(app, container);
+  registerAuthAndSettingsRoutes(app, container, { internalRelayMarker });
   registerPairingRoutes(app, container, { internalRelayMarker });
   registerPowerAndStreamRoutes(app, container);
   registerObservabilityRoutes(app, container, {
@@ -79,7 +79,7 @@ export function createHttpServer(
   if ((container.env.transportMode ?? "ws") !== "webrtc") {
     registerWebSocketGateway(app, container);
   }
-  registerWebRtcSignalRoutes(app, container, options?.webrtc);
+  registerWebRtcSignalRoutes(app, container, { ...options?.webrtc, internalRelayMarker });
   registerStaticFrontend(
     app,
     container.env.clientDistPath,

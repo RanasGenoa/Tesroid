@@ -10,6 +10,7 @@ import {
   WebRtcPeerRegistry,
   type WebRtcServerPeerFactory,
 } from "../transport/webrtc-peer-registry.js";
+import { INTERNAL_RELAY_HEADER, isInternalRelayRequest } from "../transport/webrtc-relay-client.js";
 import { createWeriftServerPeer } from "../transport/werift-peer-adapter.js";
 import { createAuthRateLimitHook } from "./auth-middleware.js";
 import {
@@ -26,6 +27,7 @@ export interface WebRtcSignalRouteOptions {
   readonly handshakeTimeoutMs?: number;
   readonly iceProvider?: WebRtcIceServerProvider;
   readonly turnFetch?: WebRtcTurnFetchLike;
+  readonly internalRelayMarker?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +127,10 @@ export function registerWebRtcSignalRoutes(
 
       const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
       const trustToken = extractRawTrustCookie(request);
+      const viaRelay = isInternalRelayRequest(
+        request.headers[INTERNAL_RELAY_HEADER],
+        options?.internalRelayMarker,
+      );
       const iceServers = await iceProvider.getIceServers({
         includeCredentials: container.deviceAuth.isGateEnabled() && deviceId !== null,
       });
@@ -133,6 +139,7 @@ export function registerWebRtcSignalRoutes(
         deviceId,
         trustToken,
         iceServers,
+        viaRelay,
       });
 
       if (!result.ok) {

@@ -36,6 +36,7 @@ function detachChannelHandlers(channel: WebRtcClientChannelLike): void {
   channel.onmessage = null;
   channel.onclose = null;
   channel.onerror = null;
+  channel.onphasechange = null;
 }
 
 function mapSignalingToWsStatus(state: SignalingState): WsConnectionStatus {
@@ -180,6 +181,11 @@ export class WebRtcClientTransport implements WsTransportPort {
     channel.onopen = () => {
       if (this.channel !== channel) return;
       this.dispatch({ type: "DATA_CHANNEL_OPEN" });
+    };
+
+    channel.onphasechange = (phase) => {
+      if (this.channel !== channel) return;
+      this.handlers?.onPhaseChange?.(phase);
     };
 
     channel.onmessage = (chunk) => {

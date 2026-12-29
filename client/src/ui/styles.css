@@ -336,6 +336,41 @@ textarea {
   line-height: 1.6;
 }
 
+.connection-phase-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+}
+
+.connection-phase-badge--ws {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.18);
+  color: #bae6fd;
+}
+
+.connection-phase-badge--p2p {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+}
+
+.connection-phase-badge--turn {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.connection-phase-detail {
+  min-height: 1.5em;
+}
+
 /* ロックアウト画面 */
 .lockout-card {
   border-color: var(--danger-color);
