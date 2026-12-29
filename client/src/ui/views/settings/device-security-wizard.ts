@@ -1,6 +1,9 @@
 import type { AdminInviteResponse, DeviceGateStatusResponse } from "@tesroid/shared";
 import { el, touchButton } from "../../dom.js";
+import { buildSafeQrElement } from "../../qr-svg.js";
 import type { GeneralTabContext } from "./context.js";
+
+export { buildSafeQrElement };
 
 type InvitePollTimerHandle = ReturnType<GeneralTabContext["clock"]["setTimeout"]>;
 
@@ -31,41 +34,13 @@ export interface DeviceSecurityState {
 }
 
 export const DEVICE_AUTH_NOTICES: readonly string[] = [
-  "固定ドメインの HTTPS URL が必須です（再起動等で URL が動的に変わる環境では Cookie が引き継がれず使用できません）。",
+  "固定ドメインの HTTPS URL（*.workers.dev や独自ドメイン等）が必須です（再起動のたびに URL が変わる一時トンネル等では Cookie が引き継がれず使用できません）。",
   "端末識別は Cookie で行います。別ブラウザへの切替・シークレットモード・Cookie 削除・機種変更をすると未承認扱いとなりログインできなくなります。",
   "管理用スマホで開いた /pair/admin/ を標準ブラウザのブックマークに必ず保存してください（「ホーム画面に追加」によるアプリ化は OS 仕様で Cookie 領域が分離されるため非対応です）。",
   "万一スマホ紛失や Cookie 消失で入れなくなった場合は、サーバー永続データ内の device-auth.json を削除して再起動すると、設定や Chrome ログインを保持したまま解除できます。",
 ];
 
 export const INVITE_POLL_INTERVAL_MS = 2_000;
-
-export function buildSafeQrElement(doc: Document, svgMarkup: string): HTMLElement {
-  const wrap = el(doc, "div", {
-    className: "qr-svg-wrap",
-    attrs: { "data-testid": "admin-invite-qr-svg" },
-  });
-  const Parser = globalThis.DOMParser;
-  if (typeof Parser === "function") {
-    const parsed = new Parser().parseFromString(svgMarkup, "image/svg+xml");
-    const svg = parsed.documentElement;
-    if (svg && svg.nodeName.toLowerCase() === "svg") {
-      for (const unsafe of [...svg.querySelectorAll("script, foreignObject")]) {
-        unsafe.remove();
-      }
-      for (const node of [svg, ...svg.querySelectorAll("*")]) {
-        for (const attr of [...node.attributes]) {
-          if (attr.name.toLowerCase().startsWith("on")) {
-            node.removeAttribute(attr.name);
-          }
-        }
-      }
-      wrap.appendChild(doc.importNode(svg, true));
-      return wrap;
-    }
-  }
-  wrap.textContent = "QR";
-  return wrap;
-}
 
 export function stopInvitePoll(sec: DeviceSecurityState, ctx?: GeneralTabContext): void {
   if (sec.pollTimer !== null) {

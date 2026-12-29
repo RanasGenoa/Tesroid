@@ -19,9 +19,14 @@ description: 自宅ルーターのポート 80/443 を開放し、Caddy また�
 ```dotenv
 TRANSPORT_MODE=ws
 TESROID_PORT=9001
-# リバースプロキシが同一ホスト上なら loopback、別 Docker ネットワークなら true
+# ホスト上のリバースプロキシ + network_mode: host の場合: loopback
+# デフォルトのブリッジ構成（ports: "127.0.0.1:9001:8080"）で接続元が Docker ブリッジ IP になる場合: true
 TRUST_PROXY=loopback
 ```
+
+::: warning `TRUST_PROXY` とポート公開の注意
+Docker のデフォルトブリッジ構成では、ホスト上の Caddy / Nginx からの接続元 IP は `127.0.0.1` ではなく `<Docker ブリッジゲートウェイ IP>` になります。この場合 `TRUST_PROXY=loopback` は一致しないため、Compose の `ports:` を `"127.0.0.1:9001:8080"` に制限（またはファイアウォールで外部からの `9001` を遮断）した上で `TRUST_PROXY=true` を設定してください。
+:::
 
 ## リバースプロキシ設定例
 
@@ -42,6 +47,11 @@ TRUST_PROXY=loopback
 Nginx はデフォルトでレスポンスをバッファリングするため、`proxy_buffering off;` と WebSocket アップグレードヘッダーが必須です。
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl http2;
     server_name <your-subdomain>.your-domain.com;
@@ -53,14 +63,15 @@ server {
         proxy_pass http://127.0.0.1:9001;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
+        proxy_request_buffering off;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
     }
 }
 ```

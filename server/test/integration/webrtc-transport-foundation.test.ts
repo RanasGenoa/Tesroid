@@ -171,11 +171,14 @@ function makeEnv(dataDir: string): ServerEnvConfig {
   };
 }
 
-async function flushAsync(): Promise<void> {
-  for (let i = 0; i < 30; i += 1) {
-    await Promise.resolve();
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for condition after ${timeoutMs}ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  await new Promise((resolve) => setTimeout(resolve, 25));
 }
 
 afterEach(async () => {
@@ -224,7 +227,9 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
       });
 
       expect(client1.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }))).toBe(true);
-      await flushAsync();
+      await waitForCondition(() =>
+        controls1.some((m) => m.type === "AUTH_OK" && m.role === "PRIMARY"),
+      );
       expect(controls1.some((m) => m.type === "AUTH_OK" && m.role === "PRIMARY")).toBe(true);
 
       // 256 KiB H.264 video frame chunks cleanly within 16 KiB payload MTU and restores byte-exact.
@@ -273,7 +278,11 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
         onClose: (info) => closes2.push(info),
       });
       expect(client2.sendBinary(encodeAuthFrame({ kind: "PRIMARY_PIN", pin: "1234" }))).toBe(true);
-      await flushAsync();
+      await waitForCondition(
+        () =>
+          controls2.some((m) => m.type === "AUTH_OK" && m.role === "PRIMARY") &&
+          closes1.length === 1,
+      );
 
       expect(controls2.some((m) => m.type === "AUTH_OK" && m.role === "PRIMARY")).toBe(true);
       expect(closes1).toHaveLength(1);
@@ -282,7 +291,7 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
 
       // Lockout-equivalent closeAllWithPolicyViolation -> second client receives terminal WS 1008.
       container.session.closeAllWithPolicyViolation("Policy lockout");
-      await flushAsync();
+      await waitForCondition(() => closes2.length === 1);
       expect(closes2).toHaveLength(1);
       expect(closes2[0]).toMatchObject({ code: WS_CLOSE_CODE.POLICY_VIOLATION, terminal: true });
       expect(client2.getStatus()).toBe("TERMINAL_CLOSED");
@@ -309,7 +318,7 @@ describe("仕様 03 AC-35 DataChannel アダプタ経由の既存配信・セッ
         onClose: (info) => closes3.push(info),
       });
       adapter3.close(WS_CLOSE_CODE.DEVICE_REVOKED, "Device revoked");
-      await flushAsync();
+      await waitForCondition(() => closes3.length === 1 && serverCloseCodes.length === 1);
       expect(closes3).toHaveLength(1);
       expect(closes3[0]).toMatchObject({ code: WS_CLOSE_CODE.DEVICE_REVOKED, terminal: true });
       expect(serverCloseCodes).toEqual([WS_CLOSE_CODE.DEVICE_REVOKED]);

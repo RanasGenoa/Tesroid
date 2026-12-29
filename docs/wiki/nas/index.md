@@ -9,8 +9,8 @@ description: TrueNAS SCALE、UGREEN NASync、QNAP Container Station、Synology C
 
 ## 全 NAS 共通の 4 つの重要ポイント
 
-1. **Cloudflare Worker のデプロイは手元の PC で行う**: NAS の Docker GUI では `npx wrangler` を動かしにくいため、[方式 3（WebRTC + Cloudflare Workers）](/network/cloudflare-webrtc) を使う場合は手元の PC（Windows / macOS）で Worker をデプロイし、控えた 4〜7 個の環境変数だけを NAS へ貼り付けます。
-2. **`shm_size: "2gb"` を必ず設定する**: Docker の既定（64 MB）のままだと Chrome のタブが頻繁にクラッシュします。
+1. **Cloudflare Worker のデプロイは手元の PC で行う**: NAS の Docker GUI では `npx wrangler` を動かしにくいため、[方式 3（WebRTC + Cloudflare Workers）](/network/cloudflare-webrtc) を使う場合は手元の PC（Windows / macOS / Linux）で Worker をデプロイし、控えた 4〜7 個の環境変数だけを NAS へ貼り付けます。
+2. **`shm_size: "1g"` を必ず設定する**: Docker の既定（64 MB）のままだと Chrome のタブが頻繁にクラッシュします（メモリ 8 GB 以上の NAS では `"2g"` へ増やしても問題ありません）。
 3. **`WEBRTC_ICE_SERVERS` のクォートに注意**:
    - **GUI の Key / Value フォーム**: 外側の `'...'` を付けず `[{"urls":"stun:stun.l.google.com:19302"}]` をそのまま入力。
    - **Compose YAML に直書き**: YAML 構文エラー防止のためシングルクォートで囲む（`'[{"urls":"stun:stun.l.google.com:19302"}]'`）。
@@ -24,9 +24,11 @@ Portainer / UGREEN Docker / QNAP Container Station / TrueNAS SCALE（Install via
 services:
   tesroid:
     image: ghcr.io/ranasgenoa/tesroid:latest
+    platform: linux/amd64
     container_name: tesroid
+    init: true
     restart: unless-stopped
-    shm_size: "2gb"
+    shm_size: "1g"
     ports:
       - "9001:8080"
     devices:
@@ -42,10 +44,10 @@ services:
       # WEBRTC_TURN_API_TOKEN: "<TURN API Token>"
       # WEBRTC_TURN_TTL_SECONDS: "3600"
     volumes:
-      - tesroid_data:/data
+      - tesroid-data:/data
 
 volumes:
-  tesroid_data:
+  tesroid-data:
 ```
 
 ## 機種別の補足

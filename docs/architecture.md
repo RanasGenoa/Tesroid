@@ -53,6 +53,7 @@ Tesroid/
 │       ├── state/                   # [Stub-First] ストリーミング状態機械 (判別ユニオン・単一遷移関数・純粋セレクタ)
 │       ├── transport/               # [Plan 010] DataChannel 16KiB 分割/再構成・クローズ封筒・シグナリング状態機械 (ランタイム依存ゼロ)
 │       ├── auth/                    # ペアリング状態機械・検証正典 (ランタイム依存ゼロ)
+│       ├── help/                    # オンラインヘルプ URL / バージョン解決正典 (ランタイム依存ゼロ)
 │       └── types/                   # ライフサイクル状態, セッションロール, メトリクス, テレメトリ型
 ├── server/                          # [Workspace] バックエンド (Modular Monolith)
 │   └── src/
@@ -67,10 +68,10 @@ Tesroid/
 │       │   ├── power/               # 単一ライフサイクル状態機械・排他タイマー・ドメイン間Port定義
 │       │   └── observability/       # 360件メトリクス集計・オプトインJSONLテレメトリ(10MiB/15世代)
 │       ├── app/                     # DI コンテナ配線 & ストリーム世代/イベント調停 (Coordinator)
-│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)・選択式 WebRTC アダプタ (transport/)
+│       └── interfaces/              # HTTP REST ルート・認証ミドルウェア・WS ゲートウェイ (/ws)・選択式 WebRTC アダプタ / 外向きリレー (transport/)
 └── client/                          # [Workspace] フロントエンド (ステートレス・タッチ専用)
     └── src/
-        ├── transport/               # WS 自動再接続・排他的接続状態機械(ws-client-state)・バイナリ送受信・REST API クライアント
+        ├── transport/               # WS/WebRTC 切替ラッパー・排他的接続状態機械・バイナリ送受信・REST API クライアント
         ├── media/                   # playback-controller(facade+スライス)・streamEpochゲート・pre-decode圧縮蓄積・LIVE/CATCHUP描画スロット・マスタークロック(sync-clock+jitter-stall-estimator)・映像/音声デコーダ状態機械(video-decoder-state/audio-decoder-state)・音声 lifecycle 状態機械(audio-player-state+scheduler+pcm-queue)
         ├── input/                   # 上端20pxガード・スロップ/デバウンス・余白除外座標変換
         ├── observability/           # 10秒差分メトリクス計測・オプトインJSONLバッチ送信
@@ -89,7 +90,7 @@ flowchart LR
   end
 
   subgraph Server["server"]
-    IF["interfaces (HTTP / WS)"]
+    IF["interfaces (HTTP / WS / WebRTC)"]
     APP["app (DI Container / Coordinator)"]
     DOM["domains (power / session / auth / settings / browser / encoder / streaming / observability)"]
     INF["infra (fs / process / clock / env)"]
@@ -130,7 +131,7 @@ flowchart LR
 | **`server/domains/*`** | 同一ドメイン内部, 自身の Port インターフェース, `infra` の最小契約 (`Clock` 等), `shared` | **他ドメインの具象クラス直接参照**, `server/interfaces` (Fastify/WS 型), `server/app` |
 | **`server/app`** | `domains/*`, `infra/*`, `shared/*` | `server/interfaces` のリクエスト/レスポンス詳細 |
 | **`server/interfaces`** | `app`, ドメイン公開契約/DTO, `shared/*` | `domains` 内部のプライベート状態、`infra` への直接書き込み |
-| **`client/transport`** | ブラウザ通信 API (`fetch`, `WebSocket`), `shared/*` | `client/ui`, `client/media`, `localStorage` |
+| **`client/transport`** | ブラウザ通信 API (`fetch`, `WebSocket`, `RTCPeerConnection`), `shared/*` | `client/ui`, `client/media`, `localStorage` |
 | **`client/media`, `input`, `observability`** | WebCodecs / Canvas / WebAudio / DOM Pointer, `transport` Port, `shared/*` | `client/ui` の DOM コンポーネント, `localStorage`, `<video>` |
 | **`client/state`** | `transport`, `media`/`input`/`observability` 制御面, `shared/*`, `sessionStorage` | `localStorage`, 生の HTML テンプレート構築 |
 | **`client/ui`** | `state`, `shared/settings` (表示メタデータ), DOM API | `transport` 生ソケット、`media` キュー/デコーダ内部、`window.prompt`/`confirm`、`<video>` |
@@ -406,4 +407,4 @@ V2 基盤は以下の順で依存関係のない下位層（`shared`）から上
 | **Phase 5** | **マルチ GPU エンコーダ & 統合ストリーミング** | `domains/encoder` (NVENC→AMD→Intel→Software 検出・フォールバック, Annex-B→AVCC/OggOpus, マスタークロック + ウォッチドッグ), `domains/streaming` (`streaming-controller` による単一遷移関数駆動・副作用実行, 60s/48MiB リングバッファ, ビットレート連動ヒステリシス, リンク認識 CATCHUP, Hold 連動), `POST /api/stream/reset` | Phase 4 | [仕様書 05](specs/05-encoder-gpu.md) AC-01〜04 & [仕様書 03](specs/03-streaming-transport.md) AC-01〜06 が PASS |
 | **Phase 6** | **観測性基盤（メトリクス & テレメトリ）** | `domains/observability` (360 件集計, 10 秒差分, 遅延 JSONL 10 MiB / 15 世代, ループバック免除ミドルウェア), `/api/health`, `/api/metrics/*`, `/api/telemetry/*` | Phase 5 | [仕様書 08](specs/08-observability.md) AC-01〜04 が PASS |
 | **Phase 7** | **クライアント再生エンジン & タッチ前処理** | `client/transport`, `client/media` (`playback-controller` による単一遷移関数駆動, `streamEpoch` ゲート, LIVE/CATCHUP キュー分離, 単一マスタークロック同期, `<canvas desynchronized>`, Web Audio `1.0x` + 40ms 保護), `client/input` (20px 上端ガード/スロップ/余白除外), `client/observability` | Phase 1, 6 | [仕様書 04](specs/04-client-playback-avsync.md) AC-01〜05（4 秒以内収束・GPU 解放 100%・真のドリフト）& [仕様書 06](specs/06-browser-input-cdp.md) AC-02 クライアント側が PASS |
-| **Phase 8** | **車載 UI & コンテナ/CI 完成** | `client/state` & `client/ui` (2 段ウィザード, PIN/4000/4009/ロックアウト画面, 常設 HUD, 相互排他ドロワー, YouTube 限定検索バー, 3 タブ設定, アプリ内モーダル統一), `Dockerfile`, Compose 4 系統, `entrypoint.sh`, `install.sh`, `pc-proxy.mjs` | Phase 7 | [仕様書 07](specs/07-ui-hud-settings.md) AC-01〜05 & [仕様書 09](specs/09-deploy-infra.md) AC-01〜05 & ビルド後 DOM 検証が全 PASS |
+| **Phase 8** | **車載 UI & コンテナ/CI 完成** | `client/state` & `client/ui` (2 段ウィザード, PIN/4000/4009/ロックアウト画面, 常設 HUD, 相互排他ドロワー, YouTube 限定検索バー, 3 タブ設定, アプリ内モーダル統一), `Dockerfile`, 単一 `docker-compose.yml`（`cpu` / `vaapi` / `nvidia` の 3 プロファイル）, `entrypoint.sh`, `install.sh` / `install.ps1`, `pc-proxy.mjs` | Phase 7 | [仕様書 07](specs/07-ui-hud-settings.md) AC-01〜05 & [仕様書 09](specs/09-deploy-infra.md) AC-01〜05 & ビルド後 DOM 検証が全 PASS |

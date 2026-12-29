@@ -63,6 +63,28 @@ const DEFAULT_LIST_PROCESSES_TIMEOUT_MS = 5_000;
 const EXEC_KILL_ESCALATION_MS = 200;
 const DEFAULT_BOUNDED_LOG_MAX_BYTES = 2_000_000;
 
+export const SERVER_SECRET_ENV_KEYS = [
+  "TUNNEL_TOKEN",
+  "WEBRTC_RELAY_TOKEN",
+  "WEBRTC_TURN_API_TOKEN",
+] as const;
+
+// Spec: docs/specs/09-deploy-infra.md#2.4 — サーバー専用シークレットを Chrome / FFmpeg 等の子プロセス環境へ一切露出させない。
+export function sanitizeChildProcessEnv(
+  baseEnv: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value !== undefined) {
+      sanitized[key] = value;
+    }
+  }
+  for (const secretKey of SERVER_SECRET_ENV_KEYS) {
+    delete sanitized[secretKey];
+  }
+  return sanitized;
+}
+
 function toUint8Array(chunk: unknown): Uint8Array {
   if (chunk instanceof Uint8Array) {
     return new Uint8Array(chunk);
@@ -191,7 +213,7 @@ export class NodeProcessRunner implements ProcessRunner {
   // Spec: docs/specs/05-encoder-gpu.md#2.1
   spawn(options: SpawnOptions): ManagedProcess {
     const child = nodeSpawn(options.command, [...options.args], {
-      env: options.env,
+      env: sanitizeChildProcessEnv(options.env ?? process.env),
       cwd: options.cwd,
       detached: options.detached,
       stdio: ["ignore", "pipe", "pipe"],
@@ -207,7 +229,7 @@ export class NodeProcessRunner implements ProcessRunner {
   ): Promise<ExecResult> {
     return new Promise((resolve) => {
       const child = nodeSpawn(command, [...args], {
-        env: options?.env,
+        env: sanitizeChildProcessEnv(options?.env ?? process.env),
         stdio: ["ignore", "pipe", "pipe"],
       });
 

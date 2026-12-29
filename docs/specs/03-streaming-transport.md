@@ -340,7 +340,7 @@
 - **AC-42 (`GET /api/webrtc/ice-config` によるクライアント ICE 設定配布と TURN 資格情報の fail-safe 保護)**:
   - **Given** `WEBRTC_ICE_SERVERS` に公開 STUN と資格情報付き TURN を設定したサーバー、および `iceServers` 未指定のクライアント
   - **When** `TRANSPORT_MODE=ws`・`both`（`deviceGate` OFF / ON 未承認 / ON 承認済み）で `GET /api/webrtc/ice-config` を呼び出し、クライアントで WebRTC チャネルを開通させる
-  - **Then** `ws` 時は `404`、`deviceGate` ON 未承認は `401` で遮断、`deviceGate` OFF 時は STUN のみを返して TURN 資格情報を除外、`deviceGate` ON 承認済み時は STUN・TURN 双方を `cache-control: no-store` で返し、クライアントは取得値を `RTCPeerConnection` へ適用する（取得失敗時は空配列へフォールバック）。
+  - **Then** `ws` 時は `404`、`deviceGate` ON 未承認は `401`（`code: "DEVICE_UNAPPROVED"`）で遮断しクライアントは再接続ループを行わず終端クローズ `4401 DEVICE_REVOKED` を通知して `/pair/` へ復帰、`deviceGate` OFF 時は STUN のみを返して TURN 資格情報を除外、`deviceGate` ON 承認済み時は STUN・TURN 双方を `cache-control: no-store` で返し、クライアントは取得値を `RTCPeerConnection` へ適用する（取得失敗時は空配列へフォールバック）。`POST /api/webrtc/signal` が `401 DEVICE_UNAPPROVED` を返した場合も同様に終端クローズ `4401 DEVICE_REVOKED` とする。
 - **AC-43 (時限 TURN クレデンシャルのオンデマンド自動発行・キャッシュ・フォールバックおよび `?ice=relay`)**:
   - **Given** `WEBRTC_TURN_API_URL`（`https://`）・`WEBRTC_TURN_API_TOKEN` を設定したサーバー（`Clock`・`fetch` 注入）と、URL クエリ `?ice=relay` 有無のクライアント
   - **When** `deviceGate` OFF / ON 承認済みで `GET /api/webrtc/ice-config` および `POST /api/webrtc/signal` を並列・期限前・期限後・API 障害時に呼び出し、クライアントの `RTCPeerConnection` 設定を確認する

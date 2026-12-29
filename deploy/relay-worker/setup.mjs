@@ -14,6 +14,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -46,17 +47,67 @@ export function extractWorkerUrl(deployOutput) {
   return null;
 }
 
+export function extractWorkerUrlFromWranglerOutput(ndjsonContent) {
+  const raw = String(ndjsonContent ?? "");
+  const direct = extractWorkerUrl(raw);
+  if (direct) {
+    return direct;
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const record = JSON.parse(trimmed);
+      if (Array.isArray(record?.targets)) {
+        for (const target of record.targets) {
+          if (typeof target !== "string") continue;
+          try {
+            const resolved = resolveWorkerUrlInput(target);
+            if (resolved) return resolved;
+          } catch {
+            // Skip non-HTTP/WS target entries (e.g., cron triggers).
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed/non-JSON lines.
+    }
+  }
+  return null;
+}
+
 export function resolveWorkerUrlInput(rawInput) {
-  const extracted = extractWorkerUrl(rawInput);
+  const clean = stripAnsi(rawInput);
+  const extracted = extractWorkerUrl(clean);
   if (extracted) {
     return extracted;
   }
-  const trimmed = stripAnsi(rawInput).trim().replace(/\/+$/, "");
+  const wssWorkersMatch = /wss?:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.workers\.dev\b/i.exec(clean);
+  if (wssWorkersMatch) {
+    const parsed = new URL(wssWorkersMatch[0]);
+    const httpProtocol = parsed.protocol === "wss:" ? "https:" : "http:";
+    return `${httpProtocol}//${parsed.host}`;
+  }
+  const trimmed = clean.trim().replace(/\/+$/, "");
   if (!trimmed) {
     return null;
   }
-  buildSignalingUrl(trimmed);
-  return trimmed;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid Worker URL: ${rawInput}`);
+  }
+  if (
+    parsed.protocol !== "https:" &&
+    parsed.protocol !== "http:" &&
+    parsed.protocol !== "wss:" &&
+    parsed.protocol !== "ws:"
+  ) {
+    throw new Error(`Worker URL must start with https:// or wss:// (received: ${parsed.protocol})`);
+  }
+  const httpProtocol = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "https:" : "http:";
+  return `${httpProtocol}//${parsed.host}`;
 }
 
 export function buildSpawnStdio({ stdinText = null, silent = false } = {}) {
@@ -67,6 +118,41 @@ export function buildSpawnStdio({ stdinText = null, silent = false } = {}) {
   ];
 }
 
+function quoteWinCmdArg(arg) {
+  const value = String(arg);
+  if (/[\r\n]/.test(value)) {
+    throw new Error("Command arguments must not contain newlines.");
+  }
+  if (value.length === 0) {
+    return '""';
+  }
+  if (!/[\s"&|<>^()%!]/.test(value)) {
+    return value;
+  }
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+export function buildSpawnInvocation(
+  command,
+  args,
+  platform = process.platform,
+  comSpec = process.env.ComSpec || "cmd.exe",
+) {
+  if (platform === "win32") {
+    const cmdLine = [command, ...args].map(quoteWinCmdArg).join(" ");
+    return {
+      file: comSpec,
+      args: ["/d", "/s", "/c", `"${cmdLine}"`],
+      windowsVerbatimArguments: true,
+    };
+  }
+  return {
+    file: command,
+    args: [...args],
+    windowsVerbatimArguments: false,
+  };
+}
+
 export function buildSignalingUrl(workerHttpUrl) {
   const trimmed = String(workerHttpUrl ?? "").trim().replace(/\/+$/, "");
   let parsed;
@@ -75,10 +161,15 @@ export function buildSignalingUrl(workerHttpUrl) {
   } catch {
     throw new Error(`Invalid Worker URL: ${workerHttpUrl}`);
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error(`Worker URL must start with https:// (received: ${parsed.protocol})`);
+  if (
+    parsed.protocol !== "https:" &&
+    parsed.protocol !== "http:" &&
+    parsed.protocol !== "wss:" &&
+    parsed.protocol !== "ws:"
+  ) {
+    throw new Error(`Worker URL must start with https:// or wss:// (received: ${parsed.protocol})`);
   }
-  const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+  const wsProtocol = parsed.protocol === "https:" || parsed.protocol === "wss:" ? "wss:" : "ws:";
   return `${wsProtocol}//${parsed.host}/_relay/connect`;
 }
 
@@ -101,12 +192,14 @@ export function formatComposeYamlSnippet({ signalingUrl, relayToken, iceServersJ
   ].join("\n");
 }
 
-function runCommand(command, args, { cwd, stdinText = null, silent = false } = {}) {
+function runCommand(command, args, { cwd, stdinText = null, silent = false, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
-    const useShell = process.platform === "win32";
-    const child = spawn(command, args, {
+    const invocation = buildSpawnInvocation(command, args);
+    const child = spawn(invocation.file, invocation.args, {
       cwd,
-      shell: useShell,
+      env,
+      shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       stdio: buildSpawnStdio({ stdinText, silent }),
     });
 
@@ -178,17 +271,33 @@ async function main() {
   console.log("[2/4] Cloudflare Worker をデプロイしています...");
   console.log("※ 初回のみ workers.dev サブドメイン名の入力を求められます（y/n ではなく任意の英数字名を入力）。\n");
   // Keep stdout/stderr inherited (TTY) so wrangler's first-time workers.dev subdomain prompt runs interactively.
-  const deploy = await runCommand("npx", ["--yes", "wrangler", "deploy"], {
-    cwd: scriptDir,
-  });
-  if (deploy.code !== 0) {
-    console.error("\nエラー: Worker のデプロイに失敗しました。上記のログを確認してください。");
-    process.exit(deploy.code);
+  const wranglerTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tesroid-wrangler-"));
+  const wranglerOutputFile = path.join(wranglerTmpDir, "output.json");
+  let detectedWorkerUrl = null;
+  try {
+    const deploy = await runCommand("npx", ["--yes", "wrangler", "deploy"], {
+      cwd: scriptDir,
+      env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: wranglerOutputFile },
+    });
+    if (deploy.code !== 0) {
+      console.error("\nエラー: Worker のデプロイに失敗しました。上記のログを確認してください。");
+      process.exit(deploy.code);
+    }
+    if (fs.existsSync(wranglerOutputFile)) {
+      detectedWorkerUrl = extractWorkerUrlFromWranglerOutput(
+        fs.readFileSync(wranglerOutputFile, "utf8"),
+      );
+    }
+  } finally {
+    fs.rmSync(wranglerTmpDir, { recursive: true, force: true });
   }
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    let workerUrl = null;
+    let workerUrl = detectedWorkerUrl;
+    if (workerUrl) {
+      console.log(`\n検出された Worker URL: ${workerUrl}`);
+    }
     while (!workerUrl) {
       const entered = await rl.question(
         "\n上に表示された Worker の URL（https://...workers.dev）を貼り付けてください: ",

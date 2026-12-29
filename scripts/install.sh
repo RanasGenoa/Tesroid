@@ -18,7 +18,7 @@ check_platform() {
   fi
 
   if [[ "${arch_name}" != "x86_64" ]]; then
-    echo "Unsupported architecture: ${arch_name}. Tesroid requires x86_64 (linux/amd64); ARM64/Raspberry Pi is not supported." >&2
+    echo "Unsupported architecture: ${arch_name}. Official prebuilt images and install.sh target x86_64 (linux/amd64); for ARM64 local CPU builds, see docs/DEPLOYMENT.md." >&2
     exit 1
   fi
 }
@@ -110,12 +110,37 @@ check_dri_group_permissions() {
   fi
 }
 
-validate_tunnel_token() {
-  local token="$1"
-  if [[ -z "${token}" ]]; then
+normalize_signaling_url() {
+  local raw="$1"
+  if [[ -z "${raw}" ]]; then
+    echo ""
     return 0
   fi
-  if [[ "${#token}" -lt 20 ]] || [[ "${token}" =~ [[:space:][:cntrl:]] ]] || [[ ! "${token}" =~ ^[A-Za-z0-9_=.-]+$ ]]; then
+  if [[ "${raw}" =~ [[:space:][:cntrl:]] ]]; then
+    return 1
+  fi
+  if [[ "${raw}" =~ ^https://([^/]+)(/.*)?$ ]]; then
+    echo "wss://${BASH_REMATCH[1]}/_relay/connect"
+    return 0
+  fi
+  if [[ "${raw}" =~ ^http://([^/]+)(/.*)?$ ]]; then
+    echo "ws://${BASH_REMATCH[1]}/_relay/connect"
+    return 0
+  fi
+  if [[ "${raw}" =~ ^(wss?)://([^/]+)/?$ ]]; then
+    echo "${BASH_REMATCH[1]}://${BASH_REMATCH[2]}/_relay/connect"
+    return 0
+  fi
+  if [[ "${raw}" =~ ^(wss?)://([^/]+)(/.+)$ ]]; then
+    echo "${BASH_REMATCH[1]}://${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+    return 0
+  fi
+  return 1
+}
+
+validate_relay_token() {
+  local token="$1"
+  if [[ "${#token}" -lt 16 ]] || [[ "${token}" =~ [[:space:][:cntrl:]] ]]; then
     return 1
   fi
   return 0
@@ -129,10 +154,13 @@ prompt_inputs() {
   TESROID_PORT="${default_port}"
   TZ="${default_tz}"
   LOCALE="${default_locale}"
-  TUNNEL_TOKEN=""
+  TRANSPORT_MODE="ws"
+  WEBRTC_SIGNALING_URL=""
+  WEBRTC_RELAY_TOKEN=""
+  WEBRTC_ICE_SERVERS=""
 
   if [[ -t 0 ]]; then
-    local input_port input_tz input_locale input_token
+    local input_port input_tz input_locale input_signal_url input_relay_token
     read -r -p "Host port [9001]: " input_port
     TESROID_PORT="${input_port:-${default_port}}"
 
@@ -142,18 +170,26 @@ prompt_inputs() {
     read -r -p "Browser locale [ja-JP]: " input_locale
     LOCALE="${input_locale:-${default_locale}}"
 
-    read -r -s -p "Cloudflare TUNNEL_TOKEN (deprecated/testing only, press Enter to skip): " input_token
-    echo ""
-    TUNNEL_TOKEN="${input_token:-}"
+    read -r -p "WebRTC Signaling URL (wss://.../_relay/connect or https://...workers.dev, press Enter for local/WS mode): " input_signal_url
+    if [[ -n "${input_signal_url}" ]]; then
+      if ! WEBRTC_SIGNALING_URL="$(normalize_signaling_url "${input_signal_url}")"; then
+        echo "Invalid WebRTC Signaling URL format." >&2
+        exit 1
+      fi
+      read -r -s -p "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs): " input_relay_token
+      echo ""
+      if ! validate_relay_token "${input_relay_token}"; then
+        echo "Invalid WEBRTC_RELAY_TOKEN (minimum 16 characters, no whitespace)." >&2
+        exit 1
+      fi
+      TRANSPORT_MODE="webrtc"
+      WEBRTC_RELAY_TOKEN="${input_relay_token}"
+      WEBRTC_ICE_SERVERS='[{"urls":"stun:stun.l.google.com:19302"}]'
+    fi
   fi
 
   if [[ ! "${TESROID_PORT}" =~ ^[0-9]+$ ]] || (( TESROID_PORT < 1 || TESROID_PORT > 65535 )); then
     echo "Invalid host port: ${TESROID_PORT}" >&2
-    exit 1
-  fi
-
-  if ! validate_tunnel_token "${TUNNEL_TOKEN}"; then
-    echo "Invalid TUNNEL_TOKEN format." >&2
     exit 1
   fi
 }
@@ -174,10 +210,19 @@ TZ=${TZ}
 ENCODER_MODE=auto
 VAAPI_DEVICE=
 LIBVA_DRIVER_NAME=
-TUNNEL_TOKEN=${TUNNEL_TOKEN}
 TELEMETRY_LOG_DIR=
+TESROID_LOG_DIR=
+TRUST_PROXY=false
+TRANSPORT_MODE=${TRANSPORT_MODE}
+WEBRTC_SIGNALING_URL=${WEBRTC_SIGNALING_URL}
+WEBRTC_RELAY_TOKEN=${WEBRTC_RELAY_TOKEN}
+WEBRTC_ICE_SERVERS=${WEBRTC_ICE_SERVERS}
+WEBRTC_TURN_API_URL=
+WEBRTC_TURN_API_TOKEN=
+WEBRTC_TURN_TTL_SECONDS=
 BUFFER_HOLD_EXPIRE_MINUTES=10
 ALLOW_FILE_URL=false
+TUNNEL_TOKEN=
 EOF
   )
   chmod 0600 .env
@@ -224,7 +269,7 @@ main() {
   confirm_env_overwrite
   prompt_inputs
   write_env_file "${gpu_profile}"
-  unset TUNNEL_TOKEN
+  unset WEBRTC_RELAY_TOKEN
 
   if (( DRY_RUN == 1 )); then
     echo "Dry run complete: generated .env (0600) with COMPOSE_PROFILES=${gpu_profile}."

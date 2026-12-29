@@ -11,15 +11,14 @@
 
 ## 0. 全体像（手元の PC 作業と NAS 作業の分離）
 
-NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操作ができないため、**「① 手元の PC（Windows / macOS）で Cloudflare 側を作って値を控える」→「② 控えた 3〜5 個の値を NAS の環境変数欄にコピペする」** という流れで進めます。
+NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操作ができないため、**「① 手元の PC（Windows / macOS / Linux）で Cloudflare 側を作って値を控える」→「② 控えた 3〜5 個の値を NAS の環境変数欄にコピペする」** という流れで進めます。
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│  ① 手元の PC（Windows / macOS）での作業（初回のみ）       │
+│  ① 手元の PC（Windows / macOS / Linux）での作業（初回のみ）│
 │   1. Node.js 準備 & deploy/relay-worker を取得            │
-│   2. ランダムな共有トークン（WEBRTC_RELAY_TOKEN）を生成   │
-│   3. npx wrangler で Cloudflare Worker をデプロイ         │
-│   4. （任意・第2段階）Cloudflare TURN Key を作成          │
+│   2. setup.mjs（または手動 wrangler）で Worker をデプロイ │
+│   3. （任意・第2段階）Cloudflare TURN Key を作成          │
 └───────────────────────────┬──────────────────────────────┘
                             │ 控えた 3〜5 個の値をコピペ
                             ▼
@@ -55,7 +54,7 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
 
 ### 1-1. Cloudflare アカウントと Node.js の準備
 1. [Cloudflare](https://dash.cloudflare.com/) の無料アカウントを作成しておきます（第 1 段階の Workers Free プランのみであればクレジットカード登録は不要です）。
-2. 手元の PC（Windows または macOS）に **Node.js 22 LTS 以上**（最低 18+、`npx` が使える状態）をインストールします。
+2. 手元の PC（Windows / macOS / Linux）に **Node.js 22 LTS 以上**（最低 18+、`npx` が使える状態）をインストールします。
    - 公式サイト（[nodejs.org](https://nodejs.org/)）から LTS 版インストーラーを入れて、ターミナル（Windows は PowerShell、macOS はターミナル）で次を確認します：
      ```bash
      node -v
@@ -72,18 +71,6 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
   cd Tesroid/deploy/relay-worker
   ```
 
-### 1-3. 共有シークレット（`WEBRTC_RELAY_TOKEN`）の生成
-自宅 Tesroid と Cloudflare Worker の間を認証するランダムな秘密文字列（64 文字の 16 進数）を 1 つ作成し、メモ帳などへ控えておきます（**後で Worker 側と NAS 側の両方に同じ値を入れます**）。
-
-- **macOS / Linux（ターミナル）**:
-  ```bash
-  openssl rand -hex 32
-  ```
-- **Windows（PowerShell）**:
-  ```powershell
-  $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
-  ```
-
 ---
 
 ## Step 2: Cloudflare Worker のデプロイ（手元の PC 側）
@@ -96,7 +83,7 @@ cd deploy/relay-worker
 
 ### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・macOS / Windows / Linux 共通）
 
-ログイン確認・Worker デプロイ・64 文字の共有シークレット生成・シークレット登録・NAS / `.env` 用設定値の表示までを 1 コマンドで自動化できます（Step 1-3 の手動トークン生成も不要です）：
+ログイン確認・Worker デプロイ・64 文字の共有シークレット生成・シークレット登録・NAS / `.env` 用設定値の表示までを 1 コマンドで自動化できます：
 
 ```bash
 node setup.mjs
@@ -105,6 +92,18 @@ node setup.mjs
 実行後に表示される `TRANSPORT_MODE` / `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` / `WEBRTC_ICE_SERVERS` を控えて、**Step 3** へ進んでください。
 
 ### 方法 B: 手動で 1 つずつ実行する場合
+
+#### 2-0. 共有シークレット（`WEBRTC_RELAY_TOKEN`）の生成
+自宅 Tesroid と Cloudflare Worker の間を認証するランダムな秘密文字列（64 文字の 16 進数）を 1 つ作成し、メモ帳などへ控えておきます（**後で Worker 側と NAS 側の両方に同じ値を入れます**）。
+
+- **macOS / Linux（ターミナル）**:
+  ```bash
+  openssl rand -hex 32
+  ```
+- **Windows（PowerShell）**:
+  ```powershell
+  $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
+  ```
 
 #### 2-1. Cloudflare へログイン
 ```bash
@@ -129,13 +128,13 @@ npx wrangler deploy
 >    完了すると `https://<worker名>.<サブドメイン>.workers.dev` のような URL が表示されます。これを控えておきます。
 
 #### 2-3. 共有シークレット（`WEBRTC_RELAY_TOKEN`）の登録
-**初回 `wrangler deploy` が終わってから**、次のコマンドで Step 1-3 で生成したトークンを Worker へ登録します：
+**初回 `wrangler deploy` が終わってから**、次のコマンドで手順 2-0 で生成したトークンを Worker へ登録します：
 
 ```bash
 npx wrangler secret put WEBRTC_RELAY_TOKEN
 ```
 
-- `Enter a secret value:` と出たら、Step 1-3 で控えた 64 文字のトークンを貼り付けて Enter を押します（入力文字は画面に表示されませんが正常です）。
+- `Enter a secret value:` と出たら、手順 2-0 で控えた 64 文字のトークンを貼り付けて Enter を押します（入力文字は画面に表示されませんが正常です）。
 - ※ `deploy` 直後から `secret put` を終えるまでの間は、Worker が `503`（fail-closed）で全アクセスを安全に拒否する設計になっています。
 
 #### 2-4. NAS 側へ転記する URL の変換メモ
@@ -161,7 +160,7 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 ```dotenv
 TRANSPORT_MODE=webrtc
 WEBRTC_SIGNALING_URL=wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect
-WEBRTC_RELAY_TOKEN=<Step 1-3 で生成した 64 文字のトークン>
+WEBRTC_RELAY_TOKEN=<Step 2 で控えた 64 文字のトークン>
 WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 ```
 
@@ -178,7 +177,7 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
     environment:
       TRANSPORT_MODE: "webrtc"
       WEBRTC_SIGNALING_URL: "wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect"
-      WEBRTC_RELAY_TOKEN: "<Step 1-3 で生成した 64 文字のトークン>"
+      WEBRTC_RELAY_TOKEN: "<Step 2 で控えた 64 文字のトークン>"
       WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
     ```
 - **`network_mode: host` と通常ブリッジ（`ports: 9001:8080`）の違い**:

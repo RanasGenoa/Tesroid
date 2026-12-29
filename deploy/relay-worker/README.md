@@ -27,7 +27,7 @@ Tesroid の **選択式 WebRTC トランスポート（Plan 010 Phase 3）** 向
 ## クイックデプロイ手順
 
 > [!NOTE]
-> **事前準備（手元の PC 側のみ）**: **Node.js 22 LTS 以上（最低 18+）** が必要です（[nodejs.org](https://nodejs.org/) から Windows は `.msi`、macOS は `.pkg` または `brew install node` で導入後、`node -v` / `npx -v` を確認）。
+> **事前準備（手元の PC 側のみ）**: **Node.js 22 LTS 以上（最低 18+）** が必要です（[nodejs.org](https://nodejs.org/) から Windows は `.msi`、macOS は `.pkg` または `brew install node`、Linux はパッケージマネージャ等で導入後、`node -v` / `npx -v` を確認）。
 
 ### 方法 A: 自動セットアップスクリプト（おすすめ・macOS / Windows / Linux 共通）
 
@@ -45,7 +45,7 @@ node setup.mjs
    # macOS / Linux
    openssl rand -hex 32
    ```
-   （Windows PowerShell 用の生成コマンドは [完全導入ガイド](../../docs/CLOUDFLARE_WEBRTC_GUIDE.md#1-3-共有シークレットwebrtc_relay_tokenの生成) を参照）
+   （Windows PowerShell 用の生成コマンドは [完全導入ガイド](../../docs/CLOUDFLARE_WEBRTC_GUIDE.md#2-0-共有シークレットwebrtc_relay_tokenの生成) を参照）
 2. **Cloudflare へログインし、Worker をデプロイしてからシークレットを登録**
    ```bash
    cd deploy/relay-worker

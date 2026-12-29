@@ -91,7 +91,7 @@ URL を開いて 4〜8 桁の PIN（または承認済み端末の PIN 省略ロ
 - **アーキテクチャ**: `x86_64` (`amd64`) 向けに公開。ARM64 は [CPU 版のローカルビルド](docs/DEPLOYMENT.md#arm64-で-cpu-版をローカルビルドする場合) で利用可能
 - **OS**: Linux (`Ubuntu / Debian / TrueNAS SCALE` 等)、Windows 10 / 11（Docker Desktop for Windows / WSL2 バックエンド）
 - **メモリ / ソフトウェア**: 2 GB 以上推奨 / Docker Engine 24.0+ & Docker Compose v2.0+
-- **ネットワーク**: テスラ車載ブラウザ接続には **公的 CA による HTTPS (SSL/TLS)** が必須（[docs/NETWORK.md](docs/NETWORK.md)）
+- **ネットワーク**: テスラ車載ブラウザ接続には **公的 CA による有効な HTTPS 接続**（WebSocket または WebRTC DataChannel）が必須（[docs/NETWORK.md](docs/NETWORK.md)）
 - **車両環境**: MCU3（AMD Ryzen 搭載車）推奨。MCU2（Intel Atom 搭載車）は実験的サポート（デバッグ・最適化協力者を募集中）
 
 ### GPU / エンコーダ対応状況
@@ -202,7 +202,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
    - クライアント切断後、一定時間経過で Chrome プロセスツリーを `SIGSTOP` で自動凍結し、CPU/GPU 使用率を 0% に下げる。再接続時に `SIGCONT` でミリ秒単位で復帰します。
 6. **フルスクリーン PIN 認証 & 自動ロックアウト・デバイス認証（オプション）**
    - 外部公開時のブルートフォース攻撃を防ぐため、認証 IP レート制限に加え、**10回連続で PIN を誤入力した時点でサーバープロセスを即座に緊急停止（`exit 1`）** します。
-   - 固定ドメイン HTTPS 環境では、設定モーダル「一般・配信」タブから **デバイス認証（既定 OFF）** を有効化でき、管理用スマホで承認していない端末を PIN 検証前に遮断（ロックアウト DoS 防止）したり、承認済み車載ブラウザの **PIN 省略ログイン** を利用したりできます（管理スマホ紛失時の `device-auth.json` 削除復旧手順は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照）。
+   - 固定ドメイン HTTPS 環境（`*.workers.dev` や独自ドメイン等）では、設定モーダル「一般・配信」タブから **デバイス認証（既定 OFF）** を有効化でき、管理用スマホで承認していない端末を PIN 検証前に遮断（ロックアウト DoS 防止）したり、承認済み車載ブラウザの **PIN 省略ログイン** を利用したりできます（管理スマホ紛失時の `device-auth.json` 削除復旧手順は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照）。
 7. **ブラウザプロファイルの永続化 (`/data/chrome-profile`)**
    - `/data/chrome-profile` は Docker ボリュームとして永続化されるため、コンテナ再起動後もログイン状態や Cookie が保持されます（初期化手順・V0.X からのアップグレード案内は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照）。
 

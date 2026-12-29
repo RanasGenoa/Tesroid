@@ -5,12 +5,19 @@ import { describe, expect, it } from "vitest";
 interface RelaySetupModule {
   DEFAULT_ICE_SERVERS_JSON: string;
   buildSignalingUrl(workerHttpUrl: string): string;
+  buildSpawnInvocation(
+    command: string,
+    args: string[],
+    platform?: string,
+    comSpec?: string,
+  ): { file: string; args: string[]; windowsVerbatimArguments: boolean };
   buildSpawnStdio(options?: {
     stdinText?: string | null;
     silent?: boolean;
   }): [string, string, string];
   checkNodeVersion(versionString?: string): { major: number; ok: boolean };
   extractWorkerUrl(deployOutput: string): string | null;
+  extractWorkerUrlFromWranglerOutput(ndjsonContent: string): string | null;
   formatComposeYamlSnippet(params: {
     signalingUrl: string;
     relayToken: string;
@@ -100,7 +107,46 @@ describe("deploy/relay-worker/setup.mjs helpers", () => {
     expect(mod.resolveWorkerUrlInput("https://relay.example.com/")).toBe(
       "https://relay.example.com",
     );
+    expect(mod.resolveWorkerUrlInput("https://relay.example.com/custom/path")).toBe(
+      "https://relay.example.com",
+    );
+    expect(mod.resolveWorkerUrlInput(`${SAMPLE_WSS_URL}`)).toBe(SAMPLE_HTTPS_URL);
+    expect(mod.buildSignalingUrl(SAMPLE_WSS_URL)).toBe(SAMPLE_WSS_URL);
     expect(mod.resolveWorkerUrlInput("   ")).toBeNull();
     expect(() => mod.resolveWorkerUrlInput("not-a-url")).toThrow();
+  });
+
+  it("extracts Worker URL from WRANGLER_OUTPUT_FILE_PATH NDJSON targets", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const ndjson = [
+      JSON.stringify({ type: "version", version: 1 }),
+      JSON.stringify({
+        type: "deploy",
+        targets: ["*/1 * * * *", `${SAMPLE_HTTPS_URL}`],
+      }),
+    ].join("\n");
+    expect(mod.extractWorkerUrlFromWranglerOutput(ndjson)).toBe(SAMPLE_HTTPS_URL);
+    expect(mod.extractWorkerUrlFromWranglerOutput('{"type":"deploy","targets":[]}')).toBeNull();
+  });
+
+  it("builds cmd.exe /d /s /c invocation on win32 without shell:true DEP0190 warning", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const winInv = mod.buildSpawnInvocation(
+      "npx",
+      ["--yes", "wrangler", "deploy"],
+      "win32",
+      "cmd.exe",
+    );
+    expect(winInv).toEqual({
+      file: "cmd.exe",
+      args: ["/d", "/s", "/c", '"npx --yes wrangler deploy"'],
+      windowsVerbatimArguments: true,
+    });
+    const posixInv = mod.buildSpawnInvocation("npx", ["--yes", "wrangler", "deploy"], "linux");
+    expect(posixInv).toEqual({
+      file: "npx",
+      args: ["--yes", "wrangler", "deploy"],
+      windowsVerbatimArguments: false,
+    });
   });
 });
