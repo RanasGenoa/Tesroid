@@ -22,9 +22,34 @@
 
 ## Step 1: Cloudflare Worker をデプロイする（全環境共通・手元の PC）
 
-1. **リポジトリの取得（`git` 不要でも OK）**:
-   - GitHub 右上 **「Code」➔「Download ZIP」** で展開し、`deploy/relay-worker` フォルダを開きます（`git clone https://github.com/RanasGenoa/Tesroid.git` でも可）。
-2. **共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成してメモへ控える**:
+### 0. 手元の PC に Node.js をインストールする（必須・初回のみ）
+
+Worker のデプロイツール（`wrangler`）と自動セットアップスクリプトは **Node.js 22 LTS 以上（最低 18+）** が必要です（NAS／サーバー側への導入は不要です）。
+
+- **Windows**: [nodejs.org](https://nodejs.org/) から LTS 版インストーラー（`.msi`）を導入し、**PowerShell を開き直し** ます。
+- **macOS**: [nodejs.org](https://nodejs.org/) の LTS 版インストーラー（`.pkg`）または `brew install node` で導入します。
+- **Linux**: パッケージマネージャまたは [nodejs.org](https://nodejs.org/) の手順で Node.js 22 LTS を導入します。
+- 確認コマンド: `node -v` と `npx -v` が表示されれば OK です。
+
+### 1. `deploy/relay-worker` を取得する（`git` 不要でも OK）
+
+- GitHub 右上 **「Code」➔「Download ZIP」** で展開し、`deploy/relay-worker` フォルダを開きます（`git clone https://github.com/RanasGenoa/Tesroid.git` でも可）。
+
+### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・OS 共通）
+
+macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・デプロイ・トークン生成・シークレット登録・コピペ用環境変数の出力まで自動完了します：
+
+```bash
+cd deploy/relay-worker
+node setup.mjs
+```
+
+> [!TIP]
+> 初回デプロイ時のみ `workers.dev` サブドメイン名の入力を求められます（`y/n` ではなく推測されにくい任意の英数字名を入力）。完了後に表示される URL と環境変数 4 項目を控えて Step 2 へ進んでください。
+
+### 方法 B: 手動で 1 つずつ実行する場合
+
+1. **共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成してメモへ控える**:
    - **macOS / Linux**:
      ```bash
      openssl rand -hex 32
@@ -33,7 +58,7 @@
      ```powershell
      $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
      ```
-3. **`deploy/relay-worker` でログイン・デプロイ・シークレット登録を順に実行**:
+2. **`deploy/relay-worker` でログイン・デプロイ・シークレット登録を順に実行**:
    ```bash
    cd deploy/relay-worker
    npx wrangler login
@@ -43,8 +68,8 @@
    > [!IMPORTANT]
    > - 初回 `npx wrangler deploy` で `workers.dev` サブドメインを聞かれたら、`y/n` ではなく **推測されにくい任意の英数字名** を入力してください（無料・独自ドメイン不要）。
    > - `cf` CLI の案内が出ても `npx wrangler` のままで問題ありません。
-   > - `npx wrangler secret put WEBRTC_RELAY_TOKEN` は初回 `deploy` 後に実行し、手順 2 の 64 文字トークンを貼り付けます。
-4. **表示された URL から 2 つを控える**:
+   > - `npx wrangler secret put WEBRTC_RELAY_TOKEN` は初回 `deploy` 後に実行し、手順 1 の 64 文字トークンを貼り付けます。
+3. **表示された URL から 2 つを控える**:
    - **ブラウザで開く URL**: `https://<worker>.<subdomain>.workers.dev`
    - **サーバー側 `WEBRTC_SIGNALING_URL`**: `wss://<worker>.<subdomain>.workers.dev/_relay/connect`
 

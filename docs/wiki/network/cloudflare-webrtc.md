@@ -22,9 +22,28 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
 
 ## 手順 1: 手元の PC で Worker をデプロイする
 
-1. [Cloudflare](https://dash.cloudflare.com/) の無料アカウントと、手元の PC の **Node.js 22 LTS 以上**（最低 18+）を用意します。
+1. **[Cloudflare](https://dash.cloudflare.com/) の無料アカウント** と、手元の PC に **Node.js 22 LTS 以上（最低 18+）** を用意します（サーバー／NAS 側への Node.js 導入は不要です）。
+   - **Windows**: [nodejs.org](https://nodejs.org/) から LTS 版インストーラー（`.msi`）を導入し、PowerShell を開き直します。
+   - **macOS**: [nodejs.org](https://nodejs.org/) の LTS 版インストーラー（`.pkg`）または `brew install node` で導入します。
+   - 確認: ターミナルで `node -v` と `npx -v` が表示されれば準備完了です。
 2. [GitHub リポジトリ](https://github.com/RanasGenoa/Tesroid) の `deploy/relay-worker` フォルダを取得します（`git` がない場合は「Code ➔ Download ZIP」で展開）。
-3. ランダムな 64 文字の共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成してメモへ控えます。
+
+### 方法 A: 自動セットアップスクリプト（おすすめ・OS 共通）
+
+macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・`.env` / NAS GUI 用コピペ値の表示まで自動完了します。
+
+```bash
+cd deploy/relay-worker
+node setup.mjs
+```
+
+::: tip 初回デプロイ時の入力
+未ログイン時はブラウザで「Allow」を押し、初回のみ表示される `workers.dev` サブドメイン質問には `y/n` ではなく推測されにくい任意の英数字名を入力してください。
+:::
+
+### 方法 B: 手動で 1 つずつ実行する場合
+
+1. ランダムな 64 文字の共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成してメモへ控えます。
 
 ::: code-group
 
@@ -38,7 +57,7 @@ $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerat
 
 :::
 
-4. `deploy/relay-worker` フォルダでログイン・デプロイ・シークレット登録を順に実行します。
+2. `deploy/relay-worker` フォルダでログイン・デプロイ・シークレット登録を順に実行します。
 
 ```bash
 cd deploy/relay-worker
@@ -53,7 +72,7 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 - **`secret put` の順番**: 必ず初回 `deploy` の完了後に実行してください（未登録の間は Worker が `503` fail-closed で安全に保護されます）。
 :::
 
-5. 完了 URL（`https://<worker>.<subdomain>.workers.dev`）から、サーバー設定用の WebSocket URL を控えます。
+3. 完了 URL（`https://<worker>.<subdomain>.workers.dev`）から、サーバー設定用の WebSocket URL を控えます。
    - **ブラウザで開く URL**: `https://<worker>.<subdomain>.workers.dev`
    - **`WEBRTC_SIGNALING_URL`**: `wss://<worker>.<subdomain>.workers.dev/_relay/connect`（先頭を `wss://`、末尾に `/_relay/connect`）
 

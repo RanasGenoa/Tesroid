@@ -24,7 +24,21 @@ Tesroid の **選択式 WebRTC トランスポート（Plan 010 Phase 3）** 向
    └──(2) 認証通過後: P2P WebRTC DataChannel（映像・音声・タッチ直結 / 必要時 BYO-TURN）
 ```
 
-## クイックデプロイ手順（CLI 向け要点）
+## クイックデプロイ手順
+
+> [!NOTE]
+> **事前準備（手元の PC 側のみ）**: **Node.js 22 LTS 以上（最低 18+）** が必要です（[nodejs.org](https://nodejs.org/) から Windows は `.msi`、macOS は `.pkg` または `brew install node` で導入後、`node -v` / `npx -v` を確認）。
+
+### 方法 A: 自動セットアップスクリプト（おすすめ・macOS / Windows / Linux 共通）
+
+ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・`.env` / NAS GUI 用設定値の生成まで 1 コマンドで完了します：
+
+```bash
+cd deploy/relay-worker
+node setup.mjs
+```
+
+### 方法 B: 手動で実行する場合（CLI 向け要点）
 
 1. **共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成**
    ```bash

@@ -34,7 +34,22 @@ description: Linux・NAS・Windows の 3 環境別に、ポート開放不要か
 
 ## Step 1: Cloudflare Worker をデプロイする（全環境共通・手元の PC で実施）
 
-NAS ユーザーも、まず手元の PC（Windows または macOS）で Worker をデプロイし、発行された値を控えます。
+NAS ユーザーも、まず手元の PC（Windows / macOS / Linux）で Worker をデプロイし、発行された値を控えます。
+
+### 1-0. 手元の PC に Node.js をインストールする（必須・初回のみ）
+
+Cloudflare Worker のデプロイツール（`wrangler`）と自動セットアップスクリプトは **Node.js 22 LTS 以上（最低 18+）** が必要です。まだ入っていない場合は手元の PC へ導入してください（サーバー／NAS 側へのインストールは不要です）。
+
+- **Windows**: [Node.js 公式サイト（nodejs.org）](https://nodejs.org/) から **LTS 版インストーラー（`.msi`）** をダウンロードして実行（基本はすべて「Next」で OK）。インストール後に **PowerShell を一度閉じて開き直し** ます。
+- **macOS**: [Node.js 公式サイト（nodejs.org）](https://nodejs.org/) の **LTS 版インストーラー（`.pkg`）** を実行するか、Homebrew で `brew install node` を実行します。
+- **Linux（Ubuntu / Debian 等）**: パッケージマネージャまたは [nodejs.org](https://nodejs.org/) の手順で Node.js 22 LTS を導入します。
+
+ターミナル（Windows は PowerShell、macOS はターミナル）で以下を実行し、`v18` 以上のバージョンが表示されれば準備完了です。
+
+```bash
+node -v
+npx -v
+```
 
 ### 1-1. `deploy/relay-worker` を取得する
 
@@ -45,7 +60,26 @@ NAS ユーザーも、まず手元の PC（Windows または macOS）で Worker 
   cd Tesroid/deploy/relay-worker
   ```
 
-### 1-2. 共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成する
+### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・OS 共通）
+
+`deploy/relay-worker` フォルダで **OS 共通の 1 コマンド** を実行すると、Cloudflare ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・`.env` / NAS GUI 用コピペ値の作成まで自動で完了します（macOS / Windows / Linux すべて同じコマンドです）。
+
+```bash
+cd deploy/relay-worker
+node setup.mjs
+```
+
+::: tip 初回実行時だけ画面で入力する項目
+- Cloudflare 未ログイン時はブラウザが開くので **「Allow」** をクリックします。
+- 初回デプロイ時に `What would you like your workers.dev subdomain to be?` と聞かれたら、`y/n` ではなく **推測されにくい任意の英数字サブドメイン名** を入力して Enter を押してください（`*.workers.dev` と SSL 証明書は無料・独自ドメイン不要）。
+- 完了後に表示される **ブラウザ用 URL** と **環境変数 4 項目** を控えて Step 2 へ進んでください。
+:::
+
+### 方法 B: 手動で 1 つずつ実行する場合
+
+スクリプトを使わず手動で実行したい場合は、以下の 3 ステップを順に実行してください。
+
+#### 1-2. 共有シークレット（`WEBRTC_RELAY_TOKEN`）を生成する
 
 Worker 側と Tesroid 側の両方に設定する 64 文字のランダムトークンを作成し、メモ帳へ控えます。
 
@@ -61,7 +95,7 @@ $bytes = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerat
 
 :::
 
-### 1-3. Worker のログイン・デプロイ・シークレット登録
+#### 1-3. Worker のログイン・デプロイ・シークレット登録
 
 `deploy/relay-worker` フォルダで順に実行します。
 
@@ -77,7 +111,7 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 - `npx wrangler secret put WEBRTC_RELAY_TOKEN` は **初回 `deploy` の後** に実行し、1-2 で生成したトークンを貼り付けて Enter を押します。
 :::
 
-### 1-4. 控えておく 2 つの URL
+#### 1-4. 控えておく 2 つの URL
 
 デプロイ完了時に表示された `https://<worker>.<subdomain>.workers.dev` から、次を控えます。
 
