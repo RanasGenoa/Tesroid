@@ -263,7 +263,7 @@ curl -s http://127.0.0.1:9001/api/status
 
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
-4 つのネットワーク方式（＋ VPS 応用）別の詳細設定手順については、環境に合わせて以下をご確認ください（一覧比較は [オンラインヘルプ Wiki](wiki/network/index.md)）：
+4 つのネットワーク方式（＋ VPS 応用）別の詳細設定手順については、環境に合わせて以下をご確認ください（一覧比較は [オンラインヘルプ Wiki](https://ranasgenoa.github.io/Tesroid/latest/network/)）：
 - **方式 3 / 4（ポート開放不要・自宅 IP 非公開・VPS 不要・クイックスタート推奨）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel)）
 - **方式 1 / 2（100% セルフホスト・自宅ポート開放）**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)
 - **応用（CGNAT 対策・定額 TCP 443 確実接続）**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#応用-クラウド-vm--vps)

@@ -2,13 +2,16 @@
 
 **ビルド不要・自宅ルーターのポート開放不要・自宅 IP 非公開・無料枠（クレカ不要）** で始められる **方式 3（WebRTC + Cloudflare Workers + STUN）** を使い、**Linux / NAS（Docker GUI）/ Windows** の 3 環境別に最短でテスラ車載ブラウザへ接続する手順です。
 
+> [!NOTE]
+> **Linux / NAS / Windows の切り替えタブ・全文検索付きで読みやすい版** は **[オンラインヘルプ（Wiki）のクイックスタート](https://ranasgenoa.github.io/Tesroid/latest/quickstart)** をご覧ください（本ファイルは GitHub / オフライン・過去タグ時点の参照用 Markdown です）。
+
 > [!TIP]
 > **他のネットワーク方式を使いたい場合**（全 4 方式 ＋ VPS 応用）:
-> - **方式 1**: WebSocket + 自宅ポート開放（完全セルフホスト）➔ [docs/wiki/network/selfhost-ws.md](wiki/network/selfhost-ws.md)
-> - **方式 2**: WebRTC + 自宅ポート開放（完全セルフホスト）➔ [docs/wiki/network/selfhost-webrtc.md](wiki/network/selfhost-webrtc.md)
+> - **方式 1**: WebSocket + 自宅ポート開放（完全セルフホスト）➔ [オンラインヘルプ（方式 1）](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-ws)
+> - **方式 2**: WebRTC + 自宅ポート開放（完全セルフホスト）➔ [オンラインヘルプ（方式 2）](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-webrtc)
 > - **方式 3**: WebRTC + Cloudflare Workers（本ページの標準構成）➔ 詳細: [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)
-> - **方式 4**: P2P 不可時の TURN リレー追加 ➔ [docs/wiki/network/turn-relay.md](wiki/network/turn-relay.md)
-> - **比較・VPS 応用**: [docs/wiki/network/index.md](wiki/network/index.md) / [docs/NETWORK.md](NETWORK.md)
+> - **方式 4**: P2P 不可時の TURN リレー追加 ➔ [オンラインヘルプ（方式 4）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)
+> - **比較・VPS 応用**: [4 つのネットワーク方式の選び方（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/) / [docs/NETWORK.md](NETWORK.md)
 
 ---
 
@@ -108,7 +111,7 @@ node setup.mjs
 
 ### B. NAS（TrueNAS SCALE / UGREEN / QNAP / Synology）
 
-NAS の Docker GUI（Install via YAML / Compose / Container Station / Portainer）で新規プロジェクトを作成し、以下を貼り付けます（Intel iGPU 非搭載 NAS は `devices:` を削除）。機種別の詳細は [docs/wiki/nas/index.md](wiki/nas/index.md) を参照してください。
+NAS の Docker GUI（Install via YAML / Compose / Container Station / Portainer）で新規プロジェクトを作成し、以下を貼り付けます（Intel iGPU 非搭載 NAS は `devices:` を削除）。機種別の詳細は [NAS 別ガイド（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/nas/) を参照してください。
 
 ```yaml
 services:
@@ -173,13 +176,13 @@ volumes:
 ## Step 3: 初回 PIN 設定・デバイス認証 ON・テスラ接続
 
 1. 手元の PC / スマホで `https://<worker>.<subdomain>.workers.dev` を開き、**半角数字 4〜8 桁の PIN** と基本設定を完了します。
-2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON** にし、管理用スマホの標準ブラウザで招待 QR を登録して `/pair/admin/` をブックマーク保存します（詳細: [docs/wiki/usage/device-auth.md](wiki/usage/device-auth.md)）。
+2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON** にし、管理用スマホの標準ブラウザで招待 QR を登録して `/pair/admin/` をブックマーク保存します（詳細: [デバイス認証ガイド（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/usage/device-auth)）。
 3. テスラ車載ブラウザで同じ URL を開き、管理用スマホで承認して接続します。
 4. 映像が映ったら、HUD 右端の歯車アイコン ➔ **「品質統計」** タブで **`WebRTCリレー (P2P)`** と表示されれば導入完了です。
 
 > [!WARNING]
 > **プレコネ回線で「接続中」から進まない場合**:
-> 携帯回線と自宅回線の NAT 相性（Symmetric NAT 等）で P2P が通らない場合のみ、**[方式 4: TURN リレー追加（docs/wiki/network/turn-relay.md）](wiki/network/turn-relay.md)** に沿って Cloudflare Realtime TURN（月 1,000 GB 無料）または自前 `coturn` を追加してください。
+> 携帯回線と自宅回線の NAT 相性（Symmetric NAT 等）で P2P が通らない場合のみ、**[方式 4: TURN リレー追加（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)** に沿って Cloudflare Realtime TURN（月 1,000 GB 無料）または自前 `coturn` を追加してください。
 
 ---
 
@@ -194,7 +197,7 @@ docker compose up -d --remove-orphans
 
 ## 次のステップ（オンラインヘルプ Wiki）
 
-- **車載操作・HUD・お気に入り・Google ログイン**: [docs/wiki/usage/index.md](wiki/usage/index.md)
-- **4 つのネットワーク方式の比較**: [docs/wiki/network/index.md](wiki/network/index.md)
-- **環境変数リファレンス**: [docs/wiki/reference/env.md](wiki/reference/env.md)
-- **品質統計・トラブルシューティング**: [docs/wiki/reference/troubleshooting.md](wiki/reference/troubleshooting.md)
+- **車載操作・HUD・お気に入り・Google ログイン**: [使い方ガイド（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/usage/)
+- **4 つのネットワーク方式の比較**: [4 つのネットワーク方式の選び方（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/)
+- **環境変数リファレンス**: [環境変数一覧（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/reference/env)
+- **品質統計・トラブルシューティング**: [トラブルシューティング（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/reference/troubleshooting)
