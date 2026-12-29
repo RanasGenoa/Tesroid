@@ -50,8 +50,8 @@
 
 | 方式 | 対象環境 | ルーターポート開放 | 自宅 IP 非公開 | 難易度 | 特徴・位置づけ |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **方式 1 / 2: 自宅サーバー + Caddy / Nginx**（WS または WebRTC 直結） | 自宅サーバー（グローバル IP / DDNS） | **必要 (80/443)** | 不可 | ★★☆ (普通) | **100% セルフホスト**。無料・超低遅延・完全ローカル制御、外部サービスの規約リスクなし |
-| **方式 3 / 4（BYO）: Cloudflare Workers + WebRTC**（＋必要時 TURN） | 自宅サーバー / NAS（ポート開放不可・自宅 IP 非公開・VPS 不要） | **不要** | **可** | ★☆☆〜★★☆ | **クイックスタート推奨**。Workers Free（Hibernation API）+ STUN で無料開始し、Symmetric NAT 等で繋がらない回線だけ時限 TURN（方式 4）を追加可能（**[完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**） |
+| **方式 1 / 2: 自宅サーバー + Caddy / Nginx**（WS または WebRTC + TURN） | 自宅サーバー（グローバル IP / DDNS） | **必要 (80/443)** | 不可 | ★★☆ (普通) | **100% セルフホスト**（方式 1: WebSocket は完全無料・TURN 不要）。方式 2（WebRTC）をテスラ車載で使う場合は TURN 併用が必須 |
+| **方式 3 / 4（BYO）: Cloudflare Workers + WebRTC + TURN** | 自宅サーバー / NAS（ポート開放不可・自宅 IP 非公開・VPS 不要） | **不要** | **可** | ★☆☆〜★★☆ | **クイックスタート推奨**。テスラ車載ブラウザは回線を問わず TURN 必須のため、Workers Free（Hibernation API）+ Cloudflare Realtime TURN（月 1,000 GB 無料・クレカ登録必要・デバイス認証 ON 必須）または自前 `coturn` を標準構成とする（**[完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**） |
 | **応用（VPS 中継）: 自宅サーバー + VPS リバースプロキシ中継** | 自宅サーバー（CGNAT / ポート開放不可） | **不要** | **可** | ★★☆ (普通) | **定額・TCP 443 確実接続**。自宅の GPU（VAAPI / NVENC）を活用しつつ VPS で HTTPS 終端 |
 | **応用（VPS 直接）: クラウド VM / VPS 直接ホスト** | クラウド（さくら, ConoHa, AWS 等） | **不要（クラウド側設定）** | **可** | ★★☆ (普通) | 自宅にサーバーを置けない方向け、回線が安定 |
 | **非推奨: Cloudflare Tunnel / Quick Tunnels** | — | 不要 | 可 | ★☆☆ | **常用非推奨**。CDN 規約上の動画配信制限対象（[詳細・注意](#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)） |
@@ -60,7 +60,7 @@
 
 ### 方式 1 / 2: 自宅サーバー + リバースプロキシ (Caddy / Nginx)
 
-自宅にグローバル IP があり、ルーターでポート 80 / 443 のポートフォワーディングが可能な場合の **100% セルフホスト構成** です（`TRANSPORT_MODE=ws` で **方式 1: WebSocket 直結**、`TRANSPORT_MODE=webrtc` または `both` で **方式 2: WebRTC 直結**）。外部サービスを通過しないため、動画配信に関する規約制限を気にする必要がなく、低遅延で完全無料（独自ドメイン費用を除く／無料 DDNS 併用時はドメイン費用も無料）で運用できます。
+自宅にグローバル IP があり、ルーターでポート 80 / 443 のポートフォワーディングが可能な場合の **100% セルフホスト構成** です（`TRANSPORT_MODE=ws` で **方式 1: WebSocket 直結**、`TRANSPORT_MODE=webrtc` または `both` で **方式 2: WebRTC 直結**）。方式 1（WebSocket）は外部サービスを通過しないため、動画配信に関する規約制限や TURN 設定を気にする必要がなく、低遅延で完全無料（独自ドメイン費用を除く／無料 DDNS 併用時はドメイン費用も無料）で運用できます。なお、方式 2（WebRTC）をテスラ車載ブラウザで利用する場合は固定 Wi-Fi を含め P2P 直結が通らないケースがあるため、TURN リレー（方式 4）の併用が必須です。
 
 > [!WARNING]
 > **自宅グローバル IP 公開と Cloudflare プロキシ（オレンジクラウド）に関する注意**:
@@ -268,12 +268,16 @@ sudo ufw enable
 
 ---
 
-### 方式 3 / 4（オプトイン / BYO）: 外向き外部リレー + WebRTC DataChannel
+### 方式 3 / 4（オプトイン / BYO）: 外向き外部リレー + WebRTC DataChannel + TURN
 
 「自宅ルーターのポートを一切開けたくない」「自宅グローバル IP を DNS に公開したくない」「VPS を借りたくない」という方向けの **オプトイン構成（完全 BYO: Bring Your Own Infrastructure）** です。
 
+> [!WARNING]
+> **テスラ車載ブラウザでは TURN リレー設定が必須です**
+> 実車検証の結果、テスラ車載ブラウザは **固定回線 Wi-Fi・スマホテザリング・プレミアムコネクティビティのいずれでも車載 OS 側のネットワーク制約により P2P 直結できないケースがある** ため、最初から **TURN リレー（Cloudflare Realtime TURN または自前 `coturn`）とデバイス認証 ON** を組み合わせる構成が標準です。
+
 > [!TIP]
-> **初心者・NAS ユーザー向けのステップバイステップ導入手順（手元の PC 作業 → NAS 環境変数転記・Windows PowerShell 対応・`wrangler` 初回つまずき対策・Cloudflare Realtime TURN 追加・品質統計タブ確認・`?ice=relay` テスト）** は、専用ガイド **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** に一元化しています。
+> **初心者・NAS ユーザー向けのステップバイステップ導入手順（手元の PC 作業 → NAS 環境変数転記・Windows PowerShell 対応・`wrangler` 初回つまずき対策・Cloudflare Realtime TURN 設定・品質統計タブ確認・`?ice=relay` テスト）** は、専用ガイド **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** に一元化しています。
 
 ```text
 [ Tesla 車載ブラウザ ]
@@ -282,15 +286,15 @@ sudo ufw enable
 [ ユーザー自身の外部リレー (例: Cloudflare Workers + Durable Objects / Hibernation API) ]
    ▲
    │  2. 外向き WSS 常時接続（自宅ルーターのポート開放不要・自宅 IP 非公開）
-[ 自宅サーバー (Tesroid: TRANSPORT_MODE=webrtc + WEBRTC_SIGNALING_URL) ]
+[ 自宅サーバー (Tesroid: TRANSPORT_MODE=webrtc + WEBRTC_SIGNALING_URL + TURN) ]
    │
-   └──3. 映像 / 音声 / 入力: WebRTC DataChannel で直接転送（必要時 BYO-TURN）──▶ [ Tesla 車載ブラウザ ]
+   └──3. 映像 / 音声 / 入力: WebRTC DataChannel（車載は BYO-TURN 必須 / PC等は P2P 可）──▶ [ Tesla 車載ブラウザ ]
 ```
 
 #### 仕組み・規約上の位置づけ・セキュリティ要点
 - **外向き接続のみ**: Tesroid 側からユーザー自身の外部リレーへ `wss://` で外向き接続を張るため、自宅ルーターのポート開放も自宅グローバル IP の公開も不要です。Durable Object は **WebSocket Hibernation API** に対応しており、Cloudflare Workers Free プラン（13,000 GB-秒/日）内に余裕で収まります。
-- **動画は CDN を通さない**: 外部リレーを通過するのは静的 HTML/JS/CSS・PIN 認証・デバイス認証・WebRTC の SDP / ICE シグナリング等の軽量 HTTP リクエストのみです。実際の H.264 映像・Opus 音声・タッチ入力は WebRTC DataChannel で自宅サーバーと車載ブラウザ間を直接（P2P、必要時は BYO-TURN 経由）転送するため、Cloudflare Tunnel のような CDN 動画配信規約の制限対象になりません（リレー側はメディア用 WebSocket Upgrade を `426` で拒否）。
-- **2 段階導入 & 時限 TURN 自動発行**: まずは無料の **Workers (Free) + 公開 STUN** のみで開始し、携帯キャリア回線（Symmetric NAT）等で P2P が通らない環境だけ **Cloudflare Realtime (Calls) TURN**（`WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS` による時限トークン自動発行）や定額 VPS の自前 `coturn` を追加できます。
+- **動画は CDN を通さない**: 外部リレーを通過するのは静的 HTML/JS/CSS・PIN 認証・デバイス認証・WebRTC の SDP / ICE シグナリング等の軽量 HTTP リクエストのみです。実際の H.264 映像・Opus 音声・タッチ入力は WebRTC DataChannel で自宅サーバーと車載ブラウザ間を転送（テスラ車載は BYO-TURN 経由、PC・スマホ等は P2P 直結）するため、Cloudflare Tunnel のような CDN 動画配信規約の制限対象になりません（リレー側はメディア用 WebSocket Upgrade を `426` で拒否）。
+- **車載必須の TURN リレー & 時限 TURN 自動発行**: テスラ車載ブラウザは回線を問わず P2P が通らないケースがあるため、最初から **Cloudflare Realtime (Calls) TURN**（`WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS` による時限トークン自動発行・月 1,000 GB 無料・クレカ登録必要・自動停止非対応）または定額 VPS の **自前 `coturn`** を設定します。静的 `WEBRTC_ICE_SERVERS` に公開 STUN も併記しておけば、PC / スマホ等の P2P 可能な端末は TURN 枠を消費せず直結します。
 - **未承認端末への SDP・TURN 非露出と課金安全ガード**:
   - デバイス認証（`deviceGate`）を有効にすると、未承認端末は `401` で即時遮断され、Answer SDP（自宅 IP 候補）も TURN 資格情報も一切返却されません（Cloudflare Realtime TURN は月 1,000 GB 無料・超過 `$0.05/GB` で自動停止非対応のため、**TURN 併用時はデバイス認証 ON が必須** です。Tesroid 側もデバイス認証 OFF / 未承認時は外部 TURN API を呼びません）。
   - ブラウザからの HTTP リクエストはリレー経由で Tesroid へ到達するため、リレーが付与するクライアント実 IP（`cf-connecting-ip` 等）が自動的に認証レート制限へ連携されます（`/api/metrics/*`・`/api/telemetry/*` のループバック免除は常に無効化）。また、管理用スマホ招待 QR も自動で Worker の公開 `https://` オリジンで生成されます。
@@ -309,7 +313,7 @@ sudo ufw enable
 > - **Quick Tunnels（`*.trycloudflare.com`）**: 公式上「一時的なテスト・開発用途向け」であり稼働保証（SLA）もないため、常用・無料運用の回避策にはなりません。
 > - **Private network routes（WARP 経由）**: CDN 条項の制限対象外ですが、テスラ車載ブラウザ単体には WARP を導入できないため、Tesroid の標準構成（車載ブラウザ単体完結）では利用できません。
 >
-> 継続的な日常運用には、**[方式 3 / 4（Cloudflare Workers + WebRTC）](#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel)**、**[方式 1 / 2（自宅 Caddy / Nginx）](#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)**、または **[応用（VPS 中継 / VPS 直接ホスト）](#応用-クラウド-vm--vps)** をご使用ください。
+> 継続的な日常運用には、**[方式 3 / 4（Cloudflare Workers + WebRTC + TURN）](#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel--turn)**、**[方式 1 / 2（自宅 Caddy / Nginx）](#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)**、または **[応用（VPS 中継 / VPS 直接ホスト）](#応用-クラウド-vm--vps)** をご使用ください。
 
 <details>
 <summary>（後方互換・一時検証用）内蔵 cloudflared（<code>TUNNEL_TOKEN</code>）の仕様</summary>
@@ -355,7 +359,7 @@ Tailscale の **MagicDNS + HTTPS 機能（`*.ts.net`）** を利用して有効�
   初回アクセス時に PIN コード（半角数字 4〜8 桁）の設定画面が表示され、正常に登録完了できるか。
 - [ ] **3. ストリーミング接続（WebSocket / WebRTC）の確認**:
   - **方式 1 / VPS（WebSocket）**: ブラウザの DevTools（F12）➔「Network」タブ ➔「WS」フィルタで `101 Switching Protocols` が継続していること、または設定 ➔「品質統計」タブで `WebSocket直結` と表示されること。
-  - **方式 2 / 3 / 4（WebRTC）**: 設定 ➔「品質統計」タブで `WebRTCリレー (P2P)` / `WebRTCリレー (TURN)` / `WebRTC直結 (P2P)` のいずれかが表示されること。
+  - **方式 2 / 3 / 4（WebRTC）**: 設定 ➔「品質統計」タブでテスラ車載ブラウザでは `WebRTCリレー (TURN)` または `WebRTC直結 (TURN)` と表示されること（PC / スマホ等では `(P2P)` になる場合もあります）。
 - [ ] **4. 映像・音声ストリーミング**:
   PIN 入力後、X11 仮想画面（Google Chrome）が `<canvas>` 上にスムーズに表示され、YouTube 等の音声が再生されるか。
 - [ ] **5. テスラ車載ブラウザでのテスト**:

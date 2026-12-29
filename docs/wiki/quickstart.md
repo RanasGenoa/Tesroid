@@ -23,10 +23,10 @@ description: Linux・NAS・Windows の 3 環境別に、ポート開放不要の
 - **Cloudflare アカウント**: [dash.cloudflare.com](https://dash.cloudflare.com/) で作成（Cloudflare Realtime TURN を使う場合は **支払い方法の登録が必要**。月 1,000 GB 無料、超過分 $0.05/GB、自動停止非対応）。
 
 ```text
-[Step 1-A] 手元の PC で Cloudflare Worker をデプロイ（URL と共有トークンを取得）
+[Step 1-A] Cloudflare ダッシュボードで TURN Key を作成（Key ID と API Token を取得）
     │
     ▼
-[Step 1-B] Cloudflare ダッシュボードで TURN Key を作成（Key ID と API Token を取得）
+[Step 1-B] 手元の PC で Cloudflare Worker をデプロイ（setup.mjs で 7 環境変数を一括生成）
     │
     ▼
 [Step 2] サーバー環境（Linux / NAS / Windows）で Tesroid を起動（7 環境変数）
@@ -40,7 +40,25 @@ description: Linux・NAS・Windows の 3 環境別に、ポート開放不要の
 
 ---
 
-## Step 1-A: Cloudflare Worker をデプロイする（全環境共通・手元の PC で実施）
+## Step 1-A: Cloudflare Realtime TURN Key を作成する（テスラ接続に必須）
+
+最初に Cloudflare ダッシュボードで TURN Key を作っておくと、次の Step 1-B の自動セットアップスクリプト（`node setup.mjs`）で **7 つの環境変数をすべて一括生成** できます。
+
+1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) の左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回のみ支払い方法の登録が必要です）。
+2. **「Create TURN Key」** をクリックし、任意の名前（例: `tesroid-turn`）で作成します。
+3. 作成直後に表示される以下の 2 つをメモへ控えます。
+   - **TURN Key ID**（`<TURN_KEY_ID>`）
+   - **API Token**（`<TURN_API_TOKEN>`）※ **作成時の 1 回しか表示されません**。
+
+::: danger 従量課金と安全ガードについて
+Cloudflare Realtime TURN は **月 1,000 GB 無料・超過分 $0.05/GB・自動停止（Spend limits）非対応** です。
+Tesroid は悪用による課金を防ぐため、**デバイス認証（`deviceGate`）が ON かつ承認済み端末からの接続時のみ** TURN API を呼び出します（Step 3 で必ず ON にしてください）。
+従量リスクを構造的にゼロにしたい場合は [方式 4 の自前 `coturn`](/network/turn-relay#選択肢-b-自前-coturn-を-vps-等に構築する場合定額運用) または [方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws) / [VPS 中継](/network/vps) をご検討ください。
+:::
+
+---
+
+## Step 1-B: Cloudflare Worker をデプロイする（全環境共通・手元の PC で実施）
 
 NAS ユーザーも、まず手元の PC（Windows / macOS / Linux）で Worker をデプロイし、発行された値を控えます。
 
@@ -70,7 +88,7 @@ npx -v
 
 ### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・OS 共通）
 
-`deploy/relay-worker` フォルダで **OS 共通の 1 コマンド** を実行すると、Cloudflare ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・`.env` / NAS GUI 用コピペ値の作成まで自動で完了します（macOS / Windows / Linux すべて同じコマンドです）。
+`deploy/relay-worker` フォルダで **OS 共通の 1 コマンド** を実行すると、Cloudflare ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・Step 1-A の TURN Key 組み込み・`.env` / NAS GUI 用 **7 変数** コピペ値の作成まで自動で完了します（macOS / Windows / Linux すべて同じコマンドです）。
 
 ```bash
 cd deploy/relay-worker
@@ -80,7 +98,7 @@ node setup.mjs
 ::: tip 初回実行時だけ画面で入力する項目
 - Cloudflare 未ログイン時はブラウザが開くので **「Allow」** をクリックします。
 - 初回デプロイ時に `What would you like your workers.dev subdomain to be?` と聞かれたら、`y/n` ではなく **推測されにくい任意の英数字サブドメイン名** を入力して Enter を押してください（`*.workers.dev` と SSL 証明書は無料・独自ドメイン不要）。
-- 完了後に表示される **ブラウザ用 URL** と **環境変数 4 項目** を控えて Step 2 へ進んでください。
+- 最後のプロンプトで Step 1-A の **TURN Key ID** と **API Token** を入力すると、完了後に **ブラウザ用 URL** と **環境変数 7 項目** がすべて表示されます。控えて Step 2 へ進んでください。
 :::
 
 ### 方法 B: 手動で 1 つずつ実行する場合
@@ -130,22 +148,6 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 
 ---
 
-## Step 1-B: Cloudflare Realtime TURN Key を作成する（テスラ接続に必須）
-
-1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) の左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回のみ支払い方法の登録が必要です）。
-2. **「Create TURN Key」** をクリックし、任意の名前（例: `tesroid-turn`）で作成します。
-3. 作成直後に表示される以下の 2 つをメモへ控えます。
-   - **TURN Key ID**（`<TURN_KEY_ID>`）
-   - **API Token**（`<TURN_API_TOKEN>`）※ **作成時の 1 回しか表示されません**。
-
-::: danger 従量課金と安全ガードについて
-Cloudflare Realtime TURN は **月 1,000 GB 無料・超過分 $0.05/GB・自動停止（Spend limits）非対応** です。
-Tesroid は悪用による課金を防ぐため、**デバイス認証（`deviceGate`）が ON かつ承認済み端末からの接続時のみ** TURN API を呼び出します（Step 3 で必ず ON にしてください）。
-従量リスクを構造的にゼロにしたい場合は [方式 4 の自前 `coturn`](/network/turn-relay#選択肢-b-自前-coturn-を-vps-等に構築する場合定額運用) または [方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws) / [VPS 中継](/network/vps) をご検討ください。
-:::
-
----
-
 ## Step 2: 実行環境を選んで Tesroid を起動する
 
 お使いのサーバー環境（**Linux / NAS / Windows**）のタブを選んで進めてください。
@@ -173,10 +175,10 @@ Tesroid は悪用による課金を防ぐため、**デバイス認証（`device
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-A で控えた 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-B で控えた 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
-   WEBRTC_TURN_API_TOKEN=<Step 1-B で控えた API Token>
+   WEBRTC_TURN_API_TOKEN=<Step 1-A で控えた API Token>
    WEBRTC_TURN_TTL_SECONDS=3600
    EOF
    chmod 600 .env
@@ -212,10 +214,10 @@ NAS の Docker GUI（Custom App / Compose / Container Station / Portainer）で�
          ENCODER_MODE: "auto"
          TRANSPORT_MODE: "webrtc"
          WEBRTC_SIGNALING_URL: "wss://<worker>.<subdomain>.workers.dev/_relay/connect"
-         WEBRTC_RELAY_TOKEN: "<Step 1-A で控えた 64 文字トークン>"
+         WEBRTC_RELAY_TOKEN: "<Step 1-B で控えた 64 文字トークン>"
          WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
          WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
-         WEBRTC_TURN_API_TOKEN: "<Step 1-B で控えた API Token>"
+         WEBRTC_TURN_API_TOKEN: "<Step 1-A で控えた API Token>"
          WEBRTC_TURN_TTL_SECONDS: "3600"
        volumes:
          - tesroid-data:/data
@@ -249,10 +251,10 @@ Windows PC はスリープや Windows Update で切断されやすいため、24
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-A で控えた 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-B で控えた 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
-   WEBRTC_TURN_API_TOKEN=<Step 1-B で控えた API Token>
+   WEBRTC_TURN_API_TOKEN=<Step 1-A で控えた API Token>
    WEBRTC_TURN_TTL_SECONDS=3600
    "@ -replace "`r`n", "`n"
    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))

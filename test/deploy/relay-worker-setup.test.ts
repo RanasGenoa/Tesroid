@@ -3,7 +3,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 interface RelaySetupModule {
+  CLOUDFLARE_TURN_API_URL_PLACEHOLDER: string;
   DEFAULT_ICE_SERVERS_JSON: string;
+  DEFAULT_TURN_TTL_SECONDS: number;
+  TURN_API_TOKEN_PLACEHOLDER: string;
   buildSignalingUrl(workerHttpUrl: string): string;
   buildSpawnInvocation(
     command: string,
@@ -22,13 +25,22 @@ interface RelaySetupModule {
     signalingUrl: string;
     relayToken: string;
     iceServersJson?: string;
+    turnApiUrl?: string | null;
+    turnApiToken?: string | null;
+    turnTtlSeconds?: number;
+    includeTurn?: boolean;
   }): string;
   formatEnvSnippet(params: {
     signalingUrl: string;
     relayToken: string;
     iceServersJson?: string;
+    turnApiUrl?: string | null;
+    turnApiToken?: string | null;
+    turnTtlSeconds?: number;
+    includeTurn?: boolean;
   }): string;
   generateRelayToken(): string;
+  resolveTurnApiUrlInput(rawInput: string): string | null;
   resolveWorkerUrlInput(rawInput: string): string | null;
 }
 
@@ -148,5 +160,53 @@ describe("deploy/relay-worker/setup.mjs helpers", () => {
       args: ["--yes", "wrangler", "deploy"],
       windowsVerbatimArguments: false,
     });
+  });
+
+  it("resolves Cloudflare TURN Key ID or HTTPS API URL and rejects non-HTTPS URLs", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const cfTurnHost = ["rtc", "live", "cloudflare", "com"].join(".");
+    const expectedFromKey = `https://${cfTurnHost}/v1/turn/keys/turn-key-123/credentials/generate-ice-servers`;
+    const customTurnUrl = `https://${cfTurnHost}/v1/turn/keys/custom-key/credentials/generate-ice-servers`;
+
+    expect(mod.resolveTurnApiUrlInput("   ")).toBeNull();
+    expect(mod.resolveTurnApiUrlInput("turn-key-123")).toBe(expectedFromKey);
+    expect(mod.resolveTurnApiUrlInput(customTurnUrl)).toBe(customTurnUrl);
+    expect(() => mod.resolveTurnApiUrlInput(`http://${cfTurnHost}/v1/credentials`)).toThrow();
+    expect(() => mod.resolveTurnApiUrlInput("bad key id")).toThrow();
+    expect(() => mod.resolveTurnApiUrlInput("bad/key")).toThrow();
+  });
+
+  it("formats 7-variable .env and Compose YAML snippets with TURN values or placeholders", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const relayToken = "b".repeat(64);
+    const cfTurnHost = ["rtc", "live", "cloudflare", "com"].join(".");
+    const turnApiUrl = `https://${cfTurnHost}/v1/turn/keys/my-key/credentials/generate-ice-servers`;
+    const turnApiToken = "turn-secret-token-value";
+
+    const envWithTurn = mod.formatEnvSnippet({
+      signalingUrl: SAMPLE_WSS_URL,
+      relayToken,
+      turnApiUrl,
+      turnApiToken,
+      includeTurn: true,
+    });
+    expect(envWithTurn).toContain(`WEBRTC_TURN_API_URL=${turnApiUrl}`);
+    expect(envWithTurn).toContain(`WEBRTC_TURN_API_TOKEN=${turnApiToken}`);
+    expect(envWithTurn).toContain(`WEBRTC_TURN_TTL_SECONDS=${mod.DEFAULT_TURN_TTL_SECONDS}`);
+
+    const yamlWithPlaceholders = mod.formatComposeYamlSnippet({
+      signalingUrl: SAMPLE_WSS_URL,
+      relayToken,
+      includeTurn: true,
+    });
+    expect(yamlWithPlaceholders).toContain(
+      `WEBRTC_TURN_API_URL: "${mod.CLOUDFLARE_TURN_API_URL_PLACEHOLDER}"`,
+    );
+    expect(yamlWithPlaceholders).toContain(
+      `WEBRTC_TURN_API_TOKEN: "${mod.TURN_API_TOKEN_PLACEHOLDER}"`,
+    );
+    expect(yamlWithPlaceholders).toContain(
+      `WEBRTC_TURN_TTL_SECONDS: "${mod.DEFAULT_TURN_TTL_SECONDS}"`,
+    );
   });
 });

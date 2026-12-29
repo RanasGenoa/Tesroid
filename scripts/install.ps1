@@ -118,8 +118,9 @@ function ConvertTo-SignalingUrl {
   }
 }
 
-function Read-RelayToken {
-  $secure = Read-Host "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs)" -AsSecureString
+function Read-SecretInput {
+  param([Parameter(Mandatory = $true)][string]$Prompt)
+  $secure = Read-Host $Prompt -AsSecureString
   if ($null -eq $secure -or $secure.Length -eq 0) {
     return ""
   }
@@ -129,6 +130,31 @@ function Read-RelayToken {
   } finally {
     [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
   }
+}
+
+function ConvertTo-TurnApiUrl {
+  param([string]$RawInput)
+  if ([string]::IsNullOrWhiteSpace($RawInput)) {
+    return ""
+  }
+  $trimmed = $RawInput.Trim()
+  if ($trimmed -match '[\s\x00-\x1F]') {
+    throw "Invalid TURN Key ID or HTTPS TURN API URL format."
+  }
+  if ($trimmed -match '://') {
+    $parsed = $null
+    if (-not [System.Uri]::TryCreate($trimmed, [System.UriKind]::Absolute, [ref]$parsed)) {
+      throw "Invalid TURN API URL format."
+    }
+    if ($parsed.Scheme.ToLowerInvariant() -ne "https") {
+      throw "TURN API URL must use https:// scheme."
+    }
+    return $trimmed
+  }
+  if ($trimmed -match '[/\\?#]') {
+    throw "Invalid TURN Key ID format."
+  }
+  return "https://rtc.live.cloudflare.com/v1/turn/keys/$([System.Uri]::EscapeDataString($trimmed))/credentials/generate-ice-servers"
 }
 
 Test-DockerAvailable
@@ -167,15 +193,28 @@ $transportMode = "ws"
 $webrtcSignalingUrl = ""
 $webrtcRelayToken = ""
 $webrtcIceServers = ""
+$webrtcTurnApiUrl = ""
+$webrtcTurnApiToken = ""
+$webrtcTurnTtlSeconds = "3600"
 
 if (-not [string]::IsNullOrWhiteSpace($inputSignalUrl)) {
   $webrtcSignalingUrl = ConvertTo-SignalingUrl -RawUrl $inputSignalUrl
-  $webrtcRelayToken = (Read-RelayToken).Trim()
+  $webrtcRelayToken = (Read-SecretInput -Prompt "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs)").Trim()
   if ($webrtcRelayToken.Length -lt 16 -or $webrtcRelayToken -match '[\s\x00-\x1F]') {
     throw "Invalid WEBRTC_RELAY_TOKEN (minimum 16 characters, no whitespace)."
   }
   $transportMode = "webrtc"
   $webrtcIceServers = '[{"urls":"stun:stun.l.google.com:19302"}]'
+
+  Write-Host "Note: TURN relay is required for Tesla in-car browsers (device auth ON is also required)."
+  $inputTurnKey = Read-Host "Cloudflare Realtime TURN Key ID or https:// TURN API URL (press Enter to configure later in .env)"
+  if (-not [string]::IsNullOrWhiteSpace($inputTurnKey)) {
+    $webrtcTurnApiUrl = ConvertTo-TurnApiUrl -RawInput $inputTurnKey
+    $webrtcTurnApiToken = (Read-SecretInput -Prompt "WEBRTC_TURN_API_TOKEN (Cloudflare Realtime TURN API Token)").Trim()
+    if ([string]::IsNullOrWhiteSpace($webrtcTurnApiToken) -or $webrtcTurnApiToken -match '[\s\x00-\x1F]') {
+      throw "Invalid WEBRTC_TURN_API_TOKEN (must be non-empty without whitespace)."
+    }
+  }
 }
 
 $envLines = @(
@@ -196,9 +235,9 @@ $envLines = @(
   "WEBRTC_SIGNALING_URL=$webrtcSignalingUrl"
   "WEBRTC_RELAY_TOKEN=$webrtcRelayToken"
   "WEBRTC_ICE_SERVERS=$webrtcIceServers"
-  "WEBRTC_TURN_API_URL="
-  "WEBRTC_TURN_API_TOKEN="
-  "WEBRTC_TURN_TTL_SECONDS="
+  "WEBRTC_TURN_API_URL=$webrtcTurnApiUrl"
+  "WEBRTC_TURN_API_TOKEN=$webrtcTurnApiToken"
+  "WEBRTC_TURN_TTL_SECONDS=$webrtcTurnTtlSeconds"
   "BUFFER_HOLD_EXPIRE_MINUTES=10"
   "ALLOW_FILE_URL=false"
   "TUNNEL_TOKEN="
@@ -208,6 +247,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $envContent = ($envLines -join "`n") + "`n"
 [System.IO.File]::WriteAllText($envPath, $envContent, $utf8NoBom)
 $webrtcRelayToken = $null
+$webrtcTurnApiToken = $null
 
 if ($DryRun) {
   Write-Host "Dry run complete: generated .env with COMPOSE_PROFILES=$gpuProfile."

@@ -8,7 +8,8 @@
  * 3. Worker deployment (`npx --yes wrangler deploy`) & URL extraction
  * 4. 64-char hex `WEBRTC_RELAY_TOKEN` generation (or reusing an existing token)
  * 5. Secret registration (`npx --yes wrangler secret put WEBRTC_RELAY_TOKEN`)
- * 6. Printing ready-to-copy `.env` / NAS GUI / Compose YAML snippets
+ * 6. Cloudflare Realtime TURN Key input (required for Tesla in-car browsers)
+ * 7. Printing ready-to-copy 7-variable `.env` / NAS GUI / Compose YAML snippets
  */
 
 import { spawn } from "node:child_process";
@@ -20,6 +21,10 @@ import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 export const DEFAULT_ICE_SERVERS_JSON = '[{"urls":"stun:stun.l.google.com:19302"}]';
+export const DEFAULT_TURN_TTL_SECONDS = 3600;
+export const CLOUDFLARE_TURN_API_URL_PLACEHOLDER =
+  "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers";
+export const TURN_API_TOKEN_PLACEHOLDER = "<TURN API Token>";
 const ANSI_ESCAPE_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
 
 export function stripAnsi(text) {
@@ -173,23 +178,81 @@ export function buildSignalingUrl(workerHttpUrl) {
   return `${wsProtocol}//${parsed.host}/_relay/connect`;
 }
 
-export function formatEnvSnippet({ signalingUrl, relayToken, iceServersJson = DEFAULT_ICE_SERVERS_JSON }) {
-  return [
+export function resolveTurnApiUrlInput(rawInput) {
+  const trimmed = stripAnsi(rawInput).trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/[\s\x00-\x1f]/.test(trimmed)) {
+    throw new Error("TURN Key ID / URL must not contain whitespace or control characters.");
+  }
+  if (trimmed.includes("://")) {
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error(`Invalid TURN API URL: ${rawInput}`);
+    }
+    if (parsed.protocol !== "https:") {
+      throw new Error(`TURN API URL must start with https:// (received: ${parsed.protocol})`);
+    }
+    return parsed.toString();
+  }
+  if (/[/\\?#]/.test(trimmed)) {
+    throw new Error("Invalid TURN Key ID format.");
+  }
+  return `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(trimmed)}/credentials/generate-ice-servers`;
+}
+
+export function formatEnvSnippet({
+  signalingUrl,
+  relayToken,
+  iceServersJson = DEFAULT_ICE_SERVERS_JSON,
+  turnApiUrl,
+  turnApiToken,
+  turnTtlSeconds = DEFAULT_TURN_TTL_SECONDS,
+  includeTurn = false,
+}) {
+  const lines = [
     "TRANSPORT_MODE=webrtc",
     `WEBRTC_SIGNALING_URL=${signalingUrl}`,
     `WEBRTC_RELAY_TOKEN=${relayToken}`,
     `WEBRTC_ICE_SERVERS=${iceServersJson}`,
-  ].join("\n");
+  ];
+  if (includeTurn || turnApiUrl || turnApiToken) {
+    lines.push(
+      `WEBRTC_TURN_API_URL=${turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER}`,
+      `WEBRTC_TURN_API_TOKEN=${turnApiToken || TURN_API_TOKEN_PLACEHOLDER}`,
+      `WEBRTC_TURN_TTL_SECONDS=${turnTtlSeconds}`,
+    );
+  }
+  return lines.join("\n");
 }
 
-export function formatComposeYamlSnippet({ signalingUrl, relayToken, iceServersJson = DEFAULT_ICE_SERVERS_JSON }) {
-  return [
+export function formatComposeYamlSnippet({
+  signalingUrl,
+  relayToken,
+  iceServersJson = DEFAULT_ICE_SERVERS_JSON,
+  turnApiUrl,
+  turnApiToken,
+  turnTtlSeconds = DEFAULT_TURN_TTL_SECONDS,
+  includeTurn = false,
+}) {
+  const lines = [
     "environment:",
     '  TRANSPORT_MODE: "webrtc"',
     `  WEBRTC_SIGNALING_URL: "${signalingUrl}"`,
     `  WEBRTC_RELAY_TOKEN: "${relayToken}"`,
     `  WEBRTC_ICE_SERVERS: '${iceServersJson}'`,
-  ].join("\n");
+  ];
+  if (includeTurn || turnApiUrl || turnApiToken) {
+    lines.push(
+      `  WEBRTC_TURN_API_URL: "${turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER}"`,
+      `  WEBRTC_TURN_API_TOKEN: "${turnApiToken || TURN_API_TOKEN_PLACEHOLDER}"`,
+      `  WEBRTC_TURN_TTL_SECONDS: "${turnTtlSeconds}"`,
+    );
+  }
+  return lines.join("\n");
 }
 
 function runCommand(command, args, { cwd, stdinText = null, silent = false, env = process.env } = {}) {
@@ -251,7 +314,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log("[1/4] Cloudflare ログイン状態を確認しています...");
+  console.log("[1/5] Cloudflare ログイン状態を確認しています...");
   const whoami = await runCommand("npx", ["--yes", "wrangler", "whoami"], {
     cwd: scriptDir,
     silent: true,
@@ -268,7 +331,7 @@ async function main() {
     console.log("ログイン済みを確認しました。\n");
   }
 
-  console.log("[2/4] Cloudflare Worker をデプロイしています...");
+  console.log("[2/5] Cloudflare Worker をデプロイしています...");
   console.log("※ 初回のみ workers.dev サブドメイン名の入力を求められます（y/n ではなく任意の英数字名を入力）。\n");
   // Keep stdout/stderr inherited (TTY) so wrangler's first-time workers.dev subdomain prompt runs interactively.
   const wranglerTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tesroid-wrangler-"));
@@ -313,7 +376,7 @@ async function main() {
     }
     const signalingUrl = buildSignalingUrl(workerUrl);
 
-    console.log("\n[3/4] 共有シークレット（WEBRTC_RELAY_TOKEN）を設定します...");
+    console.log("\n[3/5] 共有シークレット（WEBRTC_RELAY_TOKEN）を設定します...");
     const reuseAnswer = (
       await rl.question("新しい 64 文字トークンを自動生成しますか？ [Y/n]（既存トークンを再利用する場合は n）: ")
     ).trim();
@@ -329,7 +392,7 @@ async function main() {
       relayToken = generateRelayToken();
     }
 
-    console.log("\n[4/4] Worker へ WEBRTC_RELAY_TOKEN シークレットを登録しています...");
+    console.log("\n[4/5] Worker へ WEBRTC_RELAY_TOKEN シークレットを登録しています...");
     const secret = await runCommand("npx", ["--yes", "wrangler", "secret", "put", "WEBRTC_RELAY_TOKEN"], {
       cwd: scriptDir,
       stdinText: `${relayToken}\n`,
@@ -339,26 +402,85 @@ async function main() {
       process.exit(secret.code);
     }
 
+    console.log("\n[5/5] Cloudflare Realtime TURN を設定します（テスラ車載ブラウザ接続に必須）...");
+    console.log("※ Cloudflare ダッシュボード → Realtime (Calls) → TURN Keys で作成した Key ID / API Token を入力できます。");
+    console.log("※ まだ作成していない場合は空のまま Enter を押すと、後で差し替えるプレースホルダ付きで出力します。\n");
+    let turnApiUrl = null;
+    let turnApiToken = null;
+    while (true) {
+      const rawTurnKey = await rl.question(
+        "TURN Key ID（または https://... の TURN API URL。後で設定する場合は空のまま Enter）: ",
+      );
+      if (!rawTurnKey.trim()) {
+        break;
+      }
+      try {
+        turnApiUrl = resolveTurnApiUrlInput(rawTurnKey);
+        break;
+      } catch (err) {
+        console.error(
+          `TURN Key ID / URL の形式が正しくありません: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    if (turnApiUrl) {
+      while (!turnApiToken) {
+        const enteredToken = (await rl.question("TURN API Token を貼り付けてください: ")).trim();
+        if (!enteredToken || /[\s\x00-\x1f]/.test(enteredToken)) {
+          console.error("空白や改行を含まない有効な TURN API Token を入力してください。");
+          continue;
+        }
+        turnApiToken = enteredToken;
+      }
+    }
+
+    const effectiveTurnUrl = turnApiUrl || CLOUDFLARE_TURN_API_URL_PLACEHOLDER;
+    const effectiveTurnToken = turnApiToken || TURN_API_TOKEN_PLACEHOLDER;
+
     console.log("\n============================================================");
     console.log("  セットアップ完了！以下を Tesroid サーバー / NAS へ転記してください");
     console.log("============================================================\n");
     console.log("■ ブラウザ（テスラ / スマホ / PC）で開く URL:");
     console.log(`  ${workerUrl}\n`);
-    console.log("■ Linux / Windows の .env へ貼り付ける 4 行:");
+    console.log("■ Linux / Windows の .env へ貼り付ける 7 行:");
     console.log("------------------------------------------------------------");
-    console.log(formatEnvSnippet({ signalingUrl, relayToken }));
+    console.log(
+      formatEnvSnippet({
+        signalingUrl,
+        relayToken,
+        turnApiUrl,
+        turnApiToken,
+        includeTurn: true,
+      }),
+    );
     console.log("------------------------------------------------------------\n");
     console.log("■ NAS の Docker GUI（Key / Value フォーム）へ入力する値（クォートなし）:");
-    console.log("  TRANSPORT_MODE        = webrtc");
-    console.log(`  WEBRTC_SIGNALING_URL  = ${signalingUrl}`);
-    console.log(`  WEBRTC_RELAY_TOKEN    = ${relayToken}`);
-    console.log(`  WEBRTC_ICE_SERVERS    = ${DEFAULT_ICE_SERVERS_JSON}\n`);
+    console.log("  TRANSPORT_MODE          = webrtc");
+    console.log(`  WEBRTC_SIGNALING_URL    = ${signalingUrl}`);
+    console.log(`  WEBRTC_RELAY_TOKEN      = ${relayToken}`);
+    console.log(`  WEBRTC_ICE_SERVERS      = ${DEFAULT_ICE_SERVERS_JSON}`);
+    console.log(`  WEBRTC_TURN_API_URL     = ${effectiveTurnUrl}`);
+    console.log(`  WEBRTC_TURN_API_TOKEN   = ${effectiveTurnToken}`);
+    console.log(`  WEBRTC_TURN_TTL_SECONDS = ${DEFAULT_TURN_TTL_SECONDS}\n`);
     console.log("■ NAS の Compose YAML（environment: セクション）へ貼り付ける場合:");
     console.log("------------------------------------------------------------");
-    console.log(formatComposeYamlSnippet({ signalingUrl, relayToken }));
+    console.log(
+      formatComposeYamlSnippet({
+        signalingUrl,
+        relayToken,
+        turnApiUrl,
+        turnApiToken,
+        includeTurn: true,
+      }),
+    );
     console.log("------------------------------------------------------------\n");
+    if (!turnApiUrl) {
+      console.log(
+        "※ TURN Key を未入力でスキップしました。テスラ車載ブラウザ接続前に <TURN_KEY_ID> と <TURN API Token> を差し替えてください。",
+      );
+    }
     console.log("※ セキュリティのためトークンはファイルへ保存していません。必要な値を安全な場所へ控えてください。");
-    console.log("※ 起動後は Worker URL を開いて初期 PIN 設定と「設定 → 一般・配信 → デバイス認証 ON」を行ってください。");
+    console.log("※ 起動後は Worker URL を開いて初期 PIN 設定と「設定 → 一般・配信 → デバイス認証 ON（TURN 利用に必須）」を行ってください。");
   } finally {
     rl.close();
   }

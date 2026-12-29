@@ -27,7 +27,20 @@
 
 ---
 
-## Step 1-A: Cloudflare Worker をデプロイする（全環境共通・手元の PC）
+## Step 1-A: Cloudflare Realtime TURN Key を作成する（テスラ接続に必須）
+
+最初に Cloudflare ダッシュボードで TURN Key を作っておくと、次の Step 1-B の自動セットアップスクリプト（`node setup.mjs`）で **7 つの環境変数をすべて一括生成** できます。
+
+1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) の左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回のみ支払い方法の登録が必要です）。
+2. **「Create TURN Key」** をクリックし、任意の名前（例: `tesroid-turn`）で作成します。
+3. 作成直後に表示される **TURN Key ID**（`<TURN_KEY_ID>`）と **API Token**（`<TURN_API_TOKEN>`。※作成時の 1 回しか表示されません）を控えます。
+
+> [!CAUTION]
+> Cloudflare Realtime TURN は自動停止非対応のため、悪用防止として **Step 3 のデバイス認証 ON が必須** です（OFF のままでは TURN API が呼ばれません）。
+
+---
+
+## Step 1-B: Cloudflare Worker をデプロイする（全環境共通・手元の PC）
 
 ### 0. 手元の PC に Node.js をインストールする（必須・初回のみ）
 
@@ -44,7 +57,7 @@ Worker のデプロイツール（`wrangler`）と自動セットアップスク
 
 ### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・OS 共通）
 
-macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・デプロイ・トークン生成・シークレット登録・コピペ用環境変数の出力まで自動完了します：
+macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・デプロイ・トークン生成・シークレット登録・Step 1-A の TURN Key 組み込み・コピペ用 **7 変数** の出力まで自動完了します：
 
 ```bash
 cd deploy/relay-worker
@@ -52,7 +65,7 @@ node setup.mjs
 ```
 
 > [!TIP]
-> 初回デプロイ時のみ `workers.dev` サブドメイン名の入力を求められます（`y/n` ではなく推測されにくい任意の英数字名を入力）。完了後に表示される URL と環境変数 4 項目を控えて Step 2 へ進んでください。
+> 初回デプロイ時のみ `workers.dev` サブドメイン名の入力を求められます（`y/n` ではなく推測されにくい任意の英数字名を入力）。最後のプロンプトで Step 1-A の TURN Key ID / API Token を入力すると、Step 2 にそのまま貼れる **7 変数** が表示されます。
 
 ### 方法 B: 手動で 1 つずつ実行する場合
 
@@ -82,17 +95,6 @@ node setup.mjs
 
 ---
 
-## Step 1-B: Cloudflare Realtime TURN Key を作成する（テスラ接続に必須）
-
-1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) の左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回のみ支払い方法の登録が必要です）。
-2. **「Create TURN Key」** をクリックし、任意の名前（例: `tesroid-turn`）で作成します。
-3. 作成直後に表示される **TURN Key ID**（`<TURN_KEY_ID>`）と **API Token**（`<TURN_API_TOKEN>`。※作成時の 1 回しか表示されません）を控えます。
-
-> [!CAUTION]
-> Cloudflare Realtime TURN は自動停止非対応のため、悪用防止として **Step 3 のデバイス認証 ON が必須** です（OFF のままでは TURN API が呼ばれません）。
-
----
-
 ## Step 2: 実行環境を選んで Tesroid を起動する
 
 お使いの環境（**A: Linux / B: NAS / C: Windows**）のセクションだけ実施してください。
@@ -113,10 +115,10 @@ node setup.mjs
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-A の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-B の 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
-   WEBRTC_TURN_API_TOKEN=<Step 1-B の API Token>
+   WEBRTC_TURN_API_TOKEN=<Step 1-A の API Token>
    WEBRTC_TURN_TTL_SECONDS=3600
    EOF
    chmod 600 .env
@@ -148,10 +150,10 @@ services:
       ENCODER_MODE: "auto"
       TRANSPORT_MODE: "webrtc"
       WEBRTC_SIGNALING_URL: "wss://<worker>.<subdomain>.workers.dev/_relay/connect"
-      WEBRTC_RELAY_TOKEN: "<Step 1-A の 64 文字トークン>"
+      WEBRTC_RELAY_TOKEN: "<Step 1-B の 64 文字トークン>"
       WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
       WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
-      WEBRTC_TURN_API_TOKEN: "<Step 1-B の API Token>"
+      WEBRTC_TURN_API_TOKEN: "<Step 1-A の API Token>"
       WEBRTC_TURN_TTL_SECONDS: "3600"
     volumes:
       - tesroid-data:/data
@@ -181,10 +183,10 @@ volumes:
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1-A の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-B の 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
    WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
-   WEBRTC_TURN_API_TOKEN=<Step 1-B の API Token>
+   WEBRTC_TURN_API_TOKEN=<Step 1-A の API Token>
    WEBRTC_TURN_TTL_SECONDS=3600
    "@ -replace "`r`n", "`n"
    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))

@@ -20,22 +20,23 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
 
 ## 全体フロー（PC 作業とサーバー / NAS 作業の分離）
 
-1. **手元の PC（Windows / macOS / Linux）**: Node.js で `deploy/relay-worker` を Cloudflare へデプロイして URL・`WEBRTC_RELAY_TOKEN` を控え、あわせて [方式 4: Cloudflare Realtime TURN](/network/turn-relay) で **TURN Key ID と API Token** を作成する。
+1. **手元の PC（Windows / macOS / Linux）**: [方式 4: Cloudflare Realtime TURN](/network/turn-relay) で **TURN Key ID と API Token** を作成し、続けて Node.js で `deploy/relay-worker/setup.mjs` を実行して Worker デプロイと **7 つの環境変数** を一括生成する。
 2. **自宅サーバー / NAS**: 控えた 7 つの環境変数を設定して Tesroid を起動する。
 3. **ブラウザ**: Worker の `https://...` URL を開いて初期 PIN 設定と **デバイス認証 ON（必須）** を完了する。
 
-## 手順 1: 手元の PC で Worker をデプロイする
+## 手順 1: 手元の PC で TURN Key 作成 ＆ Worker をデプロイする
 
-1. **[Cloudflare](https://dash.cloudflare.com/) の無料アカウント** と、手元の PC に **Node.js 22 LTS 以上（最低 18+）** を用意します（サーバー／NAS 側への Node.js 導入は不要です）。
+1. **[Cloudflare](https://dash.cloudflare.com/) のアカウント**（Cloudflare Realtime TURN を利用するため **支払い方法の登録が必要**）と、手元の PC に **Node.js 22 LTS 以上（最低 18+）** を用意します（サーバー／NAS 側への Node.js 導入は不要です）。
    - **Windows**: [nodejs.org](https://nodejs.org/) から LTS 版インストーラー（`.msi`）を導入し、PowerShell を開き直します。
    - **macOS**: [nodejs.org](https://nodejs.org/) の LTS 版インストーラー（`.pkg`）または `brew install node` で導入します。
    - **Linux**: パッケージマネージャまたは [nodejs.org](https://nodejs.org/) の手順で Node.js 22 LTS を導入します。
    - 確認: ターミナルで `node -v` と `npx -v` が表示されれば準備完了です。
-2. [GitHub リポジトリ](https://github.com/RanasGenoa/Tesroid) の `deploy/relay-worker` フォルダを取得します（`git` がない場合は「Code ➔ Download ZIP」で展開）。
+2. [方式 4: Cloudflare Realtime TURN の作成手順](/network/turn-relay#手順-2-cloudflare-ダッシュボードで-turn-key-を作成する) に従って **TURN Key ID** と **API Token** を作成して控えます。
+3. [GitHub リポジトリ](https://github.com/RanasGenoa/Tesroid) の `deploy/relay-worker` フォルダを取得します（`git` がない場合は「Code ➔ Download ZIP」で展開）。
 
 ### 方法 A: 自動セットアップスクリプト（おすすめ・OS 共通）
 
-macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・`.env` / NAS GUI 用コピペ値の表示まで自動完了します。
+macOS / Windows / Linux すべて同じ 1 コマンドで、ログイン確認・Worker デプロイ・64 文字トークン生成・シークレット登録・TURN Key の組み込み・`.env` / NAS GUI 用 **7 変数** コピペ値の表示まで自動完了します。
 
 ```bash
 cd deploy/relay-worker
@@ -43,7 +44,7 @@ node setup.mjs
 ```
 
 ::: tip 初回デプロイ時の入力
-未ログイン時はブラウザで「Allow」を押し、初回のみ表示される `workers.dev` サブドメイン質問には `y/n` ではなく推測されにくい任意の英数字名を入力してください。
+未ログイン時はブラウザで「Allow」を押し、初回のみ表示される `workers.dev` サブドメイン質問には `y/n` ではなく推測されにくい任意の英数字名を入力してください。最後のプロンプトで TURN Key ID と API Token を入力すると 7 変数すべてが表示されます。
 :::
 
 ### 方法 B: 手動で 1 つずつ実行する場合

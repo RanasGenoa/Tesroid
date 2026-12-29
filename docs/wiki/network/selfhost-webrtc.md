@@ -21,11 +21,15 @@ description: 自宅ポート開放（Caddy/Nginx）で HTTPS 公開しつつ、�
 # WebRTC 専用にする場合は webrtc、WebSocket と併用して試す場合は both
 TRANSPORT_MODE=webrtc
 WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+# テスラ車載利用時は TURN 設定＋デバイス認証 ON が必須（自前 coturn を使う場合は WEBRTC_ICE_SERVERS へ記載）
+WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+WEBRTC_TURN_API_TOKEN=<TURN API Token>
+WEBRTC_TURN_TTL_SECONDS=3600
 # ホスト上のプロキシ + network_mode: host は loopback、ブリッジ構成では ports を 127.0.0.1 限定にして true
 TRUST_PROXY=loopback
 ```
 
-3. ブラウザで公開 URL を開いて接続します（`TRANSPORT_MODE=both` の場合は、URL 末尾に `?transport=webrtc` を付けて WebRTC 接続を指定します）。
+3. ブラウザで公開 URL を開き、初期 PIN 設定と **デバイス認証 ON（TURN 利用に必須）** を完了します（`TRANSPORT_MODE=both` の場合は、URL 末尾に `?transport=webrtc` を付けて WebRTC 接続を指定します）。
 4. 映像表示後、設定 ➔ **「品質統計」** タブで接続状況を確認します（テスラ車載ブラウザでは TURN 併用時 **`WebRTC直結 (TURN)`**、PC 等 P2P 可能な環境では **`WebRTC直結 (P2P)`** と表示されます）。
 
 ::: tip テスラ車載ブラウザで繋がらない場合
