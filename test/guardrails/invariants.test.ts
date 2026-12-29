@@ -314,6 +314,7 @@ describe("Architecture & Specification Invariant Guardrails", () => {
         TUNNEL_TOKEN: "secret-tunnel",
         WEBRTC_RELAY_TOKEN: "secret-relay",
         WEBRTC_TURN_API_TOKEN: "secret-turn",
+        WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
       },
       "ja-JP",
       "Asia/Tokyo",
@@ -325,12 +326,14 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(chromeEnv.TUNNEL_TOKEN).toBeUndefined();
     expect(chromeEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
     expect(chromeEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
 
     const encoderEnv = buildEncoderProcessEnv(
       {
         TUNNEL_TOKEN: "secret-tunnel",
         WEBRTC_RELAY_TOKEN: "secret-relay",
         WEBRTC_TURN_API_TOKEN: "secret-turn",
+        WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
       },
       null,
       "/tmp/pulse-socket",
@@ -338,17 +341,20 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(encoderEnv.TUNNEL_TOKEN).toBeUndefined();
     expect(encoderEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
     expect(encoderEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
 
     const sanitizedEnv = sanitizeChildProcessEnv({
       PATH: "/usr/bin",
       TUNNEL_TOKEN: "secret-tunnel",
       WEBRTC_RELAY_TOKEN: "secret-relay",
       WEBRTC_TURN_API_TOKEN: "secret-turn",
+      WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
     });
     expect(sanitizedEnv.PATH).toBe("/usr/bin");
     expect(sanitizedEnv.TUNNEL_TOKEN).toBeUndefined();
     expect(sanitizedEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
     expect(sanitizedEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
   });
 
   const ABOLISHED_ENV_KEYS = [

@@ -200,6 +200,7 @@ export function buildEncoderProcessEnv(
   delete env.TUNNEL_TOKEN;
   delete env.WEBRTC_RELAY_TOKEN;
   delete env.WEBRTC_TURN_API_TOKEN;
+  delete env.WEBRTC_ICE_SERVERS;
 
   const trimmedSocket = pulseSocketPath.trim();
   if (trimmedSocket.length > 0) {

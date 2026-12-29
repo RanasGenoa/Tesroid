@@ -420,10 +420,12 @@ describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド
     await provider100.getIceServers({ includeCredentials: true });
     expect(calls100).toBe(2);
 
-    // 5,000 ms timeout aborts and falls back safely to static STUN only
+    // 5,000 ms timeout aborts, logs webrtc_turn_fetch_failed without secrets, and falls back to static STUN only
+    const failureLogger = new RecordingLogger();
     const providerTimeout = new WebRtcIceServerProvider({
       env: makeEnv(dataDir, { webrtcTurnTtlSeconds: 3_600 }),
       clock,
+      logger: failureLogger,
       fetchImpl: async (_input, init) =>
         new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => {
@@ -435,5 +437,26 @@ describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド
     clock.advanceByMs(5_000);
     const timedOut = await pending;
     expect(timedOut).toEqual([{ urls: "stun:stun.example.test:3478" }]);
+    expect(failureLogger.entries).toContainEqual({
+      event: "webrtc_turn_fetch_failed",
+      fields: { reason: "timeout", statusCode: null },
+    });
+
+    // HTTP 401 failure logs statusCode without leaking API token or URL
+    const httpFailProvider = new WebRtcIceServerProvider({
+      env: makeEnv(dataDir),
+      clock,
+      logger: failureLogger,
+      fetchImpl: async () => new Response("unauthorized", { status: 401 }),
+    });
+    expect(await httpFailProvider.getIceServers({ includeCredentials: true })).toEqual([
+      { urls: "stun:stun.example.test:3478" },
+    ]);
+    expect(failureLogger.entries).toContainEqual({
+      event: "webrtc_turn_fetch_failed",
+      fields: { reason: "http_error", statusCode: 401 },
+    });
+    expect(JSON.stringify(failureLogger.entries)).not.toContain("turn-api-secret-token");
+    expect(JSON.stringify(failureLogger.entries)).not.toContain("test-key");
   });
 });

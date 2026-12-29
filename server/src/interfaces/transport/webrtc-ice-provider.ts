@@ -1,5 +1,5 @@
 import type { WebRtcIceServerConfig } from "@tesroid/shared";
-import type { Clock, ServerEnvConfig } from "../../infra/index.js";
+import type { Clock, ServerEnvConfig, StructuredLogger } from "../../infra/index.js";
 
 export type WebRtcTurnFetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -109,6 +109,7 @@ export interface WebRtcIceServerProviderOptions {
     | "webrtcTurnTtlSeconds"
   >;
   readonly clock: Clock;
+  readonly logger?: StructuredLogger;
   readonly fetchImpl?: WebRtcTurnFetchLike;
   readonly timeoutMs?: number;
 }
@@ -164,6 +165,7 @@ export function isWebRtcTurnConfigured(
 export class WebRtcIceServerProvider {
   private readonly env: WebRtcIceServerProviderOptions["env"];
   private readonly clock: Clock;
+  private readonly logger: StructuredLogger | undefined;
   private readonly fetchImpl: WebRtcTurnFetchLike;
   private readonly timeoutMs: number;
   private cached: CachedTurnServers | null = null;
@@ -172,6 +174,7 @@ export class WebRtcIceServerProvider {
   constructor(options: WebRtcIceServerProviderOptions) {
     this.env = options.env;
     this.clock = options.clock;
+    this.logger = options.logger;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TURN_API_TIMEOUT_MS;
   }
@@ -240,6 +243,10 @@ export class WebRtcIceServerProvider {
         signal: abortController.signal,
       });
       if (!response.ok) {
+        this.logger?.info("webrtc_turn_fetch_failed", {
+          reason: "http_error",
+          statusCode: response.status,
+        });
         return [];
       }
       const servers = parseDynamicIceServersResponse(await response.json());
@@ -248,9 +255,19 @@ export class WebRtcIceServerProvider {
           servers,
           expiresAtMs: this.clock.nowMs() + computeCacheDurationMs(ttlSeconds),
         };
+      } else {
+        this.logger?.info("webrtc_turn_fetch_failed", {
+          reason: "empty_or_invalid_response",
+          statusCode: response.status,
+        });
       }
       return servers;
-    } catch {
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === "AbortError";
+      this.logger?.info("webrtc_turn_fetch_failed", {
+        reason: isTimeout ? "timeout" : "network_error",
+        statusCode: null,
+      });
       return [];
     } finally {
       this.clock.clearTimeout(timer);

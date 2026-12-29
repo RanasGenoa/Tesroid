@@ -30,11 +30,15 @@ function defaultGetSearchQuery(): string {
 export function resolveClientTransportKind(
   serverMode: TransportMode,
   searchQuery: string,
+  requestViaRelay = false,
 ): ClientTransportKind {
   if (serverMode === "webrtc") {
     return "webrtc";
   }
   if (serverMode === "both") {
+    if (requestViaRelay) {
+      return "webrtc";
+    }
     const query = searchQuery.startsWith("?") ? searchQuery.slice(1) : searchQuery;
     const params = new URLSearchParams(query);
     return params.get("transport")?.trim().toLowerCase() === "webrtc" ? "webrtc" : "ws";
@@ -55,6 +59,7 @@ export class SelectableClientTransport implements WsTransportPort {
   private readonly webrtcTransport: WsTransportPort;
   private readonly getSearchQuery: () => string;
   private serverMode: TransportMode;
+  private requestViaRelay = false;
   private activeKind: ClientTransportKind;
 
   constructor(options?: SelectableClientTransportOptions) {
@@ -68,12 +73,20 @@ export class SelectableClientTransport implements WsTransportPort {
         }),
       });
     this.serverMode = options?.initialServerMode ?? "ws";
-    this.activeKind = resolveClientTransportKind(this.serverMode, this.getSearchQuery());
+    this.activeKind = resolveClientTransportKind(
+      this.serverMode,
+      this.getSearchQuery(),
+      this.requestViaRelay,
+    );
   }
 
-  setServerTransportMode(mode: TransportMode): void {
+  setServerTransportMode(
+    mode: TransportMode,
+    options?: { readonly requestViaRelay?: boolean },
+  ): void {
     this.serverMode = mode;
-    const nextKind = resolveClientTransportKind(mode, this.getSearchQuery());
+    this.requestViaRelay = options?.requestViaRelay === true;
+    const nextKind = resolveClientTransportKind(mode, this.getSearchQuery(), this.requestViaRelay);
     if (nextKind !== this.activeKind) {
       this.getActiveTransport().disconnect();
       this.activeKind = nextKind;
@@ -96,7 +109,11 @@ export class SelectableClientTransport implements WsTransportPort {
   }
 
   connect(url: string, handlers: WsClientHandlers): void {
-    const nextKind = resolveClientTransportKind(this.serverMode, this.getSearchQuery());
+    const nextKind = resolveClientTransportKind(
+      this.serverMode,
+      this.getSearchQuery(),
+      this.requestViaRelay,
+    );
     if (nextKind !== this.activeKind) {
       this.getActiveTransport().disconnect();
       this.activeKind = nextKind;

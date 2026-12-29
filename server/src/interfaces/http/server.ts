@@ -115,6 +115,7 @@ export async function startServer(env?: ServerEnvConfig): Promise<{
     delete process.env.TUNNEL_TOKEN;
     delete process.env.WEBRTC_RELAY_TOKEN;
     delete process.env.WEBRTC_TURN_API_TOKEN;
+    delete process.env.WEBRTC_ICE_SERVERS;
   }
   const container = createAppContainer(config);
 

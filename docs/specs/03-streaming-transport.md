@@ -140,9 +140,9 @@
   - クライアントは `iceServers` 明示未指定時、`RTCPeerConnection` 生成前に `GET /api/webrtc/ice-config`（`credentials: "same-origin"`）を 1 回取得して `RTCConfiguration.iceServers` へ適用する（取得失敗・不正応答時は空配列へ安全フォールバックする）。また `iceTransportPolicy` は既定 `"all"` とし、URL クエリ `?ice=relay` 指定時のみ `"relay"`（P2P 禁止・TURN 検証用、`localStorage` 不使用）へ切り替える。
 - **リレー経由の管理招待 QR 公開オリジン整合**:
   - `POST /api/auth/admin-invite` が内部リレーマーカーで検証された BYO 外部リレー経由リクエストである場合、リレーが除去する `Host` / `X-Forwarded-Host` へ依存せず `WEBRTC_SIGNALING_URL` のホストから導出した公開オリジン（`wss:` → `https:` / `ws:` → `http:`）を用いて `inviteUrl` および QR コードを生成する。
-- **クライアント接続切替（`GET /api/status` + クエリ選択）**:
-  - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
-  - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は既定 WebSocket とし URL クエリ `?transport=webrtc` 指定時のみ WebRTC を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
+- **クライアント接続切替（`GET /api/status` + リレー判定・クエリ選択）**:
+  - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）および `requestViaRelay` を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
+  - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は外部リレー経由（`requestViaRelay === true`）または URL クエリ `?transport=webrtc` 指定時に WebRTC を選択し、それ以外の直接アクセスでは WebSocket を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
 - **外向き外部リレー RPC 転送（BYO シグナリング・ポート開放不要 / Phase 3）**:
   - `TRANSPORT_MODE=webrtc | both` かつ `WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の双方が有効設定されている場合のみ、自宅サーバーはリレーエンドポイントへ **外向き WebSocket**（認証ヘッダー `Authorization: Bearer <WEBRTC_RELAY_TOKEN>`、URL クエリには付与しない）を接続する。どちらか一方でも欠落している場合は fail-closed（接続を開始しない）。
   - リレーから受信した軽量 HTTP RPC 封筒（`shared/src/transport/relay-rpc.ts`：`{ type: "http_request", id, method, url, headers, bodyBase64?, clientIp? }`）を Fastify の **`app.inject()`** へそのまま注入し、応答封筒（`{ type: "http_response", id, statusCode, headers, bodyBase64 }`）を外向き WebSocket 経由で返却する。認証・設定・ペアリング・`deviceGate`・`POST /api/webrtc/signal` のロジックを一切二重実装しない。
@@ -321,10 +321,10 @@
   - **Given** `TRANSPORT_MODE=both` で起動したサーバーと注入 `Clock`（上限: SDP `64 KiB`・同時 Peer `8`・開通タイムアウト `15,000 ms`）
   - **When** 不正形式または `64 KiB` 超の Offer SDP を送信する／9 件目の同時接続を要求する／DataChannel 未開通のまま `15,000 ms` 経過させる／サーバーを終了する
   - **Then** 不正・過大 SDP は HTTP `400`、9 件目は HTTP `503` で拒否され、タイムアウトおよびサーバー終了時に該当 PeerConnection が確実に `close()` されてカウントが解放される。
-- **AC-38 (`GET /api/status` と `?transport=webrtc` に基づくクライアントトランスポート自動切替)**:
-  - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
-  - **When** `transportMode` ごとに通常 URL または `?transport=webrtc` 付き URL でブートストラップ・接続を実行する
-  - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では通常 URL で WebSocket・`?transport=webrtc` 指定時のみ WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
+- **AC-38 (`GET /api/status` と `requestViaRelay` / `?transport=webrtc` に基づくクライアントトランスポート自動切替)**:
+  - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）と `requestViaRelay` を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
+  - **When** `transportMode` ごとに通常 URL・`?transport=webrtc` 付き URL・外部リレー経由（`requestViaRelay: true`）でブートストラップ・接続を実行する
+  - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では直接アクセス通常 URL で WebSocket・外部リレー経由（`requestViaRelay: true`）または `?transport=webrtc` 指定時に WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
 - **AC-39 (外向き外部リレー正常 RPC 転送・Bearer 認証・`Set-Cookie` / Answer SDP 透過)**:
   - **Given** `TRANSPORT_MODE=both` かつ有効な `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` でインメモリ模擬リレーへ接続したサーバー
   - **When** 模擬リレー経由で Cookie 発行を伴うエンドポイントおよび `POST /api/webrtc/signal` の RPC 封筒を転送する
