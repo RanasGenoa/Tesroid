@@ -34,6 +34,7 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
     });
     expect(step.effects).toEqual([
       { type: "SCHEDULE_RECONNECT", attempt: 1, delayMs: calculateSignalingRetryDelayMs(1) },
+      { type: "NOTIFY_CLOSE", code: 1006, reason: "Transport dropped" },
     ]);
 
     step = transitionSignalingState(state, { type: "RETRY_TIMER_FIRED" });
@@ -56,6 +57,39 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
     expect(step.effects).toEqual([
       { type: "SEND_CLOSE_FRAME", code: 1000, reason: "Done" },
       { type: "NOTIFY_CLOSE", code: 1000, reason: "Done" },
+    ]);
+  });
+
+  it("restarts cleanly when START_OFFER is dispatched while CONNECTED, OFFERING, ANSWERING, or RECONNECTING", () => {
+    const fromConnected = transitionSignalingState({ kind: "CONNECTED" }, { type: "START_OFFER" });
+    expect(fromConnected.nextState).toEqual({ kind: "OFFERING", attempt: 0 });
+    expect(fromConnected.effects).toEqual([
+      { type: "SEND_CLOSE_FRAME", code: 1000, reason: "Reconnecting" },
+      { type: "CREATE_OFFER" },
+    ]);
+
+    const fromOffering = transitionSignalingState(
+      { kind: "OFFERING", attempt: 2 },
+      { type: "START_OFFER" },
+    );
+    expect(fromOffering.nextState).toEqual({ kind: "OFFERING", attempt: 0 });
+    expect(fromOffering.effects).toEqual([{ type: "CREATE_OFFER" }]);
+
+    const fromAnswering = transitionSignalingState(
+      { kind: "ANSWERING", attempt: 1 },
+      { type: "START_OFFER" },
+    );
+    expect(fromAnswering.nextState).toEqual({ kind: "OFFERING", attempt: 0 });
+    expect(fromAnswering.effects).toEqual([{ type: "CREATE_OFFER" }]);
+
+    const fromReconnecting = transitionSignalingState(
+      { kind: "RECONNECTING", attempt: 3, retryDelayMs: 4_000 },
+      { type: "START_OFFER" },
+    );
+    expect(fromReconnecting.nextState).toEqual({ kind: "OFFERING", attempt: 0 });
+    expect(fromReconnecting.effects).toEqual([
+      { type: "CANCEL_RECONNECT" },
+      { type: "CREATE_OFFER" },
     ]);
   });
 
@@ -105,6 +139,7 @@ describe("仕様 03 AC-34 WebRTC シグナリング状態機械の単一遷移�
       });
       expect(dropped.effects).toEqual([
         { type: "SCHEDULE_RECONNECT", attempt: expectedAttempt, delayMs: expectedDelay },
+        { type: "NOTIFY_CLOSE", code: 1006, reason: "Transport dropped" },
       ]);
       const retried = transitionSignalingState(dropped.nextState, { type: "RETRY_TIMER_FIRED" });
       expect(retried.nextState).toEqual({ kind: "OFFERING", attempt: expectedAttempt });

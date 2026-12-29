@@ -6,6 +6,7 @@ interface RelaySetupModule {
   CLOUDFLARE_TURN_API_URL_PLACEHOLDER: string;
   DEFAULT_ICE_SERVERS_JSON: string;
   DEFAULT_TURN_TTL_SECONDS: number;
+  MIN_RELAY_TOKEN_LENGTH: number;
   TURN_API_TOKEN_PLACEHOLDER: string;
   buildSignalingUrl(workerHttpUrl: string): string;
   buildSpawnInvocation(
@@ -19,6 +20,9 @@ interface RelaySetupModule {
     silent?: boolean;
   }): [string, string, string];
   checkNodeVersion(versionString?: string): { major: number; ok: boolean };
+  escapeComposeDoubleQuoted(rawValue: string): string;
+  escapeComposeSingleQuoted(rawValue: string): string;
+  escapeEnvValue(rawValue: string): string;
   extractWorkerUrl(deployOutput: string): string | null;
   extractWorkerUrlFromWranglerOutput(ndjsonContent: string): string | null;
   formatComposeYamlSnippet(params: {
@@ -42,6 +46,8 @@ interface RelaySetupModule {
   generateRelayToken(): string;
   resolveTurnApiUrlInput(rawInput: string): string | null;
   resolveWorkerUrlInput(rawInput: string): string | null;
+  validateRelayToken(rawInput: string): string;
+  validateTurnApiToken(rawInput: string): string;
 }
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -53,7 +59,7 @@ const SAMPLE_HOST = ["tesroid-relay", "example-sub", "workers", "dev"].join(".")
 const SAMPLE_HTTPS_URL = `https://${SAMPLE_HOST}`;
 const SAMPLE_WSS_URL = `wss://${SAMPLE_HOST}/_relay/connect`;
 
-describe("deploy/relay-worker/setup.mjs helpers", () => {
+describe("仕様 09 deploy/relay-worker/setup.mjs helpers", () => {
   it("extracts workers.dev URL from wrangler deploy output including ANSI color codes", async () => {
     const mod = (await import(setupModuleUrl)) as RelaySetupModule;
     const sample = [
@@ -170,10 +176,111 @@ describe("deploy/relay-worker/setup.mjs helpers", () => {
 
     expect(mod.resolveTurnApiUrlInput("   ")).toBeNull();
     expect(mod.resolveTurnApiUrlInput("turn-key-123")).toBe(expectedFromKey);
+    expect(mod.resolveTurnApiUrlInput(`\u001b[32mturn-key-123\u001b[0m`)).toBe(expectedFromKey);
+    expect(mod.resolveTurnApiUrlInput("abc%def")).toBe(
+      `https://${cfTurnHost}/v1/turn/keys/abc%25def/credentials/generate-ice-servers`,
+    );
+    expect(mod.resolveTurnApiUrlInput("a@b&c")).toBe(
+      `https://${cfTurnHost}/v1/turn/keys/a%40b%26c/credentials/generate-ice-servers`,
+    );
     expect(mod.resolveTurnApiUrlInput(customTurnUrl)).toBe(customTurnUrl);
-    expect(() => mod.resolveTurnApiUrlInput(`http://${cfTurnHost}/v1/credentials`)).toThrow();
-    expect(() => mod.resolveTurnApiUrlInput("bad key id")).toThrow();
-    expect(() => mod.resolveTurnApiUrlInput("bad/key")).toThrow();
+    for (const invalid of [
+      `http://${cfTurnHost}/v1/credentials`,
+      "https://[invalid-host",
+      "bad key id",
+      "bad/key",
+      "bad\\key",
+      "bad?key",
+      "bad#key",
+      "bad\rkey",
+      "bad\nkey",
+      "bad\tkey",
+      "bad\x7fkey",
+    ]) {
+      expect(
+        () => mod.resolveTurnApiUrlInput(invalid),
+        `should reject: ${JSON.stringify(invalid)}`,
+      ).toThrow();
+    }
+  });
+
+  it("validates reused WEBRTC_RELAY_TOKEN and WEBRTC_TURN_API_TOKEN strictly", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const validRelay = "a".repeat(mod.MIN_RELAY_TOKEN_LENGTH);
+    expect(mod.validateRelayToken(`  ${validRelay}  `)).toBe(validRelay);
+    for (const badRelay of [
+      "",
+      "   ",
+      "a".repeat(mod.MIN_RELAY_TOKEN_LENGTH - 1),
+      `${validRelay} extra`,
+      `${validRelay}\nmore`,
+      `${validRelay}\rmore`,
+      `${validRelay}\tmore`,
+      `${validRelay}\x7f`,
+    ]) {
+      expect(() => mod.validateRelayToken(badRelay)).toThrow();
+    }
+
+    expect(mod.validateTurnApiToken("  cf-token-123  ")).toBe("cf-token-123");
+    for (const badTurnToken of [
+      "",
+      "   ",
+      "tok en",
+      "tok\nen",
+      "tok\ren",
+      "tok\ten",
+      "tok\x7fen",
+    ]) {
+      expect(() => mod.validateTurnApiToken(badTurnToken)).toThrow();
+    }
+  });
+
+  it("escapes special characters safely in .env and Compose YAML snippets", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const cfTurnHost = ["rtc", "live", "cloudflare", "com"].join(".");
+    const turnApiUrl = `https://${cfTurnHost}/v1/turn/keys/k1/credentials/generate-ice-servers`;
+    const dollarToken = "tok$VAR_NAME";
+    const trickyToken = `tok"en\\with'quote$FOO`;
+    const trickyIce = `[{"urls":"stun:stun.example.test:3478","note":"it's$x"}]`;
+
+    const envDollar = mod.formatEnvSnippet({
+      signalingUrl: SAMPLE_WSS_URL,
+      relayToken: dollarToken,
+      turnApiUrl,
+      turnApiToken: trickyToken,
+      includeTurn: true,
+    });
+    expect(envDollar).toContain("WEBRTC_RELAY_TOKEN='tok$VAR_NAME'");
+    expect(envDollar).toContain('WEBRTC_TURN_API_TOKEN="tok\\"en\\\\with\'quote\\$FOO"');
+    expect(() =>
+      mod.formatEnvSnippet({ signalingUrl: SAMPLE_WSS_URL, relayToken: "line1\nline2" }),
+    ).toThrow();
+
+    const yaml = mod.formatComposeYamlSnippet({
+      signalingUrl: SAMPLE_WSS_URL,
+      relayToken: trickyToken,
+      iceServersJson: trickyIce,
+      turnApiUrl,
+      turnApiToken: dollarToken,
+      includeTurn: true,
+    });
+    expect(yaml).toContain('WEBRTC_RELAY_TOKEN: "tok\\"en\\\\with\'quote$$FOO"');
+    expect(yaml).toContain('WEBRTC_TURN_API_TOKEN: "tok$$VAR_NAME"');
+    expect(yaml).toContain(
+      `WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.example.test:3478","note":"it''s$$x"}]'`,
+    );
+    expect(() => mod.escapeComposeSingleQuoted("a\nb")).toThrow();
+  });
+
+  it("quotes win32 cmd.exe arguments with special characters and rejects newlines", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    const inv = mod.buildSpawnInvocation("npx", ["path with space", 'a"b', ""], "win32", "cmd.exe");
+    expect(inv).toEqual({
+      file: "cmd.exe",
+      args: ["/d", "/s", "/c", '"npx "path with space" "a""b" """'],
+      windowsVerbatimArguments: true,
+    });
+    expect(() => mod.buildSpawnInvocation("npx", ["bad\narg"], "win32", "cmd.exe")).toThrow();
   });
 
   it("formats 7-variable .env and Compose YAML snippets with TURN values or placeholders", async () => {

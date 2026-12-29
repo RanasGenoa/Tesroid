@@ -79,19 +79,66 @@ function extractSummary(frontmatter, body) {
   return "";
 }
 
-function normalizeForLlm(body) {
-  return body
-    .replace(/^<\/?EnvTabs>\s*$/gm, "")
-    .replace(/^<template\s+#[a-z0-9_-]+>\s*$/gim, "")
-    .replace(/^<\/template>\s*$/gm, "")
-    .replace(/^:::\s*code-group\s*$/gm, "")
-    .replace(/^:::\s*(tip|info|warning|danger)\s*(.*)$/gm, (_, kind, label) => {
-      const tag = label.trim() || kind.toUpperCase();
-      return `> **[${tag}]**`;
+function rewriteRootRelativeLinks(line, normalizedBase) {
+  return line
+    .split(/(`[^`]*`)/g)
+    .map((segment) => {
+      if (segment.startsWith("`") && segment.endsWith("`")) {
+        return segment;
+      }
+      return segment.replace(/(\]\()(\/(?!\/)[^)\s]*)/g, `$1${normalizedBase}$2`);
     })
-    .replace(/^:::\s*$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .join("");
+}
+
+function normalizeForLlm(body, normalizedBase) {
+  const lines = body.split(/\r?\n/);
+  const output = [];
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLength = 0;
+
+  for (const line of lines) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLength = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLength) {
+        inFence = false;
+        fenceChar = "";
+        fenceLength = 0;
+      }
+      output.push(line);
+      continue;
+    }
+
+    if (inFence) {
+      output.push(line);
+      continue;
+    }
+
+    if (/^\s*<\/?EnvTabs>\s*$/.test(line)) continue;
+    if (/^\s*<template\s+#[a-z0-9_-]+>\s*$/i.test(line)) continue;
+    if (/^\s*<\/template>\s*$/.test(line)) continue;
+    if (/^\s*:::\s*code-group\s*$/.test(line)) continue;
+    if (/^\s*:::\s*$/.test(line)) continue;
+
+    const containerMatch = /^(\s*):::\s*(tip|info|warning|danger)\s*(.*)$/.exec(line);
+    if (containerMatch) {
+      const indent = containerMatch[1];
+      const tag = containerMatch[3].trim() || containerMatch[2].toUpperCase();
+      output.push(`${indent}> **[${tag}]**`);
+      continue;
+    }
+
+    const strippedHeading = line.replace(/^(#{1,6}\s+.+?)\s+\{#[a-zA-Z0-9_-]+\}\s*$/, "$1");
+    output.push(rewriteRootRelativeLinks(strippedHeading, normalizedBase));
+  }
+
+  return output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 export function generateLlmsFiles({ outDir, baseUrl, docsVersion = "latest" }) {
@@ -133,7 +180,7 @@ export function generateLlmsFiles({ outDir, baseUrl, docsVersion = "latest" }) {
         "---",
         `<!-- source: docs/wiki/${page.file} | url: ${pageUrl} -->`,
         "",
-        normalizeForLlm(body),
+        normalizeForLlm(body, normalizedBase),
         "",
       );
     }

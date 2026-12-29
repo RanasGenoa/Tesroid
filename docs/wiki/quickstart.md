@@ -53,7 +53,7 @@ description: Linux・NAS・Windows の 3 環境別に、ポート開放不要の
 ::: danger 従量課金と安全ガードについて
 Cloudflare Realtime TURN は **月 1,000 GB 無料・超過分 $0.05/GB・自動停止（Spend limits）非対応** です。
 Tesroid は悪用による課金を防ぐため、**デバイス認証（`deviceGate`）が ON かつ承認済み端末からの接続時のみ** TURN API を呼び出します（Step 3 で必ず ON にしてください）。
-従量リスクを構造的にゼロにしたい場合は [方式 4 の自前 `coturn`](/network/turn-relay#選択肢-b-自前-coturn-を-vps-等に構築する場合定額運用) または [方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws) / [VPS 中継](/network/vps) をご検討ください。
+従量リスクを構造的にゼロにしたい場合は [方式 4 の自前 `coturn`](/network/turn-relay#coturn-setup) または [方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws) / [VPS 中継](/network/vps) をご検討ください。
 :::
 
 ---
@@ -163,12 +163,14 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
    sudo usermod -aG render,video,docker "$USER"
    # 権限反映のため一度ログアウト＆再ログイン
    ```
-2. 展開した Tesroid フォルダ（`docker-compose.yml` がある場所）に `.env` を作成します。
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから `.env` を作成します。
    - Intel / AMD GPU: `COMPOSE_PROFILES=vaapi`
    - NVIDIA GPU: `COMPOSE_PROFILES=nvidia`
    - GPU なし: `COMPOSE_PROFILES=cpu`
 
    ```bash
+   # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
+   cd ../..
    cat <<'EOF' > .env
    COMPOSE_PROFILES=vaapi
    TESROID_PORT=9001
@@ -243,8 +245,10 @@ Windows PC はスリープや Windows Update で切断されやすいため、24
    docker info --format "{{.OSType}} / {{.KernelVersion}}"
    ```
    NVIDIA GPU を使う場合は最新の Windows 用 NVIDIA ドライバを導入し、`docker run --rm --gpus all ubuntu:24.04 nvidia-smi` が通ることを確認します（NVIDIA 以外は `COMPOSE_PROFILES=cpu`）。
-2. 展開した Tesroid フォルダで BOM なし UTF-8 の `.env` を作成します（`<worker>...` とトークンを差し替え）。
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから BOM なし UTF-8 の `.env` を作成します（`<worker>...` とトークンを差し替え）。
    ```powershell
+   # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
+   cd ../..
    $envText = @"
    COMPOSE_PROFILES=cpu
    TESROID_PORT=9001

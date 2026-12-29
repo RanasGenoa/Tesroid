@@ -90,7 +90,7 @@ function ConvertTo-SignalingUrl {
     return ""
   }
   $trimmed = $RawUrl.Trim()
-  if ($trimmed -match '[\s\x00-\x1F]') {
+  if ($trimmed -match '[\s\x00-\x1F\x7F]') {
     throw "Invalid WebRTC Signaling URL format."
   }
   $parsed = $null
@@ -121,14 +121,69 @@ function ConvertTo-SignalingUrl {
 function Read-SecretInput {
   param([Parameter(Mandatory = $true)][string]$Prompt)
   $secure = Read-Host $Prompt -AsSecureString
-  if ($null -eq $secure -or $secure.Length -eq 0) {
+  try {
+    if ($null -eq $secure -or $secure.Length -eq 0) {
+      return ""
+    }
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+      return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    } finally {
+      [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+  } finally {
+    if ($null -ne $secure) {
+      $secure.Dispose()
+    }
+  }
+}
+
+function Format-EnvValue {
+  param([AllowEmptyString()][string]$Value)
+  if ([string]::IsNullOrEmpty($Value)) {
     return ""
   }
-  $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+  if ($Value -match '[\r\n]') {
+    throw "Environment values must not contain newlines."
+  }
+  if (-not $Value.Contains('$') -and $Value -notmatch '^[''"]') {
+    return $Value
+  }
+  if (-not $Value.Contains("'")) {
+    return "'$Value'"
+  }
+  $escaped = $Value.Replace('\', '\\').Replace('"', '\"').Replace('$', '\$')
+  return "`"$escaped`""
+}
+
+function Protect-EnvFileAcl {
+  param([Parameter(Mandatory = $true)][string]$Path)
+  if ($env:OS -ne "Windows_NT") {
+    return
+  }
   try {
-    return [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
-  } finally {
-    [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    $acl = New-Object System.Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $sids = @(
+      $currentUserSid
+      (New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18"))
+      (New-Object System.Security.Principal.SecurityIdentifier("S-1-5-32-544"))
+    )
+    foreach ($sid in $sids) {
+      if ($null -eq $sid) {
+        continue
+      }
+      $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+        $sid,
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        [System.Security.AccessControl.AccessControlType]::Allow
+      )
+      $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+  } catch {
+    Write-Warning "Failed to restrict ACL on ${Path}: $($_.Exception.Message)"
   }
 }
 
@@ -138,7 +193,7 @@ function ConvertTo-TurnApiUrl {
     return ""
   }
   $trimmed = $RawInput.Trim()
-  if ($trimmed -match '[\s\x00-\x1F]') {
+  if ($trimmed -match '[\s\x00-\x1F\x7F]') {
     throw "Invalid TURN Key ID or HTTPS TURN API URL format."
   }
   if ($trimmed -match '://') {
@@ -149,7 +204,7 @@ function ConvertTo-TurnApiUrl {
     if ($parsed.Scheme.ToLowerInvariant() -ne "https") {
       throw "TURN API URL must use https:// scheme."
     }
-    return $trimmed
+    return $parsed.AbsoluteUri
   }
   if ($trimmed -match '[/\\?#]') {
     throw "Invalid TURN Key ID format."
@@ -165,7 +220,7 @@ if (-not $DryRun) {
 $envPath = Join-Path (Get-Location) ".env"
 if (Test-Path $envPath) {
   Write-Warning "Existing .env found in $(Get-Location)."
-  $overwrite = Read-Host "Existing .env found in $(Get-Location). Overwrite? [y/N]"
+  $overwrite = Read-Host "Overwrite existing .env? [y/N]"
   if ($overwrite -notmatch '^[Yy]$') {
     Write-Host "Installation cancelled."
     exit 1
@@ -197,57 +252,71 @@ $webrtcTurnApiUrl = ""
 $webrtcTurnApiToken = ""
 $webrtcTurnTtlSeconds = "3600"
 
-if (-not [string]::IsNullOrWhiteSpace($inputSignalUrl)) {
-  $webrtcSignalingUrl = ConvertTo-SignalingUrl -RawUrl $inputSignalUrl
-  $webrtcRelayToken = (Read-SecretInput -Prompt "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs)").Trim()
-  if ($webrtcRelayToken.Length -lt 16 -or $webrtcRelayToken -match '[\s\x00-\x1F]') {
-    throw "Invalid WEBRTC_RELAY_TOKEN (minimum 16 characters, no whitespace)."
-  }
-  $transportMode = "webrtc"
-  $webrtcIceServers = '[{"urls":"stun:stun.l.google.com:19302"}]'
+try {
+  if (-not [string]::IsNullOrWhiteSpace($inputSignalUrl)) {
+    $webrtcSignalingUrl = ConvertTo-SignalingUrl -RawUrl $inputSignalUrl
+    $webrtcRelayToken = (Read-SecretInput -Prompt "WEBRTC_RELAY_TOKEN (from deploy/relay-worker/setup.mjs)").Trim()
+    if ($webrtcRelayToken.Length -lt 16 -or $webrtcRelayToken -match '[\s\x00-\x1F\x7F]') {
+      throw "Invalid WEBRTC_RELAY_TOKEN (minimum 16 characters, no whitespace)."
+    }
+    $transportMode = "webrtc"
+    $webrtcIceServers = '[{"urls":"stun:stun.l.google.com:19302"}]'
 
-  Write-Host "Note: TURN relay is required for Tesla in-car browsers (device auth ON is also required)."
-  $inputTurnKey = Read-Host "Cloudflare Realtime TURN Key ID or https:// TURN API URL (press Enter to configure later in .env)"
-  if (-not [string]::IsNullOrWhiteSpace($inputTurnKey)) {
-    $webrtcTurnApiUrl = ConvertTo-TurnApiUrl -RawInput $inputTurnKey
-    $webrtcTurnApiToken = (Read-SecretInput -Prompt "WEBRTC_TURN_API_TOKEN (Cloudflare Realtime TURN API Token)").Trim()
-    if ([string]::IsNullOrWhiteSpace($webrtcTurnApiToken) -or $webrtcTurnApiToken -match '[\s\x00-\x1F]') {
-      throw "Invalid WEBRTC_TURN_API_TOKEN (must be non-empty without whitespace)."
+    Write-Host "Note: TURN relay is required for Tesla in-car browsers (device auth ON is also required)."
+    $inputTurnKey = Read-Host "Cloudflare Realtime TURN Key ID or https:// TURN API URL (press Enter to configure later in .env)"
+    if (-not [string]::IsNullOrWhiteSpace($inputTurnKey)) {
+      $webrtcTurnApiUrl = ConvertTo-TurnApiUrl -RawInput $inputTurnKey
+      $webrtcTurnApiToken = (Read-SecretInput -Prompt "WEBRTC_TURN_API_TOKEN (Cloudflare Realtime TURN API Token)").Trim()
+      if ([string]::IsNullOrWhiteSpace($webrtcTurnApiToken) -or $webrtcTurnApiToken -match '[\s\x00-\x1F\x7F]') {
+        throw "Invalid WEBRTC_TURN_API_TOKEN (must be non-empty without whitespace)."
+      }
     }
   }
+
+  $envLines = @(
+    "COMPOSE_PROFILES=$gpuProfile"
+    "TESROID_PORT=$tesroidPort"
+    "PORT=8080"
+    "DATA_DIR=/data"
+    "DISPLAY=:99"
+    "LOCALE=$locale"
+    "TZ=$tz"
+    "ENCODER_MODE=auto"
+    "VAAPI_DEVICE="
+    "LIBVA_DRIVER_NAME="
+    "TELEMETRY_LOG_DIR="
+    "TESROID_LOG_DIR="
+    "TRUST_PROXY=false"
+    "TRANSPORT_MODE=$transportMode"
+    "WEBRTC_SIGNALING_URL=$(Format-EnvValue $webrtcSignalingUrl)"
+    "WEBRTC_RELAY_TOKEN=$(Format-EnvValue $webrtcRelayToken)"
+    "WEBRTC_ICE_SERVERS=$(Format-EnvValue $webrtcIceServers)"
+    "WEBRTC_TURN_API_URL=$(Format-EnvValue $webrtcTurnApiUrl)"
+    "WEBRTC_TURN_API_TOKEN=$(Format-EnvValue $webrtcTurnApiToken)"
+    "WEBRTC_TURN_TTL_SECONDS=$webrtcTurnTtlSeconds"
+    "BUFFER_HOLD_EXPIRE_MINUTES=10"
+    "ALLOW_FILE_URL=false"
+    "TUNNEL_TOKEN="
+  )
+
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $envContent = ($envLines -join "`n") + "`n"
+  $tmpEnvPath = Join-Path (Get-Location) ".env.tmp.$([System.Guid]::NewGuid().ToString('N'))"
+  try {
+    [System.IO.File]::WriteAllText($tmpEnvPath, "", $utf8NoBom)
+    Protect-EnvFileAcl -Path $tmpEnvPath
+    [System.IO.File]::WriteAllText($tmpEnvPath, $envContent, $utf8NoBom)
+    Move-Item -LiteralPath $tmpEnvPath -Destination $envPath -Force
+  } catch {
+    if (Test-Path -LiteralPath $tmpEnvPath) {
+      Remove-Item -LiteralPath $tmpEnvPath -Force -ErrorAction SilentlyContinue
+    }
+    throw
+  }
+} finally {
+  $webrtcRelayToken = $null
+  $webrtcTurnApiToken = $null
 }
-
-$envLines = @(
-  "COMPOSE_PROFILES=$gpuProfile"
-  "TESROID_PORT=$tesroidPort"
-  "PORT=8080"
-  "DATA_DIR=/data"
-  "DISPLAY=:99"
-  "LOCALE=$locale"
-  "TZ=$tz"
-  "ENCODER_MODE=auto"
-  "VAAPI_DEVICE="
-  "LIBVA_DRIVER_NAME="
-  "TELEMETRY_LOG_DIR="
-  "TESROID_LOG_DIR="
-  "TRUST_PROXY=false"
-  "TRANSPORT_MODE=$transportMode"
-  "WEBRTC_SIGNALING_URL=$webrtcSignalingUrl"
-  "WEBRTC_RELAY_TOKEN=$webrtcRelayToken"
-  "WEBRTC_ICE_SERVERS=$webrtcIceServers"
-  "WEBRTC_TURN_API_URL=$webrtcTurnApiUrl"
-  "WEBRTC_TURN_API_TOKEN=$webrtcTurnApiToken"
-  "WEBRTC_TURN_TTL_SECONDS=$webrtcTurnTtlSeconds"
-  "BUFFER_HOLD_EXPIRE_MINUTES=10"
-  "ALLOW_FILE_URL=false"
-  "TUNNEL_TOKEN="
-)
-
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-$envContent = ($envLines -join "`n") + "`n"
-[System.IO.File]::WriteAllText($envPath, $envContent, $utf8NoBom)
-$webrtcRelayToken = $null
-$webrtcTurnApiToken = $null
 
 if ($DryRun) {
   Write-Host "Dry run complete: generated .env with COMPOSE_PROFILES=$gpuProfile."

@@ -179,6 +179,45 @@ describe("仕様 07 AC-32 品質統計タブの WebRTC P2P / TURN 経路判別�
 
     expect(classifyWebRtcIcePathFromStats(makeReport([]))).toBe("unknown");
 
+    // 共有 SSOT (normalizeWebRtcIceCandidateType / classifyWebRtcIcePath) による大文字正規化・未知種別の安全拒否
+    expect(
+      classifyWebRtcIcePathFromStats(
+        makeReport([
+          ["t1", { id: "t1", type: "transport", selectedCandidatePairId: "pair-upper" }],
+          [
+            "pair-upper",
+            {
+              id: "pair-upper",
+              type: "candidate-pair",
+              localCandidateId: "loc-upper",
+              remoteCandidateId: "rem-upper",
+            },
+          ],
+          ["loc-upper", { id: "loc-upper", type: "local-candidate", candidateType: "RELAY" }],
+          ["rem-upper", { id: "rem-upper", type: "remote-candidate", candidateType: "HOST" }],
+        ]),
+      ),
+    ).toBe("turn");
+
+    expect(
+      classifyWebRtcIcePathFromStats(
+        makeReport([
+          ["t1", { id: "t1", type: "transport", selectedCandidatePairId: "pair-bogus" }],
+          [
+            "pair-bogus",
+            {
+              id: "pair-bogus",
+              type: "candidate-pair",
+              localCandidateId: "loc-bogus",
+              remoteCandidateId: "rem-bogus",
+            },
+          ],
+          ["loc-bogus", { id: "loc-bogus", type: "local-candidate", candidateType: "bogus" }],
+          ["rem-bogus", { id: "rem-bogus", type: "remote-candidate", candidateType: "invalid" }],
+        ]),
+      ),
+    ).toBe("unknown");
+
     // getStats() が例外を投げた場合・close 済みチャネルは unknown にフォールバックする
     let shouldThrow = false;
     const factory = createBrowserWebRtcChannelFactory({

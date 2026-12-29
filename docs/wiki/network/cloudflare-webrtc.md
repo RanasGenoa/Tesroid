@@ -31,7 +31,7 @@ description: 自宅ポート開放不要・自宅 IP 非公開・VPS 不要で�
    - **macOS**: [nodejs.org](https://nodejs.org/) の LTS 版インストーラー（`.pkg`）または `brew install node` で導入します。
    - **Linux**: パッケージマネージャまたは [nodejs.org](https://nodejs.org/) の手順で Node.js 22 LTS を導入します。
    - 確認: ターミナルで `node -v` と `npx -v` が表示されれば準備完了です。
-2. [方式 4: Cloudflare Realtime TURN の作成手順](/network/turn-relay#手順-2-cloudflare-ダッシュボードで-turn-key-を作成する) に従って **TURN Key ID** と **API Token** を作成して控えます。
+2. [方式 4: Cloudflare Realtime TURN の作成手順](/network/turn-relay#create-turn-key) に従って **TURN Key ID** と **API Token** を作成して控えます。
 3. [GitHub リポジトリ](https://github.com/RanasGenoa/Tesroid) の `deploy/relay-worker` フォルダを取得します（`git` がない場合は「Code ➔ Download ZIP」で展開）。
 
 ### 方法 A: 自動セットアップスクリプト（おすすめ・OS 共通）
@@ -113,4 +113,4 @@ WEBRTC_TURN_TTL_SECONDS=3600
 
 ## 従量課金リスクをゼロにしたい場合（代替構成）
 
-Cloudflare Realtime TURN（月 1,000 GB 無料・自動停止非対応）を使わずに定額運用したい場合は、[方式 4 の自前 `coturn`](/network/turn-relay#選択肢-b-自前-coturn-を-vps-等に構築する場合定額運用)・[方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws)・[VPS 中継](/network/vps) を利用してください。
+Cloudflare Realtime TURN（月 1,000 GB 無料・自動停止非対応）を使わずに定額運用したい場合は、[方式 4 の自前 `coturn`](/network/turn-relay#coturn-setup)・[方式 1（WebSocket + 自宅ポート開放）](/network/selfhost-ws)・[VPS 中継](/network/vps) を利用してください。

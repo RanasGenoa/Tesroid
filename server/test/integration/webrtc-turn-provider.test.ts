@@ -201,6 +201,16 @@ describe("仕様 09 AC-11 WEBRTC_TURN_API_* 環境変数の厳密パース・fai
   });
 });
 
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド自動発行・キャッシュ・フォールバック", () => {
   it("skips TURN API when deviceGate is OFF, single-flights and caches single-object Cloudflare responses for approved cars, refreshes after TTL, falls back on failure, and passes dynamic TURN to createPeer", async () => {
     const clock = new FakeClock();
@@ -209,12 +219,19 @@ describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド
     let generation = 1;
     const seenAuthHeaders: Array<string | null> = [];
     const seenPeerIceServers: Array<readonly WebRtcIceServerConfig[] | undefined> = [];
+    let firstFetchStarted = createDeferred<void>();
+    let firstFetchGate: ReturnType<typeof createDeferred<void>> | null = createDeferred<void>();
 
     const turnFetch = async (_input: string, init?: RequestInit): Promise<Response> => {
       apiCalls += 1;
       const headers = init?.headers as Record<string, string> | undefined;
       seenAuthHeaders.push(headers?.authorization ?? null);
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      if (firstFetchGate !== null) {
+        const gate = firstFetchGate;
+        firstFetchGate = null;
+        firstFetchStarted.resolve();
+        await gate.promise;
+      }
       if (shouldFail) {
         return new Response("upstream error", { status: 500 });
       }
@@ -266,18 +283,24 @@ describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド
 
       // 2. deviceGate ON + approved car: concurrent requests single-flight into 1 API call
       const carCookie = await setupApprovedCarCookie(app, "1234");
-      const [res1, res2] = await Promise.all([
-        app.inject({
-          method: "GET",
-          url: "/api/webrtc/ice-config",
-          headers: { cookie: carCookie },
-        }),
-        app.inject({
-          method: "GET",
-          url: "/api/webrtc/ice-config",
-          headers: { cookie: carCookie },
-        }),
-      ]);
+      const activeGate = firstFetchGate;
+      if (activeGate === null) {
+        throw new Error("Expected initial fetch gate");
+      }
+      const p1 = app.inject({
+        method: "GET",
+        url: "/api/webrtc/ice-config",
+        headers: { cookie: carCookie },
+      });
+      await firstFetchStarted.promise;
+      const p2 = app.inject({
+        method: "GET",
+        url: "/api/webrtc/ice-config",
+        headers: { cookie: carCookie },
+      });
+      expect(apiCalls).toBe(1);
+      activeGate.resolve();
+      const [res1, res2] = await Promise.all([p1, p2]);
       expect(res1.statusCode).toBe(200);
       expect(res2.statusCode).toBe(200);
       expect(apiCalls).toBe(1);
@@ -334,8 +357,83 @@ describe("仕様 03 AC-43 時限 TURN クレデンシャルのオンデマンド
         { urls: "stun:stun.example.test:3478" },
       ]);
     } finally {
+      firstFetchStarted = createDeferred<void>();
       await app.close();
       await container.dispose();
     }
+  });
+
+  it("supports array iceServers response, aborts after 5,000 ms timeout, and clamps short TTL cache duration", async () => {
+    const clock = new FakeClock();
+    const dataDir = await makeTempDir("tesroid-turn-ac43-bounds-");
+
+    // Array response + TTL 60s -> cached for min 10,000 ms
+    let calls60 = 0;
+    const provider60 = new WebRtcIceServerProvider({
+      env: makeEnv(dataDir, { webrtcTurnTtlSeconds: 60 }),
+      clock,
+      fetchImpl: async () => {
+        calls60 += 1;
+        return new Response(
+          JSON.stringify({
+            iceServers: [
+              { urls: "stun:stun.array.test:3478" },
+              { urls: "turn:turn.array.test:3478", username: `u-${calls60}`, credential: "p" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const first60 = await provider60.getIceServers({ includeCredentials: true });
+    expect(first60).toHaveLength(3);
+    expect(first60[2]).toMatchObject({ urls: "turn:turn.array.test:3478", username: "u-1" });
+    clock.advanceByMs(9_999);
+    await provider60.getIceServers({ includeCredentials: true });
+    expect(calls60).toBe(1);
+    clock.advanceByMs(1);
+    await provider60.getIceServers({ includeCredentials: true });
+    expect(calls60).toBe(2);
+
+    // TTL 100s -> min(halfTtl=50s, ttl-60s=40s) = 40,000 ms
+    let calls100 = 0;
+    const provider100 = new WebRtcIceServerProvider({
+      env: makeEnv(dataDir, { webrtcTurnTtlSeconds: 100 }),
+      clock,
+      fetchImpl: async () => {
+        calls100 += 1;
+        return new Response(
+          JSON.stringify({
+            iceServers: [
+              { urls: "turn:turn.100.test:3478", username: `u-${calls100}`, credential: "p" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    await provider100.getIceServers({ includeCredentials: true });
+    clock.advanceByMs(39_999);
+    await provider100.getIceServers({ includeCredentials: true });
+    expect(calls100).toBe(1);
+    clock.advanceByMs(1);
+    await provider100.getIceServers({ includeCredentials: true });
+    expect(calls100).toBe(2);
+
+    // 5,000 ms timeout aborts and falls back safely to static STUN only
+    const providerTimeout = new WebRtcIceServerProvider({
+      env: makeEnv(dataDir, { webrtcTurnTtlSeconds: 3_600 }),
+      clock,
+      fetchImpl: async (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    });
+    const pending = providerTimeout.getIceServers({ includeCredentials: true });
+    clock.advanceByMs(5_000);
+    const timedOut = await pending;
+    expect(timedOut).toEqual([{ urls: "stun:stun.example.test:3478" }]);
   });
 });

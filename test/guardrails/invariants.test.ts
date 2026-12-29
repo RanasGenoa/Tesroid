@@ -596,6 +596,7 @@ describe("Architecture & Specification Invariant Guardrails", () => {
 
     const installSyntax = spawnSync("bash", ["-n", installScriptPath], { encoding: "utf8" });
     expect(installSyntax.status, installSyntax.stderr).toBe(0);
+    expect(fs.statSync(installScriptPath).mode & 0o111).toBeGreaterThan(0);
     expect(installScript).toContain("Linux");
     expect(installScript).toContain("x86_64");
     expect(installScript).toContain("2048");
@@ -607,10 +608,12 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(installScript).toContain("TRANSPORT_MODE=");
     expect(installScript).toContain("WEBRTC_SIGNALING_URL=");
     expect(installScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(installScript).toContain("WEBRTC_ICE_SERVERS=");
     expect(installScript).toContain("WEBRTC_TURN_API_URL=");
     expect(installScript).toContain("WEBRTC_TURN_API_TOKEN=");
     expect(installScript).toContain("WEBRTC_TURN_TTL_SECONDS=");
     expect(installScript).toContain("TRUST_PROXY=false");
+    expect(installScript).toContain("mktemp");
     expect(installScript).toContain("chmod 0600 .env");
 
     const psInstallScript = fs.readFileSync(path.join(rootDir, "scripts/install.ps1"), "utf8");
@@ -621,10 +624,12 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(psInstallScript).toContain("TRANSPORT_MODE=");
     expect(psInstallScript).toContain("WEBRTC_SIGNALING_URL=");
     expect(psInstallScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(psInstallScript).toContain("WEBRTC_ICE_SERVERS=");
     expect(psInstallScript).toContain("WEBRTC_TURN_API_URL=");
     expect(psInstallScript).toContain("WEBRTC_TURN_API_TOKEN=");
     expect(psInstallScript).toContain("WEBRTC_TURN_TTL_SECONDS=");
     expect(psInstallScript).toContain("TRUST_PROXY=false");
+    expect(psInstallScript).toContain("Protect-EnvFileAcl");
 
     expect(ciWorkflow).toContain("node-version: 22");
     expect(ciWorkflow).toContain("contents: read");

@@ -92,7 +92,11 @@ export interface WsCloseEventInfo {
 export type TransportAttemptPhase =
   | { readonly kind: "ws_connecting" }
   | { readonly kind: "webrtc_fetching_ice" }
-  | { readonly kind: "webrtc_gathering_ice"; readonly policy: RTCIceTransportPolicy }
+  | {
+      readonly kind: "webrtc_gathering_ice";
+      readonly policy: RTCIceTransportPolicy;
+      readonly hasTurnServer?: boolean;
+    }
   | { readonly kind: "webrtc_signaling"; readonly policy: RTCIceTransportPolicy }
   | {
       readonly kind: "webrtc_ice_connecting";
@@ -102,6 +106,10 @@ export type TransportAttemptPhase =
   | {
       readonly kind: "transport_open";
       readonly transport: ClientTransportKind;
+      readonly icePath: WebRtcIcePath;
+    }
+  | {
+      readonly kind: "webrtc_ice_path_updated";
       readonly icePath: WebRtcIcePath;
     };
 
