@@ -116,7 +116,7 @@ services:
       # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
       # TESROID_LOG_DIR: "" # 例: "/data/logs"（UTC 日次 JSONL・14 日保持）
       # TRUST_PROXY: "false" # Caddy/Nginx 配下では loopback または true（docs/NETWORK.md 参照）
-      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC（方式 3 / 4・任意）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
+      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC + TURN（方式 3 / 4。テスラ車載利用時は TURN + デバイス認証 ON が必須）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
       # TRANSPORT_MODE: "webrtc"
       # WEBRTC_SIGNALING_URL: "wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect"
       # WEBRTC_RELAY_TOKEN: "<生成した 64 文字トークン>"
@@ -133,7 +133,7 @@ volumes:
 
 > [!TIP]
 > - Intel / AMD GPU 内蔵の x86_64 NAS では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI が自動選択されます。
-> - **NAS でポート開放なし・自宅 IP 非公開（Cloudflare Workers + WebRTC）を使う場合**: 手元の PC で Worker をデプロイし、生成した値を上記コメントの環境変数へ転記します。GUI の Key/Value 欄へ `WEBRTC_ICE_SERVERS` を貼るときは外側のクォートを付けず JSON そのまま（`[{"urls":"..."}]`）入力してください（YAML 直書き時はシングルクォートで囲む）。また NAS の仮想ブリッジで P2P 成立率が落ちる場合は `network_mode: host`（`ports:` は外す）も有効です。詳しくは **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください。
+> - **NAS でポート開放なし・自宅 IP 非公開（Cloudflare Workers + WebRTC + TURN）を使う場合**: 手元の PC で TURN Key を作成し、`deploy/relay-worker/setup.mjs` で Worker をデプロイして生成した 7 変数を上記へ転記します（テスラ車載ブラウザは固定 Wi-Fi を含め P2P 不可のため **TURN 設定とデバイス認証 ON が必須**）。GUI の Key/Value 欄へ `WEBRTC_ICE_SERVERS` を貼るときは外側のクォートを付けず JSON そのまま（`[{"urls":"..."}]`）入力してください（YAML 直書き時はシングルクォートで囲む）。なお、PC / スマホ等の P2P 成立率を改善したい場合は `network_mode: host`（`ports:` は外す）も有効です。詳しくは **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください。
 > - 自前のリバースプロキシ（Caddy / Nginx）と同じ NAS 上で動かして TeslaMate 等の既存コンテナとネットワーク分離したい場合は、[docs/NETWORK.md のセキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) も参照してください。
 
 ### 3-2. TrueNAS SCALE Custom App（ローカルビルド）でのデプロイ
@@ -264,7 +264,7 @@ curl -s http://127.0.0.1:9001/api/status
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
 4 つのネットワーク方式（＋ VPS 応用）別の詳細設定手順については、環境に合わせて以下をご確認ください（一覧比較は [オンラインヘルプ Wiki](https://ranasgenoa.github.io/Tesroid/latest/network/)）：
-- **方式 3 / 4（ポート開放不要・自宅 IP 非公開・VPS 不要・クイックスタート推奨）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel)）
+- **方式 3 / 4（ポート開放不要・自宅 IP 非公開・VPS 不要・クイックスタート推奨）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel--turn)）
 - **方式 1 / 2（100% セルフホスト・自宅ポート開放）**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)
 - **応用（CGNAT 対策・定額 TCP 443 確実接続）**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#応用-クラウド-vm--vps)
 

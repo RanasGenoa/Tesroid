@@ -58,6 +58,6 @@ volumes:
 | **QNAP**（Container Station） | アプリケーション ➔ 作成 から上記 YAML を貼り付け。Celeron J4125 環境で VAAPI（`iHD`）実機確認済み。 |
 | **Synology**（Container Manager） | プロジェクト ➔ 作成 から上記 YAML を登録。モデルによっては `/dev/dri` がない（AMD Ryzen 搭載機等）ため、その場合は `devices:` を削除して CPU（`libx264`）運用とします。 |
 
-## P2P 成立率を改善したい場合（`network_mode: host`）
+## PC / スマホ等の P2P 成立率を改善したい場合（`network_mode: host`）
 
-NAS の仮想スイッチや Docker ブリッジで NAT が二重になり P2P 接続率が低い場合、`ports:` 行を削除して `network_mode: host` と `PORT: "9001"` を指定すると改善するケースがあります。
+テスラ車載ブラウザでは TURN リレーが必須ですが、PC やスマホ等からのアクセス時に NAS の仮想スイッチや Docker ブリッジで NAT が二重になり P2P 接続率が低い場合、`ports:` 行を削除して `network_mode: host` と `PORT: "9001"` を指定すると改善するケースがあります。

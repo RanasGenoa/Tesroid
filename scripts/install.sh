@@ -146,6 +146,34 @@ validate_relay_token() {
   return 0
 }
 
+normalize_turn_api_url() {
+  local raw="$1"
+  if [[ -z "${raw}" ]]; then
+    echo ""
+    return 0
+  fi
+  if [[ "${raw}" =~ [[:space:][:cntrl:]] ]]; then
+    return 1
+  fi
+  if [[ "${raw}" =~ ^https://[^/]+(/.*)?$ ]]; then
+    echo "${raw}"
+    return 0
+  fi
+  if [[ "${raw}" == *"://"* ]] || [[ "${raw}" == *"/"* ]] || [[ "${raw}" == *"\\"* ]] || [[ "${raw}" == *"?"* ]] || [[ "${raw}" == *"#"* ]]; then
+    return 1
+  fi
+  echo "https://rtc.live.cloudflare.com/v1/turn/keys/${raw}/credentials/generate-ice-servers"
+  return 0
+}
+
+validate_turn_api_token() {
+  local token="$1"
+  if [[ -z "${token}" ]] || [[ "${token}" =~ [[:space:][:cntrl:]] ]]; then
+    return 1
+  fi
+  return 0
+}
+
 prompt_inputs() {
   local default_port="9001"
   local default_tz="Asia/Tokyo"
@@ -158,9 +186,12 @@ prompt_inputs() {
   WEBRTC_SIGNALING_URL=""
   WEBRTC_RELAY_TOKEN=""
   WEBRTC_ICE_SERVERS=""
+  WEBRTC_TURN_API_URL=""
+  WEBRTC_TURN_API_TOKEN=""
+  WEBRTC_TURN_TTL_SECONDS="3600"
 
   if [[ -t 0 ]]; then
-    local input_port input_tz input_locale input_signal_url input_relay_token
+    local input_port input_tz input_locale input_signal_url input_relay_token input_turn_key input_turn_token
     read -r -p "Host port [9001]: " input_port
     TESROID_PORT="${input_port:-${default_port}}"
 
@@ -185,6 +216,22 @@ prompt_inputs() {
       TRANSPORT_MODE="webrtc"
       WEBRTC_RELAY_TOKEN="${input_relay_token}"
       WEBRTC_ICE_SERVERS='[{"urls":"stun:stun.l.google.com:19302"}]'
+
+      echo "Note: TURN relay is required for Tesla in-car browsers (device auth ON is also required)."
+      read -r -p "Cloudflare Realtime TURN Key ID or https:// TURN API URL (press Enter to configure later in .env): " input_turn_key
+      if [[ -n "${input_turn_key}" ]]; then
+        if ! WEBRTC_TURN_API_URL="$(normalize_turn_api_url "${input_turn_key}")"; then
+          echo "Invalid TURN Key ID or HTTPS TURN API URL format." >&2
+          exit 1
+        fi
+        read -r -s -p "WEBRTC_TURN_API_TOKEN (Cloudflare Realtime TURN API Token): " input_turn_token
+        echo ""
+        if ! validate_turn_api_token "${input_turn_token}"; then
+          echo "Invalid WEBRTC_TURN_API_TOKEN (must be non-empty without whitespace)." >&2
+          exit 1
+        fi
+        WEBRTC_TURN_API_TOKEN="${input_turn_token}"
+      fi
     fi
   fi
 
@@ -217,9 +264,9 @@ TRANSPORT_MODE=${TRANSPORT_MODE}
 WEBRTC_SIGNALING_URL=${WEBRTC_SIGNALING_URL}
 WEBRTC_RELAY_TOKEN=${WEBRTC_RELAY_TOKEN}
 WEBRTC_ICE_SERVERS=${WEBRTC_ICE_SERVERS}
-WEBRTC_TURN_API_URL=
-WEBRTC_TURN_API_TOKEN=
-WEBRTC_TURN_TTL_SECONDS=
+WEBRTC_TURN_API_URL=${WEBRTC_TURN_API_URL}
+WEBRTC_TURN_API_TOKEN=${WEBRTC_TURN_API_TOKEN}
+WEBRTC_TURN_TTL_SECONDS=${WEBRTC_TURN_TTL_SECONDS}
 BUFFER_HOLD_EXPIRE_MINUTES=10
 ALLOW_FILE_URL=false
 TUNNEL_TOKEN=
@@ -269,7 +316,7 @@ main() {
   confirm_env_overwrite
   prompt_inputs
   write_env_file "${gpu_profile}"
-  unset WEBRTC_RELAY_TOKEN
+  unset WEBRTC_RELAY_TOKEN WEBRTC_TURN_API_TOKEN
 
   if (( DRY_RUN == 1 )); then
     echo "Dry run complete: generated .env (0600) with COMPOSE_PROFILES=${gpu_profile}."

@@ -26,8 +26,8 @@ Tesroid の起動設定は `.env` または Docker Compose / NAS GUI の `enviro
 | `WEBRTC_SIGNALING_URL` | *(空)* | 方式 3（BYO 外部リレー）の接続先 WSS URL（例: `wss://<worker>.<subdomain>.workers.dev/_relay/connect`）。`WEBRTC_RELAY_TOKEN` と双方設定時のみ有効 |
 | `WEBRTC_RELAY_TOKEN` | *(空)* | 外部リレー Worker と共有するランダムシークレット（64 文字 hex 推奨） |
 | `WEBRTC_ICE_SERVERS` | *(空)* | WebRTC 用 STUN / TURN サーバーの JSON 配列（例: `[{"urls":"stun:stun.l.google.com:19302"}]`） |
-| `WEBRTC_TURN_API_URL` | *(空)* | 方式 4 の時限 TURN クレデンシャル自動発行 API URL（Cloudflare Realtime TURN 等）。**デバイス認証 ON かつ承認済み端末時のみ呼び出し** |
-| `WEBRTC_TURN_API_TOKEN` | *(空)* | `WEBRTC_TURN_API_URL` の Bearer API Token |
+| `WEBRTC_TURN_API_URL` | *(空)* | 方式 4 の時限 TURN クレデンシャル自動発行 API URL（Cloudflare Realtime TURN 等）。**テスラ車載で WebRTC を利用する場合は必須**（自前 `coturn` を `WEBRTC_ICE_SERVERS` に設定する場合を除く）。**デバイス認証 ON かつ承認済み端末時のみ呼び出し** |
+| `WEBRTC_TURN_API_TOKEN` | *(空)* | `WEBRTC_TURN_API_URL` の Bearer API Token（テスラ車載の WebRTC 利用時は `WEBRTC_TURN_API_URL` とペアで必須） |
 | `WEBRTC_TURN_TTL_SECONDS` | `3600` | 時限 TURN クレデンシャルの有効秒数（既定 3600 秒・メモリキャッシュは TTL の半分まで） |
 | `TRUST_PROXY` | `false` | リバースプロキシ配下の認証 IP レート制限用実 IP 解決（`false` / `loopback`: 同一ホスト・`network_mode: host` のプロキシ / `true`: ブリッジ経由・別ネットワーク・VPS 中継。`true` 時は `ports` を `127.0.0.1` 限定または FW で `9001` を遮断すること） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（**非推奨・互換検証用**。Cloudflare CDN 動画配信規約の制限対象） |

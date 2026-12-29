@@ -1,6 +1,6 @@
 ---
 title: 4 つのネットワーク方式の選び方
-description: テスラ車載ブラウザ向け HTTPS 公開の 4 つのネットワーク方式（WebSocket直結・WebRTC直結・Cloudflare Workersリレー・TURN追加）と VPS 構成の比較表です。
+description: テスラ車載ブラウザ向け HTTPS 公開の 4 つのネットワーク方式（WebSocket直結・WebRTC直結・Cloudflare Workers + TURN リレー・TURN詳細）と VPS 構成の比較表です。
 ---
 
 # 4 つのネットワーク方式の選び方
