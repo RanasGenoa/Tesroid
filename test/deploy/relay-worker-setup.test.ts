@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest";
 interface RelaySetupModule {
   DEFAULT_ICE_SERVERS_JSON: string;
   buildSignalingUrl(workerHttpUrl: string): string;
+  buildSpawnStdio(options?: {
+    stdinText?: string | null;
+    silent?: boolean;
+  }): [string, string, string];
   checkNodeVersion(versionString?: string): { major: number; ok: boolean };
   extractWorkerUrl(deployOutput: string): string | null;
   formatComposeYamlSnippet(params: {
@@ -18,6 +22,7 @@ interface RelaySetupModule {
     iceServersJson?: string;
   }): string;
   generateRelayToken(): string;
+  resolveWorkerUrlInput(rawInput: string): string | null;
 }
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -79,5 +84,23 @@ describe("deploy/relay-worker/setup.mjs helpers", () => {
     expect(mod.checkNodeVersion("22.14.0")).toEqual({ major: 22, ok: true });
     expect(mod.checkNodeVersion("18.0.0")).toEqual({ major: 18, ok: true });
     expect(mod.checkNodeVersion("16.20.2")).toEqual({ major: 16, ok: false });
+  });
+
+  it("preserves inherited TTY stdio for interactive wrangler commands and pipes only when needed", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    expect(mod.buildSpawnStdio()).toEqual(["inherit", "inherit", "inherit"]);
+    expect(mod.buildSpawnStdio({ silent: true })).toEqual(["inherit", "pipe", "pipe"]);
+    expect(mod.buildSpawnStdio({ stdinText: "secret\n" })).toEqual(["pipe", "inherit", "inherit"]);
+  });
+
+  it("resolves pasted Worker URLs including surrounding text or custom https domains", async () => {
+    const mod = (await import(setupModuleUrl)) as RelaySetupModule;
+    expect(mod.resolveWorkerUrlInput(`  ${SAMPLE_HTTPS_URL}/  `)).toBe(SAMPLE_HTTPS_URL);
+    expect(mod.resolveWorkerUrlInput(`Deployed: ${SAMPLE_HTTPS_URL} (ok)`)).toBe(SAMPLE_HTTPS_URL);
+    expect(mod.resolveWorkerUrlInput("https://relay.example.com/")).toBe(
+      "https://relay.example.com",
+    );
+    expect(mod.resolveWorkerUrlInput("   ")).toBeNull();
+    expect(() => mod.resolveWorkerUrlInput("not-a-url")).toThrow();
   });
 });

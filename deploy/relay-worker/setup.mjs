@@ -46,6 +46,27 @@ export function extractWorkerUrl(deployOutput) {
   return null;
 }
 
+export function resolveWorkerUrlInput(rawInput) {
+  const extracted = extractWorkerUrl(rawInput);
+  if (extracted) {
+    return extracted;
+  }
+  const trimmed = stripAnsi(rawInput).trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return null;
+  }
+  buildSignalingUrl(trimmed);
+  return trimmed;
+}
+
+export function buildSpawnStdio({ stdinText = null, silent = false } = {}) {
+  return [
+    stdinText !== null ? "pipe" : "inherit",
+    silent ? "pipe" : "inherit",
+    silent ? "pipe" : "inherit",
+  ];
+}
+
 export function buildSignalingUrl(workerHttpUrl) {
   const trimmed = String(workerHttpUrl ?? "").trim().replace(/\/+$/, "");
   let parsed;
@@ -80,17 +101,13 @@ export function formatComposeYamlSnippet({ signalingUrl, relayToken, iceServersJ
   ].join("\n");
 }
 
-function runCommand(command, args, { cwd, capture = false, stdinText = null, silent = false } = {}) {
+function runCommand(command, args, { cwd, stdinText = null, silent = false } = {}) {
   return new Promise((resolve, reject) => {
     const useShell = process.platform === "win32";
     const child = spawn(command, args, {
       cwd,
       shell: useShell,
-      stdio: [
-        stdinText !== null ? "pipe" : "inherit",
-        capture || silent ? "pipe" : "inherit",
-        capture || silent ? "pipe" : "inherit",
-      ],
+      stdio: buildSpawnStdio({ stdinText, silent }),
     });
 
     let stdout = "";
@@ -98,16 +115,12 @@ function runCommand(command, args, { cwd, capture = false, stdinText = null, sil
 
     if (child.stdout) {
       child.stdout.on("data", (chunk) => {
-        const str = chunk.toString("utf8");
-        stdout += str;
-        if (!silent) process.stdout.write(str);
+        stdout += chunk.toString("utf8");
       });
     }
     if (child.stderr) {
       child.stderr.on("data", (chunk) => {
-        const str = chunk.toString("utf8");
-        stderr += str;
-        if (!silent) process.stderr.write(str);
+        stderr += chunk.toString("utf8");
       });
     }
 
@@ -164,9 +177,9 @@ async function main() {
 
   console.log("[2/4] Cloudflare Worker をデプロイしています...");
   console.log("※ 初回のみ workers.dev サブドメイン名の入力を求められます（y/n ではなく任意の英数字名を入力）。\n");
+  // Keep stdout/stderr inherited (TTY) so wrangler's first-time workers.dev subdomain prompt runs interactively.
   const deploy = await runCommand("npx", ["--yes", "wrangler", "deploy"], {
     cwd: scriptDir,
-    capture: true,
   });
   if (deploy.code !== 0) {
     console.error("\nエラー: Worker のデプロイに失敗しました。上記のログを確認してください。");
@@ -175,11 +188,19 @@ async function main() {
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    let workerUrl = extractWorkerUrl(`${deploy.stdout}\n${deploy.stderr}`);
-    if (!workerUrl) {
-      console.log("\nデプロイ結果から Worker URL を自動取得できませんでした。");
-      const entered = (await rl.question("表示された https://...workers.dev の URL を貼り付けてください: ")).trim();
-      workerUrl = entered.replace(/\/+$/, "");
+    let workerUrl = null;
+    while (!workerUrl) {
+      const entered = await rl.question(
+        "\n上に表示された Worker の URL（https://...workers.dev）を貼り付けてください: ",
+      );
+      try {
+        workerUrl = resolveWorkerUrlInput(entered);
+      } catch (err) {
+        console.error(`URL の形式が正しくありません: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!workerUrl) {
+        console.error("https:// で始まる Worker URL を入力してください。");
+      }
     }
     const signalingUrl = buildSignalingUrl(workerUrl);
 
