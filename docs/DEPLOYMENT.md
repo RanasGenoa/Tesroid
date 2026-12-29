@@ -17,7 +17,7 @@ CPU アーキテクチャ・OS・GPU 別の対応表は **[README.md の動作�
 
 Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つのプロファイル（`vaapi` / `nvidia` / `cpu`）を備え、全環境で `ENCODER_MODE=auto` を既定とします：
 - **`vaapi`**（Linux Intel / AMD）: `/dev/dri` をマウントして VAAPI（`iHD` / `i965` / `radeonsi`）を自動選択
-- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格（NVIDIA 環境の事前準備と疎通確認は [docs/QUICKSTART.md](QUICKSTART.md#step-1-docker-gpu-環境を確認する) を参照）
+- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格（NVIDIA 環境の事前準備と疎通確認は [README.md](../README.md#nvidia-gpu-を使用する場合の事前準備) を参照）
 - **`cpu`**（Windows 非 NVIDIA / GPU なし VPS）: デバイス指定なしで `libx264` ソフトウェアエンコードを使用
 
 ---
@@ -116,7 +116,7 @@ services:
       # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
       # TESROID_LOG_DIR: "" # 例: "/data/logs"（UTC 日次 JSONL・14 日保持）
       # TRUST_PROXY: "false" # Caddy/Nginx 配下では loopback または true（docs/NETWORK.md 参照）
-      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC（パターン C・任意）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
+      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC（方式 3 / 4・任意）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
       # TRANSPORT_MODE: "webrtc"
       # WEBRTC_SIGNALING_URL: "wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect"
       # WEBRTC_RELAY_TOKEN: "<生成した 64 文字トークン>"
@@ -263,10 +263,10 @@ curl -s http://127.0.0.1:9001/api/status
 
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
-ネットワーク構成パターン別の詳細設定手順については、環境に合わせて以下をご確認ください：
-- **パターン A (第 1 推奨)**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
-- **パターン B (第 2 推奨・CGNAT 対策)**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#パターン-b-クラウド-vm--vps)
-- **パターン C (オプトイン・ポート開放不要 / 自宅 IP 非公開 / VPS 不要)**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#パターン-cオプトイン--byo-外向き外部リレー--webrtc-datachannel)）
+4 つのネットワーク方式（＋ VPS 応用）別の詳細設定手順については、環境に合わせて以下をご確認ください（一覧比較は [オンラインヘルプ Wiki](wiki/network/index.md)）：
+- **方式 3 / 4（ポート開放不要・自宅 IP 非公開・VPS 不要・クイックスタート推奨）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel)）
+- **方式 1 / 2（100% セルフホスト・自宅ポート開放）**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)
+- **応用（CGNAT 対策・定額 TCP 443 確実接続）**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#応用-クラウド-vm--vps)
 
 > [!WARNING]
 > Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は Cloudflare CDN 利用規約上の動画配信制限対象となるため非推奨です（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。

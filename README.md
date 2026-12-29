@@ -137,7 +137,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
   nvidia-smi -L
   docker run --rm --gpus all ubuntu:24.04 nvidia-smi
   ```
-  具体的な準備手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-1-docker-gpu-環境を確認する)、コンテナ内の NVENC 診断および黒画面時の切り分けは [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-vaapi-エンコーダバックエンドの動作診断) を参照してください。
+  具体的な起動手順は [docs/QUICKSTART.md](docs/QUICKSTART.md#step-2-実行環境を選んで-tesroid-を起動する)、コンテナ内の NVENC 診断および黒画面時の切り分けは [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-品質統計タブvaapi--エンコーダバックエンドの動作診断) を参照してください。
 
 > [!NOTE]
 > Windows PC はスリープや Windows Update で接続が途切れやすいため、24 時間常時稼働には Linux / NAS を推奨します。
@@ -169,7 +169,8 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 ```text
 [ Tesla In-Car Browser (Client) ]
-        │  HTTPS / WSS (Port 443 via Reverse Proxy / VPS)
+        │  HTTPS + Multiplexed WebSocket (WSS) or WebRTC DataChannel
+        │  (Reverse Proxy / VPS or BYO Cloudflare Workers Relay + STUN/TURN)
         │  - WebCodecs VideoDecoder -> <canvas> zero-copy rendering
         │  - Web Audio API (Opus low-latency playback & A/V sync)
         ▼
@@ -180,7 +181,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
         ├── Virtual Audio   : PulseAudio (unix:/tmp/pulse-socket, virtual_sink)
         ├── Cloud Browser   : Google Chrome Stable (CDP Page Script Injection)
         ├── Media Encoder   : FFmpeg (x11grab -> h264_nvenc / h264_vaapi / libx264 + libopus)
-        └── Streaming Server: Node.js Fastify (Multiplexed WS + CDP Touch Bridge)
+        └── Streaming Server: Node.js Fastify (WS / WebRTC DataChannel + CDP Touch Bridge)
 ```
 
 <details>
@@ -188,7 +189,7 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 
 1. **Dレンジ走行中のブラックアウト完全回避 (Canvas2D + WebCodecs)**
    - テスラ車載 OS は走行開始（D/Rレンジ投入）時にブラウザ内のすべての `<video>` 要素を強制停止します。
-   - Tesroid は `<video>` タグを一切使用せず、単一 WebSocket から受信した H.264 ストリームを **WebCodecs API (`VideoDecoder`)** でデコードし、**HTML5 `<canvas>`** に直接描画します（サーバー側での AVCC 事前パッキングによりクライアント側のメモリ負荷と GC を最小化）。
+   - Tesroid は `<video>` タグを一切使用せず、単一の多重化接続（WebSocket または WebRTC DataChannel）から受信した H.264 ストリームを **WebCodecs API (`VideoDecoder`)** でデコードし、**HTML5 `<canvas>`** に直接描画します（サーバー側での AVCC 事前パッキングによりクライアント側のメモリ負荷と GC を最小化）。
 2. **FFmpeg VAAPI ハードウェアエンコード ＆ `libx264` 自動フォールバック**
    - **映像デコード・描画**: コンテナ内の Google Chrome は `--disable-gpu` により描画・デコードともソフトウェアへ固定します（Xvfb 仮想画面での安定性のため、GPU プロセスの連続クラッシュ cascade を回避）。ハードウェア アクセラレーションは FFmpeg による出力ストリームのエンコード側に適用されます。
    - **映像・音声エンコード**: FFmpeg が X11 仮想画面を直接キャプチャし、`h264_vaapi`（ゼロ遅延）+ `libopus`（20ms 低遅延フレーム）でリアルタイム配信。ハードウェアエンコード（VAAPI / NVENC）が利用できない環境では `ENCODER_MODE=auto` により自動的に `libx264`（既定 `-preset veryfast -tune zerolatency`）へフォールバック。

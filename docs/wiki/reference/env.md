@@ -32,9 +32,15 @@ Tesroid の起動設定は `.env` または Docker Compose / NAS GUI の `enviro
 | `TRUST_PROXY` | `false` | リバースプロキシ配下の認証 IP レート制限用実 IP 解決（`false` / `loopback`: 同一ホストプロキシ / `true`: 別ネットワーク・VPS 中継） |
 | `TUNNEL_TOKEN` | *(空)* | Cloudflare Tunnel コネクタ用トークン（**非推奨・互換検証用**。Cloudflare CDN 動画配信規約の制限対象） |
 
-## 運用・ログ・ローカルメディア設定
+## 運用・ログ・システム設定
 
 | 変数名 | 既定値 | 説明 |
 | :--- | :--- | :--- |
+| `DATA_DIR` | `/data` | コンテナ内の永続データ保存先ディレクトリ |
+| `DISPLAY` | `:99` | 仮想 X11 ディスプレイ番号 |
+| `LOCALE` | `ja-JP` | ブラウザ UI のロケール |
+| `TZ` | `Asia/Tokyo` | コンテナのタイムゾーン |
+| `BUFFER_HOLD_EXPIRE_MINUTES` | `10` | Buffer-Hold 状態の有効期限（分） |
+| `TELEMETRY_LOG_DIR` | `${DATA_DIR}/telemetry` | 詳細テレメトリ JSONL の保存先ディレクトリ |
 | `TESROID_LOG_DIR` | *(空)* | 構造化イベントログの日次 JSONL 保存先（例: `/data/logs`。未指定時は無効、UTC 日付ローテーション・14 日超自動削除） |
 | `ALLOW_FILE_URL` | `false` | コンテナ内マウントのローカルメディア / HTML プレイヤー向けに `file://` URL を許可するか（`true` / `1` で有効） |

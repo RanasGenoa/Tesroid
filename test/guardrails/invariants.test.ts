@@ -435,6 +435,13 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(composeContent).toContain("NVIDIA_VISIBLE_DEVICES");
     expect(composeContent).toContain("NVIDIA_DRIVER_CAPABILITIES");
     expect(composeContent).toContain("ALLOW_FILE_URL");
+    expect(composeContent).toContain("TRANSPORT_MODE");
+    expect(composeContent).toContain("WEBRTC_SIGNALING_URL");
+    expect(composeContent).toContain("WEBRTC_RELAY_TOKEN");
+    expect(composeContent).toContain("WEBRTC_ICE_SERVERS");
+    expect(composeContent).toContain("WEBRTC_TURN_API_URL");
+    expect(composeContent).toContain("WEBRTC_TURN_API_TOKEN");
+    expect(composeContent).toContain("WEBRTC_TURN_TTL_SECONDS");
     expect(composeContent).toMatch(/ENCODER_MODE:\s*"\$\{ENCODER_MODE:-auto\}"/);
     expect(composeContent).not.toMatch(/LIBVA_DRIVER_NAME:\s*"\$\{LIBVA_DRIVER_NAME:-[^}]+\}"/);
     expect(composeContent).not.toContain("/dev/dxg");

@@ -13,11 +13,11 @@
 | **ランタイム / 言語** | Node.js 22 LTS / TypeScript (`strict: true`) | ビルド・サーバーランタイム・CI を Node.js 22 LTS に統一（[仕様書 09](specs/09-deploy-infra.md)）。型安全により境界契約の破壊をコンパイル時に検出する |
 | **ワークスペース構成** | npm workspaces (`shared`, `server`, `client`) | バイナリプロトコル・設定定義・純粋計算を `shared` に一元化し、クライアント/サーバー間の二重定義と乖離を構造的に防ぐ |
 | **品質ツール** | Biome (lint / format) + `tsc --noEmit` + Vitest | 単一ツールチェーンによる高速な静的検査・整形・振る舞いテストを実行し、CI ゲートへ直結する |
-| **バックエンド HTTP/WS** | Fastify + 単一多重化 WebSocket (`/ws`, `TCP_NODELAY`) | 映像・音声・制御・タッチ・リサイズ・メトリクス・テレメトリを単一 WSS 接続上で低遅延多重化する（[仕様書 03](specs/03-streaming-transport.md)） |
+| **バックエンド HTTP / WS / WebRTC** | Fastify + 単一多重化 WebSocket (`/ws`, `TCP_NODELAY`) / 選択式 WebRTC DataChannel (`werift` + BYO 外部リレー / 時限 TURN) | 映像・音声・制御・タッチ・リサイズ・メトリクス・テレメトリを単一接続（WSS または WebRTC DataChannel）上で低遅延多重化する（[仕様書 03](specs/03-streaming-transport.md)） |
 | **仮想ブラウザ / 入力** | Xvfb + Openbox + PulseAudio UNIX ソケット + Google Chrome (`--disable-gpu`) + CDP (`127.0.0.1:9222`) | ソフトウェア描画・デコード固定で Xvfb 上の GPU プロセス連続クラッシュを防ぎつつ、Blink ネイティブタッチ注入を両立する（[仕様書 06](specs/06-browser-input-cdp.md)） |
 | **メディアエンコード** | FFmpeg (`h264_nvenc` / VAAPI `radeonsi`/`iHD`/`i965`/`d3d12` / `libx264`) + `libopus` | サーバー側で Annex-B→AVCC 変換と OggOpus パースを完結させ、クライアントを軽量化する（[仕様書 05](specs/05-encoder-gpu.md)） |
 | **クライアント再生・UI** | Vanilla TypeScript + Vite + WebCodecs (`VideoDecoder` / `AudioDecoder`) + `<canvas>` 2D (`desynchronized: true`) + Web Audio API (`latencyHint: 'interactive'`) | テスラ車載 OS の走行時 `<video>` 停止ガードを回避し、小窓表示（`773×553 CSS` 基準・DPR 非ハードコード）を主対象とした軽量タッチ専用 UI を構築する（[仕様書 04](specs/04-client-playback-avsync.md), [仕様書 07](specs/07-ui-hud-settings.md)） |
-| **コンテナ・公開基盤** | Ubuntu 24.04 (`linux/amd64`) + `tini` + `no-systemd` APT Pinning (`dbus-x11`) + `INSTALL_CHROME=false` + 内蔵 `cloudflared`（後方互換・非推奨） | ホスト Linux カーネル非依存性と Chrome 再配布規約遵守を両立する（内蔵 `cloudflared` は CDN 規約制限のため非推奨とし、推奨公開経路はリバースプロキシ / VPS 中継とする。[仕様書 09](specs/09-deploy-infra.md)） |
+| **コンテナ・公開基盤** | Ubuntu 24.04 (`linux/amd64`) + `tini` + `no-systemd` APT Pinning (`dbus-x11`) + `INSTALL_CHROME=false` + BYO 外部リレーテンプレート (`deploy/relay-worker/`) + 内蔵 `cloudflared`（後方互換・非推奨） | ホスト Linux カーネル非依存性と Chrome 再配布規約遵守を両立する（内蔵 `cloudflared` は CDN 規約制限のため非推奨とし、推奨公開経路は BYO Cloudflare Workers + WebRTC / リバースプロキシ / VPS 中継とする。[仕様書 09](specs/09-deploy-infra.md)） |
 
 ### 1.2 ディレクトリ構成
 
@@ -32,12 +32,16 @@ Tesroid/
 ├── docker-compose.yml               # 単一 Compose 定義 (cpu / vaapi / nvidia 3プロファイル)
 ├── docker/
 │   └── entrypoint.sh                # Chrome 初回検証導入・cloudflared(トークン秘匿)・ENV 境界
+├── deploy/
+│   └── relay-worker/                # BYO Cloudflare Workers リレーテンプレート & 自動セットアップ (setup.mjs)
 ├── scripts/
 │   ├── install.sh                   # Linux x86_64 対話導入スクリプト
 │   ├── install.ps1                  # Windows PowerShell 対話導入スクリプト
 │   └── pc-proxy.mjs                 # ローカル検証用セキュアコンテキストプロキシ
+├── website/                         # VitePress オンラインヘルプ Wiki ビルド設定・llms.txt 生成
 ├── docs/
 │   ├── architecture.md              # 本設計書
+│   ├── wiki/                        # オンラインヘルプ Wiki 本文（GitHub Pages 公開元）
 │   ├── specs/                       # 01〜10 確定仕様書群 (唯一の要件正典)
 │   ├── domain/                      # DDD コンテキスト合意記録（フル DDD トラックの成果物）
 │   └── plans/                       # 大型変更計画（Plan-First 承認の痕跡）

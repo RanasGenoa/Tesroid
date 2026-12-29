@@ -88,20 +88,32 @@ NAS の管理画面（Docker GUI）だけでは Cloudflare へのデプロイ操
 
 ## Step 2: Cloudflare Worker のデプロイ（手元の PC 側）
 
-手元の PC のターミナル（Windows は PowerShell）で、`deploy/relay-worker` フォルダへ移動して順に実行します。
+手元の PC のターミナル（Windows は PowerShell）で、`deploy/relay-worker` フォルダへ移動します。
 
 ```bash
 cd deploy/relay-worker
 ```
 
-### 2-1. Cloudflare へログイン
+### 方法 A: 自動セットアップスクリプトで一括実行する（おすすめ・macOS / Windows / Linux 共通）
+
+ログイン確認・Worker デプロイ・64 文字の共有シークレット生成・シークレット登録・NAS / `.env` 用設定値の表示までを 1 コマンドで自動化できます（Step 1-3 の手動トークン生成も不要です）：
+
+```bash
+node setup.mjs
+```
+
+実行後に表示される `TRANSPORT_MODE` / `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` / `WEBRTC_ICE_SERVERS` を控えて、**Step 3** へ進んでください。
+
+### 方法 B: 手動で 1 つずつ実行する場合
+
+#### 2-1. Cloudflare へログイン
 ```bash
 npx wrangler login
 ```
 - 初回実行時に `Need to install the following packages: wrangler... Ok to proceed? (y)` と聞かれたら **`y`** を押します。
 - ブラウザが自動で開くので、Cloudflare の権限承認画面で **「Allow」** をクリックします。ターミナルに `Successfully logged in.` と出れば完了です。
 
-### 2-2. Worker の初回デプロイ
+#### 2-2. Worker の初回デプロイ
 ```bash
 npx wrangler deploy
 ```
@@ -116,7 +128,7 @@ npx wrangler deploy
 > 3. **デプロイ完了 URL を控える**:
 >    完了すると `https://<worker名>.<サブドメイン>.workers.dev` のような URL が表示されます。これを控えておきます。
 
-### 2-3. 共有シークレット（`WEBRTC_RELAY_TOKEN`）の登録
+#### 2-3. 共有シークレット（`WEBRTC_RELAY_TOKEN`）の登録
 **初回 `wrangler deploy` が終わってから**、次のコマンドで Step 1-3 で生成したトークンを Worker へ登録します：
 
 ```bash
@@ -126,7 +138,7 @@ npx wrangler secret put WEBRTC_RELAY_TOKEN
 - `Enter a secret value:` と出たら、Step 1-3 で控えた 64 文字のトークンを貼り付けて Enter を押します（入力文字は画面に表示されませんが正常です）。
 - ※ `deploy` 直後から `secret put` を終えるまでの間は、Worker が `503`（fail-closed）で全アクセスを安全に拒否する設計になっています。
 
-### 2-4. NAS 側へ転記する URL の変換メモ
+#### 2-4. NAS 側へ転記する URL の変換メモ
 デプロイで表示された URL を、次のルールで NAS 用の `WEBRTC_SIGNALING_URL` へ変換して控えておきます：
 
 | 用途 | 形式の例 |
@@ -219,7 +231,7 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
 > - そのため Tesroid は **デバイス認証（`deviceGate`）が ON かつ承認済み端末からのリクエスト時のみ** TURN API を呼び出して資格情報を返す安全設計になっています（デバイス認証が OFF のままだと、環境変数を設定しても TURN API は呼ばれず STUN のみにフォールバックします）。
 > - **従量課金リスクを構造的にゼロにしたい場合**:
 >   - まず STUN のみで運用する、または
->   - 定額の安価な VPS で自前の `coturn` を立てる（あるいは VPS リバースプロキシ中継の [パターン B-1](NETWORK.md#b-1-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) を使う）構成を選択してください。
+>   - 定額の安価な VPS で自前の `coturn` を立てる（あるいは [VPS リバースプロキシ中継](NETWORK.md#vps-中継-自宅サーバー--vps-リバースプロキシ中継cgnat--二重ルーター対策) を使う）構成を選択してください。
 
 ### 5-2. Cloudflare ダッシュボードでの TURN Key 作成手順
 1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) にログインし、左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回は支払い方法の登録が求められます）。
