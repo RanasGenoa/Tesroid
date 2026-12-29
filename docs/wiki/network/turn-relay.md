@@ -1,13 +1,13 @@
 ---
-title: "方式 4: TURN リレー追加（P2P 不可時）"
-description: テスラ車載プレコネ回線など Symmetric NAT 環境で WebRTC P2P が通らない場合に、Cloudflare Realtime TURN（時限クレデンシャル自動発行）や自前 coturn を追加する手順です。
+title: "方式 4: TURN リレー詳細（車載必須・自前 coturn）"
+description: テスラ車載ブラウザの WebRTC 接続で必須となる TURN リレー（Cloudflare Realtime TURN 時限自動発行 / 自前 coturn 定額運用）の設定手順です。
 ---
 
-# 方式 4: TURN リレー追加（P2P 不可時）
+# 方式 4: TURN リレー詳細（車載必須・自前 coturn）
 
-テスラ車載の携帯キャリア回線（プレミアムコネクティビティ / CGNAT・Symmetric NAT）と自宅回線（CGNAT・IPoE MAP-E 等）の組み合わせでは、STUN だけの P2P 穴あけが失敗する場合があります。
+実車検証の結果、テスラ車載ブラウザは **固定回線 Wi-Fi・スマホテザリング・プレミアムコネクティビティのいずれでも車載 OS 側のネットワーク制約により P2P 直結が通らないケースがあり、WebRTC 接続時は TURN リレーが必須** であることが確認されています。
 
-このページでは、[方式 3（WebRTC + Cloudflare Workers）](/network/cloudflare-webrtc) や [方式 2（WebRTC + 自宅ポート開放）](/network/selfhost-webrtc) に **TURN サーバーを追加してフォールバック中継できるようにする手順** を解説します。
+このページでは、[方式 3（WebRTC + Cloudflare Workers + TURN）](/network/cloudflare-webrtc) や [方式 2（WebRTC + 自宅ポート開放）](/network/selfhost-webrtc) で使用する **TURN サーバー（Cloudflare Realtime TURN または自前 `coturn`）の設定詳細** を解説します。
 
 ## 選択肢 A: Cloudflare Realtime (Calls) TURN（最も簡単・月 1,000 GB 無料）
 
@@ -49,7 +49,7 @@ WEBRTC_TURN_API_TOKEN=<控えた API Token>
 WEBRTC_TURN_TTL_SECONDS=3600
 ```
 
-- 静的 `WEBRTC_ICE_SERVERS` に公開 STUN（`[{"urls":"stun:stun.l.google.com:19302"}]`）を残しておくと、P2P 直結できる環境では TURN 枠（1,000 GB/月）を消費せず直接通信します。
+- 静的 `WEBRTC_ICE_SERVERS` に公開 STUN（`[{"urls":"stun:stun.l.google.com:19302"}]`）を残しておくと、PC / スマホ等 P2P 直結できる環境では TURN 枠（1,000 GB/月）を消費せず直接通信します。
 - 資格情報は接続時にオンデマンド取得＋メモリキャッシュ（TTL の半分まで）されるため、手動更新は不要です。
 
 ### 手順 4: 自宅にいながら 100% TURN 経由を事前テストする（`?ice=relay`）

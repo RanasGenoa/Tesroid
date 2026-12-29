@@ -1,6 +1,10 @@
 # クイックスタート（ここだけ見れば OK）
 
-**ビルド不要・自宅ルーターのポート開放不要・自宅 IP 非公開・無料枠（クレカ不要）** で始められる **方式 3（WebRTC + Cloudflare Workers + STUN）** を使い、**Linux / NAS（Docker GUI）/ Windows** の 3 環境別に最短でテスラ車載ブラウザへ接続する手順です。
+**ビルド不要・自宅ルーターのポート開放不要・自宅 IP 非公開** で確実にテスラ車載ブラウザへ接続できる **方式 3（WebRTC + Cloudflare Workers + Cloudflare Realtime TURN）** を使い、**Linux / NAS（Docker GUI）/ Windows** の 3 環境別に最短で導入する手順です。
+
+> [!WARNING]
+> **テスラ車載ブラウザでは TURN リレー設定が必須です**
+> 実車検証の結果、テスラ車載ブラウザは **固定回線 Wi-Fi・スマホテザリング・プレミアムコネクティビティのいずれでも車載 OS 側のネットワーク制約により P2P 直結できないケースがある** ため、本ガイドでは最初から **Cloudflare Realtime TURN（月 1,000 GB 無料・クレカ登録必要・自動停止非対応）** と **デバイス認証 ON（必須）** を標準構成とします。クレカ不要・従量リスクゼロの構成をご希望の場合は、方式 1（WebSocket + 自宅ポート開放）・自前 `coturn`・VPS 中継をご利用ください。
 
 > [!NOTE]
 > **Linux / NAS / Windows の切り替えタブ・全文検索付きで読みやすい版** は **[オンラインヘルプ（Wiki）のクイックスタート](https://ranasgenoa.github.io/Tesroid/latest/quickstart)** をご覧ください（本ファイルは GitHub / オフライン・過去タグ時点の参照用 Markdown です）。
@@ -9,8 +13,8 @@
 > **他のネットワーク方式を使いたい場合**（全 4 方式 ＋ VPS 応用）:
 > - **方式 1**: WebSocket + 自宅ポート開放（完全セルフホスト）➔ [オンラインヘルプ（方式 1）](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-ws)
 > - **方式 2**: WebRTC + 自宅ポート開放（完全セルフホスト）➔ [オンラインヘルプ（方式 2）](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-webrtc)
-> - **方式 3**: WebRTC + Cloudflare Workers（本ページの標準構成）➔ 詳細: [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)
-> - **方式 4**: P2P 不可時の TURN リレー追加 ➔ [オンラインヘルプ（方式 4）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)
+> - **方式 3**: WebRTC + Cloudflare Workers + TURN（本ページの標準構成）➔ 詳細: [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)
+> - **方式 4**: TURN リレー詳細（Cloudflare TURN / 自前 `coturn`）➔ [オンラインヘルプ（方式 4）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)
 > - **比較・VPS 応用**: [4 つのネットワーク方式の選び方（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/) / [docs/NETWORK.md](NETWORK.md)
 
 ---
@@ -19,11 +23,11 @@
 
 1. **サーバー側（`x86_64` のみ）**: Linux / Docker 対応 NAS / Windows 10・11（Docker Desktop + WSL2）。メモリ 2 GB 以上推奨。
 2. **手元の PC（初回 Worker デプロイ用）**: Windows / macOS / Linux のいずれかで **Node.js 22 LTS 以上**（最低 18+）が動く環境（`git` 不要）。
-3. **Cloudflare 無料アカウント**: [dash.cloudflare.com](https://dash.cloudflare.com/)（Workers Free プランのみならクレカ登録不要）。
+3. **Cloudflare アカウント**: [dash.cloudflare.com](https://dash.cloudflare.com/)（Cloudflare Realtime TURN を使うため **支払い方法の登録が必要**。月 1,000 GB 無料・超過分 $0.05/GB・自動停止非対応）。
 
 ---
 
-## Step 1: Cloudflare Worker をデプロイする（全環境共通・手元の PC）
+## Step 1-A: Cloudflare Worker をデプロイする（全環境共通・手元の PC）
 
 ### 0. 手元の PC に Node.js をインストールする（必須・初回のみ）
 
@@ -78,6 +82,17 @@ node setup.mjs
 
 ---
 
+## Step 1-B: Cloudflare Realtime TURN Key を作成する（テスラ接続に必須）
+
+1. [Cloudflare ダッシュボード](https://dash.cloudflare.com/) の左メニューから **「Realtime」**（または **「Calls」**）➔ **「TURN Keys」** を開きます（初回のみ支払い方法の登録が必要です）。
+2. **「Create TURN Key」** をクリックし、任意の名前（例: `tesroid-turn`）で作成します。
+3. 作成直後に表示される **TURN Key ID**（`<TURN_KEY_ID>`）と **API Token**（`<TURN_API_TOKEN>`。※作成時の 1 回しか表示されません）を控えます。
+
+> [!CAUTION]
+> Cloudflare Realtime TURN は自動停止非対応のため、悪用防止として **Step 3 のデバイス認証 ON が必須** です（OFF のままでは TURN API が呼ばれません）。
+
+---
+
 ## Step 2: 実行環境を選んで Tesroid を起動する
 
 お使いの環境（**A: Linux / B: NAS / C: Windows**）のセクションだけ実施してください。
@@ -98,8 +113,11 @@ node setup.mjs
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1 の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-A の 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+   WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+   WEBRTC_TURN_API_TOKEN=<Step 1-B の API Token>
+   WEBRTC_TURN_TTL_SECONDS=3600
    EOF
    chmod 600 .env
    ```
@@ -130,8 +148,11 @@ services:
       ENCODER_MODE: "auto"
       TRANSPORT_MODE: "webrtc"
       WEBRTC_SIGNALING_URL: "wss://<worker>.<subdomain>.workers.dev/_relay/connect"
-      WEBRTC_RELAY_TOKEN: "<Step 1 の 64 文字トークン>"
+      WEBRTC_RELAY_TOKEN: "<Step 1-A の 64 文字トークン>"
       WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
+      WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
+      WEBRTC_TURN_API_TOKEN: "<Step 1-B の API Token>"
+      WEBRTC_TURN_TTL_SECONDS: "3600"
     volumes:
       - tesroid-data:/data
 
@@ -160,8 +181,11 @@ volumes:
    ENCODER_MODE=auto
    TRANSPORT_MODE=webrtc
    WEBRTC_SIGNALING_URL=wss://<worker>.<subdomain>.workers.dev/_relay/connect
-   WEBRTC_RELAY_TOKEN=<Step 1 の 64 文字トークン>
+   WEBRTC_RELAY_TOKEN=<Step 1-A の 64 文字トークン>
    WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.l.google.com:19302"}]
+   WEBRTC_TURN_API_URL=https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers
+   WEBRTC_TURN_API_TOKEN=<Step 1-B の API Token>
+   WEBRTC_TURN_TTL_SECONDS=3600
    "@ -replace "`r`n", "`n"
    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))
    ```
@@ -173,16 +197,16 @@ volumes:
 
 ---
 
-## Step 3: 初回 PIN 設定・デバイス認証 ON・テスラ接続
+## Step 3: 初回 PIN 設定・デバイス認証 ON（必須）・テスラ接続
 
 1. 手元の PC / スマホで `https://<worker>.<subdomain>.workers.dev` を開き、**半角数字 4〜8 桁の PIN** と基本設定を完了します。
-2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON** にし、管理用スマホの標準ブラウザで招待 QR を登録して `/pair/admin/` をブックマーク保存します（詳細: [デバイス認証ガイド（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/usage/device-auth)）。
+2. 設定・管理コンソール ➔ **「一般・配信」** タブから **デバイス認証を ON（必須）** にし、管理用スマホの標準ブラウザで招待 QR を登録して `/pair/admin/` をブックマーク保存します（OFF のままでは TURN API が呼ばれません。詳細: [デバイス認証ガイド（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/usage/device-auth)）。
 3. テスラ車載ブラウザで同じ URL を開き、管理用スマホで承認して接続します。
-4. 映像が映ったら、HUD 右端の歯車アイコン ➔ **「品質統計」** タブで **`WebRTCリレー (P2P)`** と表示されれば導入完了です。
+4. 映像が映ったら、HUD 右端の歯車アイコン ➔ **「品質統計」** タブで、テスラ車載ブラウザでは **`WebRTCリレー (TURN)`** と表示されれば導入完了です（PC / スマホ等では `WebRTCリレー (P2P)` になる場合もあります）。
 
 > [!WARNING]
-> **プレコネ回線で「接続中」から進まない場合**:
-> 携帯回線と自宅回線の NAT 相性（Symmetric NAT 等）で P2P が通らない場合のみ、**[方式 4: TURN リレー追加（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)** に沿って Cloudflare Realtime TURN（月 1,000 GB 無料）または自前 `coturn` を追加してください。
+> **TURN で繋がらない場合**:
+> ① デバイス認証が ON かつ承認済み端末であること、② `WEBRTC_TURN_API_URL` の `<TURN_KEY_ID>` と `WEBRTC_TURN_API_TOKEN` に空白・改行がないことを確認してください。自前 `coturn` 運用等の詳細は **[方式 4: TURN リレー詳細（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)** を参照してください。
 
 ---
 

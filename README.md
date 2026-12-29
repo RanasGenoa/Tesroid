@@ -149,12 +149,12 @@ Tesroid は単一の [`docker-compose.yml`](docker-compose.yml) で 3 つのプ�
 公開イメージ（初回起動時に Google Chrome を自動取得）を使うことで、**ビルド不要** で導入できます。
 
 - **最短導入（ここだけ見れば OK）**: **[クイックスタート（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/quickstart)**
-  - **Linux / NAS（Docker GUI）/ Windows** の 3 環境別に、自宅ポート開放不要・自宅 IP 非公開・無料枠で始められる **方式 3（WebRTC + Cloudflare Workers + STUN）** の 1 本道手順を案内しています。
+  - **Linux / NAS（Docker GUI）/ Windows** の 3 環境別に、自宅ポート開放不要・自宅 IP 非公開で確実に車載接続できる **方式 3（WebRTC + Cloudflare Workers + TURN）** の 1 本道手順を案内しています（テスラ車載ブラウザは固定 Wi-Fi を含め P2P 不可のため TURN 必須・デバイス認証 ON 必須）。
 - **4 つのネットワーク方式（＋ VPS 応用）から選ぶ**: **[4 つのネットワーク方式の選び方（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/)**
-  - **[方式 1](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-ws)**: WebSocket + 自宅ポート開放（Caddy / Nginx による 100% セルフホスト）
-  - **[方式 2](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-webrtc)**: WebRTC + 自宅ポート開放（100% セルフホスト）
-  - **[方式 3](https://ranasgenoa.github.io/Tesroid/latest/network/cloudflare-webrtc)**: WebRTC + Cloudflare Workers（ポート開放不要・クイックスタート標準）
-  - **[方式 4](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)**: P2P 不可時の TURN リレー追加（Cloudflare Realtime TURN / 自前 `coturn`）
+  - **[方式 1](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-ws)**: WebSocket + 自宅ポート開放（Caddy / Nginx による完全無料 100% セルフホスト）
+  - **[方式 2](https://ranasgenoa.github.io/Tesroid/latest/network/selfhost-webrtc)**: WebRTC + 自宅ポート開放（車載利用時は TURN 必須）
+  - **[方式 3](https://ranasgenoa.github.io/Tesroid/latest/network/cloudflare-webrtc)**: WebRTC + Cloudflare Workers + TURN（ポート開放不要・クイックスタート標準）
+  - **[方式 4](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)**: TURN リレー詳細（Cloudflare Realtime TURN 月 1,000 GB 無料 / 自前 `coturn` 定額運用）
 - **環境変数リファレンス / NAS 別ガイド / トラブルシュート**: [環境変数一覧](https://ranasgenoa.github.io/Tesroid/latest/reference/env) / [NAS ガイド](https://ranasgenoa.github.io/Tesroid/latest/nas/) / [トラブルシューティング](https://ranasgenoa.github.io/Tesroid/latest/reference/troubleshooting)
 
 > [!WARNING]
@@ -241,7 +241,7 @@ COMPOSE_PROFILES=vaapi docker compose up -d --remove-orphans
 ## ドキュメント一覧
 
 - **[オンラインヘルプ（Wiki）](https://ranasgenoa.github.io/Tesroid/latest/)**: 検索・環境切替タブ付きの公式ガイド（[クイックスタート](https://ranasgenoa.github.io/Tesroid/latest/quickstart) / [使い方](https://ranasgenoa.github.io/Tesroid/latest/usage/) / [4 つのネットワーク方式](https://ranasgenoa.github.io/Tesroid/latest/network/) / [NAS ガイド](https://ranasgenoa.github.io/Tesroid/latest/nas/) / [環境変数](https://ranasgenoa.github.io/Tesroid/latest/reference/env) / [トラブルシュート](https://ranasgenoa.github.io/Tesroid/latest/reference/troubleshooting)）
-- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: リポジトリ内（オフライン／タグ時点参照用）の最短クイックスタート（Linux / NAS / Windows × 方式 3）
+- **[docs/QUICKSTART.md](docs/QUICKSTART.md)**: リポジトリ内（オフライン／タグ時点参照用）の最短クイックスタート（Linux / NAS / Windows × 方式 3 + TURN）
 - **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](docs/CLOUDFLARE_WEBRTC_GUIDE.md)**: ポート開放ゼロ・Cloudflare Workers + WebRTC 完全導入ガイド（時限 TURN・品質統計確認）
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** / **[docs/NETWORK.md](docs/NETWORK.md)**: 高度なデプロイ・ローカルビルド・保守・ネットワーク詳細
 - **[docs/OPTIMIZATION_KNOWLEDGE.md](docs/OPTIMIZATION_KNOWLEDGE.md)**: 描画最適化・ヒステリシス制御・CDP ネイティブタッチ技術仕様書
