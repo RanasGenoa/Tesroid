@@ -1,3 +1,4 @@
+export * from "./app-version.js";
 export * from "./atomic-store.js";
 export * from "./cdp-client.js";
 export * from "./clock.js";
@@ -6,3 +7,7 @@ export * from "./env.js";
 export * from "./file-logger.js";
 export * from "./logger.js";
 export * from "./process.js";
+export * from "./system-cpu-probe.js";
+export * from "./telemetry-crypto.js";
+export * from "./telemetry-http-client.js";
+export * from "./telemetry-identity-store.js";

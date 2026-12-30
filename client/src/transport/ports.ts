@@ -2,11 +2,13 @@ import type {
   AdminInviteResponse,
   AdminInviteStatusResponse,
   ClientMetricsSample,
+  ClientTransportKind,
   DeviceGateStatusResponse,
   DeviceOnboardingCompleteRequest,
   DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
+  OnlineHelpInfoResponse,
   PowerActionResult,
   PowerStatusSnapshot,
   PublicAppSettings,
@@ -15,9 +17,14 @@ import type {
   SetupRequestInput,
   SystemResetResponse,
   SystemStatusResponse,
+  TelemetryReportingStatus,
+  TelemetryReportPayload,
   TelemetrySessionSummary,
+  WebRtcIcePath,
   WsCloseCode,
 } from "@tesroid/shared";
+
+export type { WebRtcIcePath };
 
 export interface ClientTimerHandle {
   cancel(): void;
@@ -84,11 +91,36 @@ export interface WsCloseEventInfo {
   readonly terminal: boolean;
 }
 
+export type TransportAttemptPhase =
+  | { readonly kind: "ws_connecting" }
+  | { readonly kind: "webrtc_fetching_ice" }
+  | {
+      readonly kind: "webrtc_gathering_ice";
+      readonly policy: RTCIceTransportPolicy;
+      readonly hasTurnServer?: boolean;
+    }
+  | { readonly kind: "webrtc_signaling"; readonly policy: RTCIceTransportPolicy }
+  | {
+      readonly kind: "webrtc_ice_connecting";
+      readonly policy: RTCIceTransportPolicy;
+      readonly icePath: WebRtcIcePath;
+    }
+  | {
+      readonly kind: "transport_open";
+      readonly transport: ClientTransportKind;
+      readonly icePath: WebRtcIcePath;
+    }
+  | {
+      readonly kind: "webrtc_ice_path_updated";
+      readonly icePath: WebRtcIcePath;
+    };
+
 export interface WsClientHandlers {
   readonly onOpen?: () => void;
   readonly onBinaryMessage: (data: Uint8Array) => void;
   readonly onClose?: (info: WsCloseEventInfo) => void;
   readonly onError?: () => void;
+  readonly onPhaseChange?: (phase: TransportAttemptPhase) => void;
 }
 
 export interface WsTransportPort {
@@ -96,7 +128,26 @@ export interface WsTransportPort {
   sendBinary(data: Uint8Array): boolean;
   disconnect(code?: WsCloseCode, reason?: string): void;
   getStatus(): WsConnectionStatus;
+  getTransportKind?(): ClientTransportKind;
+  getWebRtcIcePath?(): Promise<WebRtcIcePath>;
 }
+
+export type WebRtcChannelState = "connecting" | "open" | "closing" | "closed";
+
+export interface WebRtcClientChannelLike {
+  readonly readyState: WebRtcChannelState;
+  readonly bufferedAmount: number;
+  send(data: Uint8Array): void;
+  close(): void;
+  getIcePath?(): Promise<WebRtcIcePath>;
+  onopen: (() => void) | null;
+  onmessage: ((data: Uint8Array) => void) | null;
+  onclose: (() => void) | null;
+  onerror: ((error: unknown) => void) | null;
+  onphasechange?: ((phase: TransportAttemptPhase) => void) | null;
+}
+
+export type WebRtcClientChannelFactory = (url: string) => WebRtcClientChannelLike;
 
 export type RestApiResult<T> =
   | { readonly ok: true; readonly status: number; readonly data: T }
@@ -119,6 +170,7 @@ export interface PinVerifyApiResponse {
 export interface RestApiClientPort {
   setToken(token: string | null): void;
   getStatus(): Promise<RestApiResult<SystemStatusResponse>>;
+  getOnlineHelp?(): Promise<RestApiResult<OnlineHelpInfoResponse>>;
   getHealth(): Promise<RestApiResult<HealthResponse>>;
   completeSetup(input: SetupRequestInput): Promise<RestApiResult<PublicAppSettings>>;
   verifyPin(pin: string): Promise<RestApiResult<PinVerifyApiResponse>>;
@@ -134,6 +186,10 @@ export interface RestApiClientPort {
   getMetricsHistory(limit?: number): Promise<RestApiResult<readonly ClientMetricsSample[]>>;
   listTelemetrySessions(): Promise<RestApiResult<readonly TelemetrySessionSummary[]>>;
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>>;
+  getTelemetryReportingStatus?(): Promise<RestApiResult<TelemetryReportingStatus>>;
+  setTelemetryReportingEnabled?(enabled: boolean): Promise<RestApiResult<TelemetryReportingStatus>>;
+  getTelemetryReportingPreview?(): Promise<RestApiResult<TelemetryReportPayload>>;
+  resetTelemetryReportingId?(): Promise<RestApiResult<TelemetryReportingStatus>>;
   resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>>;
   factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>>;
   getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;

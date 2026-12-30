@@ -4,7 +4,7 @@ import { TouchInputProcessor, ViewportResizeReporter } from "./input/index.js";
 import { type CanvasElementLike, PlaybackController } from "./media/index.js";
 import { ClientMetricsCollector, ClientTelemetryReporter } from "./observability/index.js";
 import { AppStore, BrowserTabSessionStorage } from "./state/index.js";
-import { FetchRestApiClient, ReconnectingWsClient } from "./transport/index.js";
+import { FetchRestApiClient, SelectableClientTransport } from "./transport/index.js";
 import {
   AppModalsView,
   HudBarView,
@@ -30,7 +30,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
   const modalRoot = root.querySelector("#modal-root") as HTMLElement | null;
 
   const rest = new FetchRestApiClient();
-  const transport = new ReconnectingWsClient();
+  const transport = new SelectableClientTransport();
   const sessionStorage = new BrowserTabSessionStorage();
   const metrics = new ClientMetricsCollector({ transport });
   const telemetry = new ClientTelemetryReporter({ transport });
@@ -175,6 +175,15 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
     prevState = nextState;
 
     if (
+      prev.systemStatus !== nextState.systemStatus &&
+      nextState.systemStatus?.transportMode !== undefined
+    ) {
+      transport.setServerTransportMode(nextState.systemStatus.transportMode, {
+        requestViaRelay: nextState.systemStatus.requestViaRelay === true,
+      });
+    }
+
+    if (
       prev.route !== nextState.route ||
       prev.wsStatus !== nextState.wsStatus ||
       prev.role !== nextState.role ||
@@ -189,6 +198,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.route !== nextState.route ||
       prev.powerState !== nextState.powerState ||
       prev.wsStatus !== nextState.wsStatus ||
+      prev.connectionPhase !== nextState.connectionPhase ||
       prev.role !== nextState.role ||
       prev.health !== nextState.health ||
       prev.audioUnlockNeeded !== nextState.audioUnlockNeeded ||
@@ -217,6 +227,7 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
 
     if (
       prev.route !== nextState.route ||
+      prev.connectionPhase !== nextState.connectionPhase ||
       prev.systemStatus !== nextState.systemStatus ||
       prev.remainingPinAttempts !== nextState.remainingPinAttempts ||
       prev.errorBanner !== nextState.errorBanner ||
@@ -243,6 +254,8 @@ export function bootstrapClientApp(root: HTMLElement): ClientAppHandle {
       prev.settings !== nextState.settings ||
       prev.health !== nextState.health ||
       prev.metricsSummary !== nextState.metricsSummary ||
+      prev.transportKind !== nextState.transportKind ||
+      prev.webrtcIcePath !== nextState.webrtcIcePath ||
       prev.errorBanner !== nextState.errorBanner
     ) {
       settingsView.render(nextState);

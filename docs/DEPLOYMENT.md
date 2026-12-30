@@ -17,7 +17,7 @@ CPU アーキテクチャ・OS・GPU 別の対応表は **[README.md の動作�
 
 Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つのプロファイル（`vaapi` / `nvidia` / `cpu`）を備え、全環境で `ENCODER_MODE=auto` を既定とします：
 - **`vaapi`**（Linux Intel / AMD）: `/dev/dri` をマウントして VAAPI（`iHD` / `i965` / `radeonsi`）を自動選択
-- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格（NVIDIA 環境の事前準備と疎通確認は [docs/QUICKSTART.md](QUICKSTART.md#step-1-docker-gpu-環境を確認する) を参照）
+- **`nvidia`**（Linux + NVIDIA Container Toolkit / Windows Docker Desktop WSL2）: `h264_nvenc` を優先試行し、失敗時は `libx264` へ自動降格（NVIDIA 環境の事前準備と疎通確認は [README.md](../README.md#nvidia-gpu-を使用する場合の事前準備) を参照）
 - **`cpu`**（Windows 非 NVIDIA / GPU なし VPS）: デバイス指定なしで `libx264` ソフトウェアエンコードを使用
 
 ---
@@ -47,6 +47,8 @@ Tesroid は単一の [`docker-compose.yml`](../docker-compose.yml) に 3 つの�
    - `TRUST_PROXY`: 認証 IP レート制限用の実クライアント IP 解決モード（`false` [既定] / `loopback` / `true`。詳細は [docs/NETWORK.md](NETWORK.md)）
    - `ALLOW_FILE_URL`: マウントしたローカルメディア等の `file://` URL 許可（`true` / `false`、既定 `false`）
    - `BUFFER_HOLD_EXPIRE_MINUTES`: Buffer-Hold 有効期限（分・既定 `10`）
+   - `TRANSPORT_MODE`: トランスポート方式（`ws` [既定・100% セルフホスト] / `webrtc` / `both`）
+   - `WEBRTC_SIGNALING_URL` / `WEBRTC_RELAY_TOKEN` / `WEBRTC_ICE_SERVERS` / `WEBRTC_TURN_API_URL` / `WEBRTC_TURN_API_TOKEN` / `WEBRTC_TURN_TTL_SECONDS`: ポート開放不要の BYO 外部リレー + WebRTC / 時限 TURN 設定（詳細は [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)）
 3. **ローカルイメージのビルドと起動**:
    ```bash
    # Chrome 同梱イメージをローカルビルド（パブリックレジストリへの再配布は禁止）
@@ -114,6 +116,14 @@ services:
       # TUNNEL_TOKEN: "" # 非推奨・検証用（Cloudflare CDN 規約制限あり。docs/NETWORK.md 参照）
       # TESROID_LOG_DIR: "" # 例: "/data/logs"（UTC 日次 JSONL・14 日保持）
       # TRUST_PROXY: "false" # Caddy/Nginx 配下では loopback または true（docs/NETWORK.md 参照）
+      # --- ポート開放ゼロ・Cloudflare Workers + WebRTC + TURN（方式 3 / 4。テスラ車載利用時は TURN + デバイス認証 ON が必須）--- # docs/CLOUDFLARE_WEBRTC_GUIDE.md 参照
+      # TRANSPORT_MODE: "webrtc"
+      # WEBRTC_SIGNALING_URL: "wss://<your-worker>.<your-subdomain>.workers.dev/_relay/connect"
+      # WEBRTC_RELAY_TOKEN: "<生成した 64 文字トークン>"
+      # WEBRTC_ICE_SERVERS: '[{"urls":"stun:stun.l.google.com:19302"}]'
+      # WEBRTC_TURN_API_URL: "https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers"
+      # WEBRTC_TURN_API_TOKEN: "<TURN API Token>"
+      # WEBRTC_TURN_TTL_SECONDS: "3600"
       ALLOW_FILE_URL: "false"
       TINI_KILL_PROCESS_GROUP: "1"
 
@@ -123,6 +133,7 @@ volumes:
 
 > [!TIP]
 > - Intel / AMD GPU 内蔵の x86_64 NAS では、`/dev/dri` を渡すだけで `ENCODER_MODE=auto` により VAAPI が自動選択されます。
+> - **NAS でポート開放なし・自宅 IP 非公開（Cloudflare Workers + WebRTC + TURN）を使う場合**: 手元の PC で TURN Key を作成し、`deploy/relay-worker/setup.mjs` で Worker をデプロイして生成した 7 変数を上記へ転記します（テスラ車載ブラウザは固定 Wi-Fi を含め P2P 不可のため **TURN 設定とデバイス認証 ON が必須**）。GUI の Key/Value 欄へ `WEBRTC_ICE_SERVERS` を貼るときは外側のクォートを付けず JSON そのまま（`[{"urls":"..."}]`）入力してください（YAML 直書き時はシングルクォートで囲む）。なお、PC / スマホ等の P2P 成立率を改善したい場合は `network_mode: host`（`ports:` は外す）も有効です。詳しくは **[docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md)** を参照してください。
 > - 自前のリバースプロキシ（Caddy / Nginx）と同じ NAS 上で動かして TeslaMate 等の既存コンテナとネットワーク分離したい場合は、[docs/NETWORK.md のセキュリティ分離構成](NETWORK.md#セキュリティ分離構成の例ddns--専用-caddy--専用-docker-ネットワーク) も参照してください。
 
 ### 3-2. TrueNAS SCALE Custom App（ローカルビルド）でのデプロイ
@@ -252,9 +263,10 @@ curl -s http://127.0.0.1:9001/api/status
 
 テスラ車載ブラウザは **公的 CA による有効な HTTPS (SSL/TLS)** が必須要件です。HTTP や自己署名証明書では動作しません。
 
-ネットワーク構成パターン別の詳細設定手順については、**[docs/NETWORK.md](NETWORK.md)** をご確認ください：
-- **パターン A (第 1 推奨)**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#パターン-a-自宅サーバー--リバースプロキシ-caddy--nginx)
-- **パターン B (第 2 推奨・CGNAT 対策)**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#パターン-b-クラウド-vm--vps)
+4 つのネットワーク方式（＋ VPS 応用）別の詳細設定手順については、環境に合わせて以下をご確認ください（一覧比較は [オンラインヘルプ Wiki](https://ranasgenoa.github.io/Tesroid/latest/network/)）：
+- **方式 3 / 4（ポート開放不要・自宅 IP 非公開・VPS 不要・クイックスタート推奨）**: **[Cloudflare Workers + WebRTC 完全導入ガイド](CLOUDFLARE_WEBRTC_GUIDE.md)**（概要・規約整理は [docs/NETWORK.md](NETWORK.md#方式-3--4オプトイン--byo-外向き外部リレー--webrtc-datachannel--turn)）
+- **方式 1 / 2（100% セルフホスト・自宅ポート開放）**: [自宅サーバー + リバースプロキシ（Caddy / Nginx）](NETWORK.md#方式-1--2-自宅サーバー--リバースプロキシ-caddy--nginx)
+- **応用（CGNAT 対策・定額 TCP 443 確実接続）**: [クラウド VM / VPS（VPS 中継 / 直接ホスト）](NETWORK.md#応用-クラウド-vm--vps)
 
 > [!WARNING]
 > Cloudflare Tunnel（Public Hostname）および Quick Tunnels（`*.trycloudflare.com`）は Cloudflare CDN 利用規約上の動画配信制限対象となるため非推奨です（詳細は [docs/NETWORK.md](NETWORK.md#非推奨規約上の注意-cloudflare-tunnel--quick-tunnels)）。
@@ -280,7 +292,7 @@ docker compose restart
 
 ### 1-2. デバイス認証の運用前提・管理用スマホ紛失時の緊急復旧
 デバイス認証（既定 OFF）を有効化して運用する際は、次の前提にご注意ください。
-- **固定ドメインの HTTPS URL が必須**です（URL が動的に変わる環境では Cookie が引き継がれません）。
+- **固定ドメインの HTTPS URL（`*.workers.dev` や独自ドメイン等）が必須**です（再起動のたびに URL が変わる一時トンネル等では Cookie が引き継がれません）。
 - 端末識別は **Cookie** ベースのため、別ブラウザ・シークレットモード・Cookie 削除・機種変更では未承認扱いとなります。
 - 管理用スマホで登録した `/pair/admin/` は**標準ブラウザのブックマークへ必ず保存**してください（「ホーム画面に追加」によるアプリ化は OS 仕様で Cookie 領域が分離され未登録扱いになるため非対応です）。
 
@@ -300,8 +312,10 @@ docker compose restart
 ### 2. ブラウザプロファイルの永続化と初期化
 コンテナ内の `/data/chrome-profile` が永続化されているため、ログイン状態や Cookie は再起動後も保持されます。設定とあわせて完全初期化したい場合は設定モーダル「一般・配信」タブの「保存データを完全リセット」を利用するか、プロファイルのみ初期化したい場合はコンテナ停止中に `/data/chrome-profile` を削除してください。
 
-### 3. VAAPI / エンコーダバックエンドの動作診断
-現在アクティブなエンコーダバックエンド（`vaapi` / `nvenc` か `software` (`libx264`) か）と自動フォールバック履歴は `/api/health` で確認できます：
+### 3. 品質統計タブ・VAAPI / エンコーダバックエンドの動作診断
+通常運用中の状態確認は、ブラウザから **HUD 右端の歯車アイコン ➔「品質統計」タブ** を開くのが最も手軽です。接続状況（`WebSocket直結` / `WebRTC直結 (P2P)` / `WebRTC直結 (TURN)` / `WebRTCリレー (P2P)` / `WebRTCリレー (TURN)`）・稼働中エンコーダ（種別・ドライバ/プリセット・解像度）・サーバー CPU 使用率をリアルタイムで確認できます（WebRTC の P2P / TURN 切り分けや `?ice=relay` 検証は [docs/CLOUDFLARE_WEBRTC_GUIDE.md](CLOUDFLARE_WEBRTC_GUIDE.md#step-6-接続確認品質統計タブicerelay-テストトラブルシューティング) を参照）。
+
+CLI から現在アクティブなエンコーダバックエンド（`vaapi` / `nvenc` か `software` (`libx264`) か）と自動フォールバック履歴を確認する場合は `/api/health` を使用します：
 ```bash
 curl -s http://127.0.0.1:9001/api/health
 # encoder.backend / encoder.mode / encoder.x264Preset / encoder.vaapiDriver

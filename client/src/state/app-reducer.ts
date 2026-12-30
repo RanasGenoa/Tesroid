@@ -1,5 +1,6 @@
 import { isStrictYouTubeUrl } from "@tesroid/shared";
 import type { AppAction, AppState } from "./app-state-types.js";
+import { isSameConnectionPhase } from "./connection-phase.js";
 
 export function reduceAppState(state: AppState, action: AppAction): AppState {
   switch (action.type) {
@@ -9,6 +10,18 @@ export function reduceAppState(state: AppState, action: AppAction): AppState {
       return { ...state, systemStatus: action.status };
     case "SET_WS_STATUS":
       return state.wsStatus === action.wsStatus ? state : { ...state, wsStatus: action.wsStatus };
+    case "SET_CONNECTION_PHASE":
+      return isSameConnectionPhase(state.connectionPhase, action.phase)
+        ? state
+        : { ...state, connectionPhase: action.phase };
+    case "SET_TRANSPORT_KIND":
+      return state.transportKind === action.transportKind
+        ? state
+        : { ...state, transportKind: action.transportKind };
+    case "SET_WEBRTC_ICE_PATH":
+      return state.webrtcIcePath === action.icePath
+        ? state
+        : { ...state, webrtcIcePath: action.icePath };
     case "SET_POWER_STATE":
       return state.powerState === action.powerState
         ? state

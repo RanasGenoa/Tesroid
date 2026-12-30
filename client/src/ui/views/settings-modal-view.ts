@@ -214,6 +214,23 @@ export class SettingsModalView {
       tabBar.appendChild(btn);
     }
 
+    const helpBtn = el(
+      doc,
+      "button",
+      {
+        className: "btn modal-close-btn",
+        attrs: {
+          type: "button",
+          "aria-label": "オンラインヘルプ",
+          "data-action": "open-online-help",
+        },
+      },
+      [svgSpan(doc, ICONS.help)],
+    );
+    helpBtn.addEventListener("click", () => {
+      this.store.openModal({ kind: "onboarding_guide" });
+    });
+
     card.appendChild(
       el(doc, "header", { className: "settings-header" }, [
         el(doc, "span", { className: "settings-header__brand" }, [
@@ -221,7 +238,7 @@ export class SettingsModalView {
           el(doc, "span", { text: "設定" }),
         ]),
         tabBar,
-        closeBtn,
+        el(doc, "div", { className: "settings-header__actions" }, [helpBtn, closeBtn]),
       ]),
     );
 
@@ -304,7 +321,12 @@ export class SettingsModalView {
           : `${enc.backend}:${enc.captureResolution.width}x${enc.captureResolution.height}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
       return `${base}|${JSON.stringify(state.settings?.stream ?? null)}|${healthSig}`;
     }
-    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${JSON.stringify(state.metricsSummary)}`;
+    const enc = state.health?.encoder;
+    const encSig =
+      enc === undefined
+        ? "null"
+        : `${enc.running ? "1" : "0"}:${enc.backend}:${enc.vaapiDriver ?? ""}:${enc.x264Preset ?? ""}:${enc.encodeResolution.width}x${enc.encodeResolution.height}`;
+    return `${base}|${state.settings === null ? "0" : "1"}|${state.settings?.stream.telemetryEnabled ? "1" : "0"}|${state.transportKind}|${state.webrtcIcePath}|${encSig}|${JSON.stringify(state.metricsSummary)}`;
   }
 
   private async handleSaveGeneralPatch(

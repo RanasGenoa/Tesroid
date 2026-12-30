@@ -1,3 +1,4 @@
+import type { TransportMode } from "../transport/webrtc-signaling-limits.js";
 import type { PowerState } from "./power.js";
 
 export const SESSION_ROLES = [
@@ -44,6 +45,8 @@ export const FACTORY_RESET_DATA_ENTRIES = [
   "lockout.json",
   "device-auth.json",
   "telemetry",
+  "telemetry-reporting.json",
+  "telemetry-identity.json",
 ] as const;
 
 export interface SystemStatusResponse {
@@ -58,6 +61,10 @@ export interface SystemStatusResponse {
   readonly legacyDataDetected?: boolean;
   readonly legacyPinRequired?: boolean;
   readonly devicePinlessEligible?: boolean;
+  readonly transportMode?: TransportMode;
+  readonly requestViaRelay?: boolean;
+  readonly webrtcTurnConfigured?: boolean;
+  readonly appVersion?: string;
 }
 
 export interface SystemResetResponse {

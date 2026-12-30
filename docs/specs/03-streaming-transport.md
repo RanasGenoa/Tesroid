@@ -1,10 +1,10 @@
-# 仕様書 03: ストリーミング転送・WS プロトコル・輻輳／バッファ制御
+# 仕様書 03: ストリーミング転送・WS / WebRTC プロトコル・輻輳／バッファ制御
 
 > 関連: Issue #104
 
 ## 1. 概要と目的
 
-単一の WebSocket（WSS）接続上で映像・音声・タッチ入力・制御・計測データを低遅延で多重転送し、トンネルや地下駐車場などの一時通信断（サーバー側保持最大 10 秒、ローカル保持最大 30 秒と合わせ合計最大 40 秒）および狭帯域モバイル LTE 回線の輻輳環境下でも、明示的なストリーム世代 ID（`streamEpoch`）を中核とした一貫した状態管理により、破綻や恒久的な音ズレを起こさない安定した追っかけ視聴と自動復旧を実現する。
+単一の多重化接続（既定の WebSocket [WSS] またはオプトインの WebRTC DataChannel）上で映像・音声・タッチ入力・制御・計測データを低遅延で多重転送し、トンネルや地下駐車場などの一時通信断（サーバー側保持最大 10 秒、ローカル保持最大 30 秒と合わせ合計最大 40 秒）および狭帯域モバイル LTE 回線の輻輳環境下でも、明示的なストリーム世代 ID（`streamEpoch`）を中核とした一貫した状態管理により、破綻や恒久的な音ズレを起こさない安定した追っかけ視聴と自動復旧を実現する。
 
 ---
 
@@ -118,11 +118,42 @@
 - **RTT 鮮度**: クライアントの瞬間 RTT（EWMA `0.7 * prev + 0.3 * raw`、最小値履歴窓 8）は LIVE かつ**映像キュー滞留ゼロ**時のサンプルのみで更新し（音声スケジュールのクッション滞留はサンプリングを阻害しない。音声滞留は Hold・輻輳判定側で扱う）、有効計測から **5 秒超過** した場合は鮮度切れとして破棄（`0` / `接続中`）する。
 - **統一フィードバック**: クライアントは `250 ms` ごと（またはフレーム進行・滞留変化 `>= 250 ms` 時）に映像・音声双方の滞留量を報告し、サーバーは `max(PTS 差分, 映像滞留, 音声滞留)` を用いてフロー制御する。
 
+### 2.7 選択式トランスポート（WebSocket 既定・WebRTC DataChannel オプトイン / Plan 010）
+- **トランスポートモード（`TRANSPORT_MODE`）**: 既定は `ws`（外部サービス依存ゼロの完全セルフホスト）。オプトイン構成として `webrtc` / `both` を定義し、コアドメイン（`server/src/domains/*`・`client/src/media`・`client/src/ui`）には WebRTC 固有分岐を持ち込まず、`SessionTransportPort` / `WsTransportPort` アダプタ境界のみで差し替える（[docs/domain/transport.md](../domain/transport.md)）。
+- **DataChannel 16 KiB チャンクフレーミング（`shared/src/transport/dc-framing.ts`）**:
+  - 既存の多重化バイナリフレームを **8 バイトヘッダ**（`magic: u8 = 0xDC`, `flags: u8` [`0x01=DATA`, `0x02=CLOSE`], `messageId: u16BE`, `chunkIndex: u16BE`, `totalChunks: u16BE`）＋最大 **16 KiB（`16,384` bytes）** のペイロードチャンクへ分割・再構成する。
+  - 受信再構成（`DataChannelReassembler`）は不正マジック・未知フラグ・`totalChunks === 0`・`chunkIndex >= totalChunks`・同一 `messageId` での `totalChunks` 不一致・合計サイズ **`8 MiB`** 超過をすべて安全に拒否（`{ kind: "invalid" }`）し、未完了メッセージ同時滞留上限を **`8` 件**（超過時は最古エントリを破棄）として DoS を防ぐ。
+- **クローズコード封筒**:
+  - DataChannel の標準 `close()` は WebSocket アプリ層クローズコードを保持できないため、切断前に `flags = 0x02` の専用フレーム（`[code: u16BE, reasonUtf8...]`）を送信し、`1000` / `1008` / `4009` / `4401` 等の切断セマンティクスを無欠落で伝搬する。
+- **シグナリング状態機械（`shared/src/transport/webrtc-signaling-fsm.ts`）**:
+  - 接続確立・再接続・終端閉鎖の状態を排他的判別ユニオン `SignalingState`（`IDLE | OFFERING | ANSWERING | CONNECTED | RECONNECTING | CLOSED`）で保持し、すべての遷移を `assertNever` 網羅性チェック付きの単一純粋遷移関数 `transitionSignalingState(state, event)` に集約する。`CLOSED` は吸収終端状態とし、いかなる後続イベントでも状態・副作用を発生させない。
+- **同一オリジン シグナリング API（`POST /api/webrtc/signal` / Phase 2）**:
+  - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。
+  - **Vanilla ICE（1 往復完結）**: クライアントは `ordered: true`・ラベル `"tesroid"` の DataChannel を作成し、ICE gathering 完了（上限 `3,000 ms` タイムアウト）後の Offer SDP を `{ type: "offer", sdp: string }` として `credentials: "same-origin"` 付きで送信する。サーバーは `WebRtcPeerPort`（Pure TypeScript `werift` を単一アダプタへ隔離）で受理し、ICE gathering 完了後の Answer SDP を `{ type: "answer", sdp: string }`（`Cache-Control: no-store`）で返却する。
+  - **セキュリティ同等性**: `AuthRateLimiter`（`surface: "webrtc_signal"`、60 秒 20 回上限・`429`）と `deviceGate`（未承認 `401`・Answer SDP 非返却）を `preHandler` へ必須適用し、リクエスト Cookie から `deviceId`・`trustToken` を抽出して `WebRtcDataChannelAdapter` へ引き継ぐ（[01-auth-security.md](01-auth-security.md) AC-33 / AC-34）。
+  - **DoS・リソースリーク防御**: Offer SDP は最大 **`64 KiB`（`65,536` bytes）** かつ必須形式に限定（超過・不正は HTTP `400`）、同時アクティブ PeerConnection 上限は **`8`**（超過は HTTP `503`）、Offer 受理から **`15,000 ms`** 以内に DataChannel が開通しない場合は自動クローズし、サーバー終了時（`onClose` / `dispose`）に残存 PeerConnection をすべて解放する。
+- **クライアント ICE 設定配布 API（`GET /api/webrtc/ice-config`）**:
+  - `TRANSPORT_MODE=webrtc | both` のときのみ Fastify へ登録し、`ws`（既定）時は未登録（HTTP `404`）とする。応答は `Cache-Control: no-store`・`{ iceServers: readonly WebRtcIceServerConfig[] }`（未設定時は `[]`）。
+  - `POST /api/webrtc/signal` と同じ `AuthRateLimiter`（`surface: "webrtc_signal"`）および `deviceGate`（未承認 `401`・非露出）を `preHandler` へ必須適用する（認証前公開の `GET /api/status` へは引き続き一切露出しない）。
+  - **TURN 資格情報の fail-safe 保護**: `username` または `credential` を含むエントリは `deviceGate` 有効かつ承認済み端末（有効な端末 Cookie 検証済み）のときのみ返却し、`deviceGate` 無効時は資格情報を持たないエントリ（公開 STUN 等）のみを返却する。
+  - **時限 TURN クレデンシャル自動発行（BYO 汎用 API）**: `TRANSPORT_MODE=webrtc | both` かつ `WEBRTC_TURN_API_URL`（`https://`）・`WEBRTC_TURN_API_TOKEN` の双方が有効な場合、承認済み端末の `GET /api/webrtc/ice-config` および `POST /api/webrtc/signal` 処理時のみオンデマンドで `POST`（`Authorization: Bearer`、ボディ `{ ttl }`、タイムアウト `5,000 ms`）を呼び出し、単一オブジェクトまたは配列形式の `iceServers` を静的設定へ結合して返却・適用する。常駐タイマーは持たず TTL の半分（上限は満了 `60 秒` 前、下限 `10 秒`）までメモリキャッシュと single-flight 抑止を行い、`deviceGate` 無効時・未承認時および API 障害時は外部呼び出し抑止または静的設定のみへ安全フォールバックする。
+  - クライアントは `iceServers` 明示未指定時、`RTCPeerConnection` 生成前に `GET /api/webrtc/ice-config`（`credentials: "same-origin"`）を 1 回取得して `RTCConfiguration.iceServers` へ適用する（取得失敗・不正応答時は空配列へ安全フォールバックする）。また `iceTransportPolicy` は既定 `"all"` とし、URL クエリ `?ice=relay` 指定時のみ `"relay"`（P2P 禁止・TURN 検証用、`localStorage` 不使用）へ切り替える。
+- **リレー経由の管理招待 QR 公開オリジン整合**:
+  - `POST /api/auth/admin-invite` が内部リレーマーカーで検証された BYO 外部リレー経由リクエストである場合、リレーが除去する `Host` / `X-Forwarded-Host` へ依存せず `WEBRTC_SIGNALING_URL` のホストから導出した公開オリジン（`wss:` → `https:` / `ws:` → `http:`）を用いて `inviteUrl` および QR コードを生成する。
+- **クライアント接続切替（`GET /api/status` + リレー判定・クエリ選択）**:
+  - `GET /api/status` は稼働中の `transportMode`（`"ws" | "webrtc" | "both"`）および `requestViaRelay` を返却する（認証情報を含む `WEBRTC_ICE_SERVERS` は認証前公開の `/api/status` へ露出しない）。
+  - クライアントは `WsTransportPort` の切替ラッパーで接続方式を選択し（`localStorage` 不使用）、`ws` 時は常に WebSocket、`webrtc` 時は常に WebRTC、`both` 時は外部リレー経由（`requestViaRelay === true`）または URL クエリ `?transport=webrtc` 指定時に WebRTC を選択し、それ以外の直接アクセスでは WebSocket を選択する。クライアント側 `RTCPeerConnection` の `iceTransportPolicy` は既定 `"all"`（P2P 優先・必要時 TURN フォールバック）とする。
+- **外向き外部リレー RPC 転送（BYO シグナリング・ポート開放不要 / Phase 3）**:
+  - `TRANSPORT_MODE=webrtc | both` かつ `WEBRTC_SIGNALING_URL` と `WEBRTC_RELAY_TOKEN` の双方が有効設定されている場合のみ、自宅サーバーはリレーエンドポイントへ **外向き WebSocket**（認証ヘッダー `Authorization: Bearer <WEBRTC_RELAY_TOKEN>`、URL クエリには付与しない）を接続する。どちらか一方でも欠落している場合は fail-closed（接続を開始しない）。
+  - リレーから受信した軽量 HTTP RPC 封筒（`shared/src/transport/relay-rpc.ts`：`{ type: "http_request", id, method, url, headers, bodyBase64?, clientIp? }`）を Fastify の **`app.inject()`** へそのまま注入し、応答封筒（`{ type: "http_response", id, statusCode, headers, bodyBase64 }`）を外向き WebSocket 経由で返却する。認証・設定・ペアリング・`deviceGate`・`POST /api/webrtc/signal` のロジックを一切二重実装しない。
+  - **安全上限とヘッダー整合**: リクエストボディ上限は **`256 KiB`（`262,144` bytes）**（超過時は `app.inject()` を呼ばず HTTP **`413`** 応答封筒を即時返却）、同時実行 RPC 上限は **`16`**（超過時は HTTP **`503`**）、1 リクエストタイムアウトは **`15,000 ms`**（超過時は HTTP **`504`**）とする。`Set-Cookie` を含む複数値ヘッダー配列を無欠落で透過し、承認済み端末へ Answer SDP を返却した後の映像・音声メディアは P2P WebRTC DataChannel のみを通り、外部リレーを経由しない。
+  - **再接続状態機械と終了時解放**: 外向きリレー接続のライフサイクルは単一純粋遷移関数 `transitionRelayConnectionState(state, event)`（排他的状態 `IDLE | CONNECTING | CONNECTED | BACKOFF | CLOSED`、`assertNever` 網羅）に集約し、指数バックオフ（初期 `1,000 ms`・最大 `30,000 ms`）で自動再接続する。サーバー終了時（Fastify `onClose` / `dispose`）は `CLOSED` へ遷移し、保留中タイマーと外向き WebSocket を確実に解放する。
+
 ---
 
 ## 3. 非機能要件・制約条件
 
-- **単一接続原則**: 動画・音声・操作・テレメトリを単一の WSS 接続上で多重化すること。
+- **単一接続原則**: 動画・音声・操作・テレメトリを単一の接続（WSS または WebRTC DataChannel）上で多重化すること。
 - **無欠落耐性**: 60fps 映像 + 50pps 音声環境での一時通信断（サーバー側保持最大 10 秒・ローカル保持最大 30 秒と合わせ合計最大 40 秒、最大 6,600 フレーム / 48 MiB）からの復帰時に GOP 途中破棄を起こさず、10 秒超の未送出滞留時は `BUFFER_HOLD` で生成停止して待機すること。
 - **ビット完全対称性**: メディアパケットヘッダ（Channel・Flags・`streamEpoch`・PTS）のバイナリレイアウトをクライアント・サーバー間で完全一致させること。
 - **ホットパス低負荷・ゼロコピー規律**: `decodeMediaFrame` は受信バッファから `subarray` によるゼロコピービューを返し、毎フレームの不要なペイロード複製を行わないこと。またサーバー側の `MediaRingBuffer`（最新/最古 PTS 取得・未消費バイト集計・先頭退避）および `CatchupPacer`（先頭送出デキュー）は、毎パケット O(N) の全件走査や `shift()` / `splice(0, n)` による O(N) 配列シフトを避け、先頭インデックス管理と増分キャッシュで低負荷かつ簡潔に実装すること。
@@ -266,6 +297,58 @@
   - **Given** 起動時にビューポートへ `ViewportResizeReporter` が接続済みで、未認証中の初回 `ResizeObserver` 発火が権限不在により破棄された状態のクライアント
   - **When** （a）`AUTH_OK` で `PRIMARY` として初回ログインまたは再接続する、（b）`SESSION_ROLE_CHANGED` で `SECONDARY_STREAMING` から `ACTING_PRIMARY` へ昇格する、（c）`SECONDARY_STREAMING` / `SECONDARY_STANDBY` として認証・状態更新される
   - **Then** （a）（b）では後続のウィンドウリサイズを待たずデバウンスなしで現在ビューポート寸法の `RESIZE` フレーム（`0x11`）が即時送信され、（c）では `RESIZE` フレームは一切送信されない。
+- **AC-32 (DataChannel 16 KiB チャンク分割・再構成と過大・破損入力の安全拒否)**:
+  - **Given** `encodeDataChannelFrames` および `DataChannelReassembler`（上限 `8 MiB`・同時未完了上限 `8` 件）
+  - **When** 16 KiB 超のバイナリフレームを分割・再構成（順不同到着含む）する／不正マジック・未知フラグ・範囲外 `chunkIndex`・矛盾 `totalChunks`・`8 MiB` 超過・9 件目の同時未完了メッセージを投入する
+  - **Then** 正常フレームはビット完全一致で復元され、破損・矛盾・過大入力は `{ kind: "invalid" }`（またはエンコード時 `RangeError`）として安全に拒否され、同時滞留超過時は最古の未完了エントリが退避される。
+- **AC-33 (DataChannel クローズコード封筒による `1000` / `1008` / `4009` / `4401` の厳密伝搬)**:
+  - **Given** `encodeTransportCloseFrame`・`decodeTransportCloseFrame` および `DataChannelReassembler`
+  - **When** 各クローズコード（`1000` / `1008` / `4009` / `4401`）と UTF-8 理由文字列をエンコードして再構成器へ投入する
+  - **Then** `{ kind: "close", code, reason }` としてコードと理由文字列が完全一致で復元される。
+- **AC-34 (WebRTC シグナリング状態機械の単一遷移関数と終端 `CLOSED` 吸収)**:
+  - **Given** `createInitialSignalingState` および `transitionSignalingState(state, event)`
+  - **When** オファー・アンサー・開通・切断・再試行・終了要求イベントを順に投入し、`CLOSED` 状態へ到達後に任意イベントを投入する
+  - **Then** 規定の排他的状態と宣言的副作用（`CREATE_OFFER` / `SCHEDULE_RECONNECT` / `NOTIFY_OPEN` 等）が返り、`CLOSED` 到達後は常に `CLOSED` のまま副作用ゼロで吸収される。
+- **AC-35 (DataChannel アダプタ経由の既存配信・セッション奪取・輻輳バックプレッシャー等価性)**:
+  - **Given** 16 KiB チャンク上限のインメモリ DataChannel ペアで `WebRtcClientTransport` と `WebRtcDataChannelAdapter` を介し、既存の `AppContainer`（`ServerCoordinator` / `SessionService` / `StreamingService`）へ接続した構成
+  - **When** プライマリ PIN 認証・256 KiB 映像フレーム往復・別プライマリ奪取（`4009`）・ロックアウト相当クローズ（`1008`）・高 `bufferedAmount` 観測を実行する
+  - **Then** コアドメイン無変更のまま全フレームがビット完全一致で往復し、`4009` / `1008` クローズコードがクライアントへ無欠落伝搬し、送信残量が `getBufferedAmount()` に正しく反映される。
+- **AC-36 (`POST /api/webrtc/signal` のモード制御と実 PeerConnection による Answer SDP・DataChannel 開通)**:
+  - **Given** `TRANSPORT_MODE=ws` および `TRANSPORT_MODE=webrtc` / `both` で起動した HTTP サーバー
+  - **When** `POST /api/webrtc/signal` へ有効な `{ type: "offer", sdp }` を送信する
+  - **Then** `ws` モードでは HTTP `404` が返り、`webrtc` / `both` モードでは `Cache-Control: no-store` 付き HTTP `200` で `{ type: "answer", sdp }` が返却され、対向 Peer と `ordered: true` の DataChannel が開通して既存多重化フレームを往復できる。
+- **AC-37 (WebRTC シグナリングの SDP 検証・同時 Peer 上限・タイムアウトおよび終了時解放)**:
+  - **Given** `TRANSPORT_MODE=both` で起動したサーバーと注入 `Clock`（上限: SDP `64 KiB`・同時 Peer `8`・開通タイムアウト `15,000 ms`）
+  - **When** 不正形式または `64 KiB` 超の Offer SDP を送信する／9 件目の同時接続を要求する／DataChannel 未開通のまま `15,000 ms` 経過させる／サーバーを終了する
+  - **Then** 不正・過大 SDP は HTTP `400`、9 件目は HTTP `503` で拒否され、タイムアウトおよびサーバー終了時に該当 PeerConnection が確実に `close()` されてカウントが解放される。
+- **AC-38 (`GET /api/status` と `requestViaRelay` / `?transport=webrtc` に基づくクライアントトランスポート自動切替)**:
+  - **Given** `GET /api/status` が `transportMode`（`"ws"` / `"webrtc"` / `"both"`）と `requestViaRelay` を返す環境と、単一の `WsTransportPort` 切替ラッパーを備えたクライアント
+  - **When** `transportMode` ごとに通常 URL・`?transport=webrtc` 付き URL・外部リレー経由（`requestViaRelay: true`）でブートストラップ・接続を実行する
+  - **Then** `ws` では常に WebSocket、`webrtc` では常に WebRTC、`both` では直接アクセス通常 URL で WebSocket・外部リレー経由（`requestViaRelay: true`）または `?transport=webrtc` 指定時に WebRTC が選択され、`localStorage` への読み書きおよび `media` / `ui` 層の変更を伴わない。
+- **AC-39 (外向き外部リレー正常 RPC 転送・Bearer 認証・`Set-Cookie` / Answer SDP 透過)**:
+  - **Given** `TRANSPORT_MODE=both` かつ有効な `WEBRTC_SIGNALING_URL`・`WEBRTC_RELAY_TOKEN` でインメモリ模擬リレーへ接続したサーバー
+  - **When** 模擬リレー経由で Cookie 発行を伴うエンドポイントおよび `POST /api/webrtc/signal` の RPC 封筒を転送する
+  - **Then** 外向き接続は `Authorization: Bearer <token>` ヘッダーで認証され、`app.inject()` 経由で `Set-Cookie` 複数値配列と Answer SDP が無欠落で返却される。
+- **AC-40 (外向き外部リレー RPC のボディ上限 `413`・同時実行上限 `503`・タイムアウト `504`)**:
+  - **Given** `TRANSPORT_MODE=both` で模擬リレーへ接続したサーバー（上限: ボディ `256 KiB`・同時 RPC `16`・タイムアウト `15,000 ms`、注入 `Clock` 付き）
+  - **When** `256 KiB` 超のリクエストボディ送信、17 件目の同時 RPC 投入、または `15,000 ms` 超の未完了リクエストを発生させる
+  - **Then** ボディ超過は `app.inject()` を呼ばず HTTP `413`、同時実行超過は HTTP `503`、タイムアウト超過は HTTP `504` の応答封筒がそれぞれ返却される。
+- **AC-41 (`transitionRelayConnectionState` の指数バックオフ再接続と終了時 `CLOSED` 解放)**:
+  - **Given** 模擬リレーへ接続中のサーバーと単一純粋遷移関数 `transitionRelayConnectionState`（注入 `Clock` 付き）
+  - **When** 外向きリレー接続が一時切断してバックオフ待機（初期 `1,000 ms`・最大 `30,000 ms`）を経た後、サーバー終了（`onClose`）を実行する
+  - **Then** 切断時は `BACKOFF` を経て指数バックオフ間隔で自動再接続し、終了時は終端 `CLOSED` へ遷移して保留タイマーと外向きソケットがすべて解放され、以降のイベントを副作用ゼロで吸収する。
+- **AC-42 (`GET /api/webrtc/ice-config` によるクライアント ICE 設定配布と TURN 資格情報の fail-safe 保護)**:
+  - **Given** `WEBRTC_ICE_SERVERS` に公開 STUN と資格情報付き TURN を設定したサーバー、および `iceServers` 未指定のクライアント
+  - **When** `TRANSPORT_MODE=ws`・`both`（`deviceGate` OFF / ON 未承認 / ON 承認済み）で `GET /api/webrtc/ice-config` を呼び出し、クライアントで WebRTC チャネルを開通させる
+  - **Then** `ws` 時は `404`、`deviceGate` ON 未承認は `401`（`code: "DEVICE_UNAPPROVED"`）で遮断しクライアントは再接続ループを行わず終端クローズ `4401 DEVICE_REVOKED` を通知して `/pair/` へ復帰、`deviceGate` OFF 時は STUN のみを返して TURN 資格情報を除外、`deviceGate` ON 承認済み時は STUN・TURN 双方を `cache-control: no-store` で返し、クライアントは取得値を `RTCPeerConnection` へ適用する（取得失敗時は空配列へフォールバック）。`POST /api/webrtc/signal` が `401 DEVICE_UNAPPROVED` を返した場合も同様に終端クローズ `4401 DEVICE_REVOKED` とする。
+- **AC-43 (時限 TURN クレデンシャルのオンデマンド自動発行・キャッシュ・フォールバックおよび `?ice=relay`)**:
+  - **Given** `WEBRTC_TURN_API_URL`（`https://`）・`WEBRTC_TURN_API_TOKEN` を設定したサーバー（`Clock`・`fetch` 注入）と、URL クエリ `?ice=relay` 有無のクライアント
+  - **When** `deviceGate` OFF / ON 承認済みで `GET /api/webrtc/ice-config` および `POST /api/webrtc/signal` を並列・期限前・期限後・API 障害時に呼び出し、クライアントの `RTCPeerConnection` 設定を確認する
+  - **Then** `deviceGate` OFF 時は外部 API を呼ばず、承認済み時は single-flight と TTL キャッシュで 1 回のみ発行（単一オブジェクト/配列形式両対応）し、期限経過後に再発行、API 失敗時は静的設定のみへフォールバックし、クライアントは既定 `"all"`・`?ice=relay` 時のみ `"relay"` を適用する。
+- **AC-44 (BYO 外部リレー経由の `POST /api/auth/admin-invite` における `WEBRTC_SIGNALING_URL` 由来公開オリジン生成)**:
+  - **Given** `WEBRTC_SIGNALING_URL` で模擬リレーへ接続したサーバー
+  - **When** 模擬リレー経由で `POST /api/auth/admin-invite`（偽装 `Host` / `X-Forwarded-Host` ヘッダー付き）を呼び出す
+  - **Then** 返却される `inviteUrl` は `http://localhost` や偽装ホストではなく `WEBRTC_SIGNALING_URL` のオリジン（`https://` / `http://`）＋ `/pair/admin/?invite=...` となる。
 
 ---
 

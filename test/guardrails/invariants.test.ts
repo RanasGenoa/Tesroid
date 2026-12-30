@@ -11,6 +11,8 @@ import {
   buildChromeProcessEnv,
   PROHIBITED_CHROME_FLAGS,
 } from "../../server/src/domains/browser/index.js";
+import { buildEncoderProcessEnv } from "../../server/src/domains/encoder/index.js";
+import { sanitizeChildProcessEnv } from "../../server/src/infra/process.js";
 import {
   renderAdminPairingHtml,
   renderCarPairingHtml,
@@ -307,7 +309,13 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     }
 
     const chromeEnv = buildChromeProcessEnv(
-      { GALLIUM_DRIVER: "d3d12" },
+      {
+        GALLIUM_DRIVER: "d3d12",
+        TUNNEL_TOKEN: "secret-tunnel",
+        WEBRTC_RELAY_TOKEN: "secret-relay",
+        WEBRTC_TURN_API_TOKEN: "secret-turn",
+        WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
+      },
       "ja-JP",
       "Asia/Tokyo",
       ":99",
@@ -315,6 +323,38 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     );
     expect(chromeEnv.GALLIUM_DRIVER).toBeUndefined();
     expect(chromeEnv.LIBVA_DRIVER_NAME).toBeUndefined();
+    expect(chromeEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(chromeEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
+
+    const encoderEnv = buildEncoderProcessEnv(
+      {
+        TUNNEL_TOKEN: "secret-tunnel",
+        WEBRTC_RELAY_TOKEN: "secret-relay",
+        WEBRTC_TURN_API_TOKEN: "secret-turn",
+        WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
+      },
+      null,
+      "/tmp/pulse-socket",
+    );
+    expect(encoderEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(encoderEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
+
+    const sanitizedEnv = sanitizeChildProcessEnv({
+      PATH: "/usr/bin",
+      TUNNEL_TOKEN: "secret-tunnel",
+      WEBRTC_RELAY_TOKEN: "secret-relay",
+      WEBRTC_TURN_API_TOKEN: "secret-turn",
+      WEBRTC_ICE_SERVERS: '[{"urls":"turn:turn.example:3478","username":"u","credential":"p"}]',
+    });
+    expect(sanitizedEnv.PATH).toBe("/usr/bin");
+    expect(sanitizedEnv.TUNNEL_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_RELAY_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_TURN_API_TOKEN).toBeUndefined();
+    expect(sanitizedEnv.WEBRTC_ICE_SERVERS).toBeUndefined();
   });
 
   const ABOLISHED_ENV_KEYS = [
@@ -435,6 +475,13 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(composeContent).toContain("NVIDIA_VISIBLE_DEVICES");
     expect(composeContent).toContain("NVIDIA_DRIVER_CAPABILITIES");
     expect(composeContent).toContain("ALLOW_FILE_URL");
+    expect(composeContent).toContain("TRANSPORT_MODE");
+    expect(composeContent).toContain("WEBRTC_SIGNALING_URL");
+    expect(composeContent).toContain("WEBRTC_RELAY_TOKEN");
+    expect(composeContent).toContain("WEBRTC_ICE_SERVERS");
+    expect(composeContent).toContain("WEBRTC_TURN_API_URL");
+    expect(composeContent).toContain("WEBRTC_TURN_API_TOKEN");
+    expect(composeContent).toContain("WEBRTC_TURN_TTL_SECONDS");
     expect(composeContent).toMatch(/ENCODER_MODE:\s*"\$\{ENCODER_MODE:-auto\}"/);
     expect(composeContent).not.toMatch(/LIBVA_DRIVER_NAME:\s*"\$\{LIBVA_DRIVER_NAME:-[^}]+\}"/);
     expect(composeContent).not.toContain("/dev/dxg");
@@ -555,6 +602,7 @@ describe("Architecture & Specification Invariant Guardrails", () => {
 
     const installSyntax = spawnSync("bash", ["-n", installScriptPath], { encoding: "utf8" });
     expect(installSyntax.status, installSyntax.stderr).toBe(0);
+    expect(fs.statSync(installScriptPath).mode & 0o111).toBeGreaterThan(0);
     expect(installScript).toContain("Linux");
     expect(installScript).toContain("x86_64");
     expect(installScript).toContain("2048");
@@ -563,6 +611,15 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(installScript).toContain("COMPOSE_PROFILES=");
     expect(installScript).toContain("ENCODER_MODE=auto");
     expect(installScript).toContain("ALLOW_FILE_URL=false");
+    expect(installScript).toContain("TRANSPORT_MODE=");
+    expect(installScript).toContain("WEBRTC_SIGNALING_URL=");
+    expect(installScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(installScript).toContain("WEBRTC_ICE_SERVERS=");
+    expect(installScript).toContain("WEBRTC_TURN_API_URL=");
+    expect(installScript).toContain("WEBRTC_TURN_API_TOKEN=");
+    expect(installScript).toContain("WEBRTC_TURN_TTL_SECONDS=");
+    expect(installScript).toContain("TRUST_PROXY=false");
+    expect(installScript).toContain("mktemp");
     expect(installScript).toContain("chmod 0600 .env");
 
     const psInstallScript = fs.readFileSync(path.join(rootDir, "scripts/install.ps1"), "utf8");
@@ -570,6 +627,15 @@ describe("Architecture & Specification Invariant Guardrails", () => {
     expect(psInstallScript).toContain("nvidia-smi");
     expect(psInstallScript).toContain("ENCODER_MODE=auto");
     expect(psInstallScript).toContain("ALLOW_FILE_URL=false");
+    expect(psInstallScript).toContain("TRANSPORT_MODE=");
+    expect(psInstallScript).toContain("WEBRTC_SIGNALING_URL=");
+    expect(psInstallScript).toContain("WEBRTC_RELAY_TOKEN=");
+    expect(psInstallScript).toContain("WEBRTC_ICE_SERVERS=");
+    expect(psInstallScript).toContain("WEBRTC_TURN_API_URL=");
+    expect(psInstallScript).toContain("WEBRTC_TURN_API_TOKEN=");
+    expect(psInstallScript).toContain("WEBRTC_TURN_TTL_SECONDS=");
+    expect(psInstallScript).toContain("TRUST_PROXY=false");
+    expect(psInstallScript).toContain("Protect-EnvFileAcl");
 
     expect(ciWorkflow).toContain("node-version: 22");
     expect(ciWorkflow).toContain("contents: read");

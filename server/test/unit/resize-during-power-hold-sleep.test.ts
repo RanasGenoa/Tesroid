@@ -398,6 +398,7 @@ describe("仕様 10 AC-10 非 ACTIVE 時のリサイズ・maxSize 変更にお�
 
     const container = createAppContainer(makeEnv(dataDir), {
       clock,
+      jsonStore: new FakeAtomicJsonStore(),
       processRunner,
       processTree,
       cdp,

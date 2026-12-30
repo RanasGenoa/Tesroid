@@ -7,6 +7,7 @@ import type {
   DeviceOnboardingCompleteResponse,
   HealthResponse,
   MetricsSummary,
+  OnlineHelpInfoResponse,
   PowerActionResult,
   PowerStatusSnapshot,
   PublicAppSettings,
@@ -14,6 +15,8 @@ import type {
   SetupRequestInput,
   SystemResetResponse,
   SystemStatusResponse,
+  TelemetryReportingStatus,
+  TelemetryReportPayload,
   TelemetrySessionSummary,
 } from "@tesroid/shared";
 import type { FetchLike, PinVerifyApiResponse, RestApiClientPort, RestApiResult } from "./ports.js";
@@ -50,6 +53,11 @@ export class FetchRestApiClient implements RestApiClientPort {
   // Spec: docs/specs/01-auth-security.md#2.1
   getStatus(): Promise<RestApiResult<SystemStatusResponse>> {
     return this.request<SystemStatusResponse>("GET", "/api/status");
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+  getOnlineHelp(): Promise<RestApiResult<OnlineHelpInfoResponse>> {
+    return this.request<OnlineHelpInfoResponse>("GET", "/api/help");
   }
 
   // Spec: docs/specs/08-observability.md#2.1
@@ -140,6 +148,36 @@ export class FetchRestApiClient implements RestApiClientPort {
   // Spec: docs/specs/08-observability.md#2.2
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>> {
     return this.request<{ readonly ok: boolean }>("DELETE", "/api/telemetry/sessions", {
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/08-observability.md#2.4 (AC-17, AC-19, AC-22)
+  getTelemetryReportingStatus(): Promise<RestApiResult<TelemetryReportingStatus>> {
+    return this.request<TelemetryReportingStatus>("GET", "/api/telemetry/reporting/status", {
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/08-observability.md#2.4 (AC-17, AC-19)
+  setTelemetryReportingEnabled(enabled: boolean): Promise<RestApiResult<TelemetryReportingStatus>> {
+    return this.request<TelemetryReportingStatus>("PUT", "/api/telemetry/reporting", {
+      body: { enabled },
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/08-observability.md#2.4 (AC-22)
+  getTelemetryReportingPreview(): Promise<RestApiResult<TelemetryReportPayload>> {
+    return this.request<TelemetryReportPayload>("GET", "/api/telemetry/reporting/preview", {
+      includeAuth: true,
+    });
+  }
+
+  // Spec: docs/specs/08-observability.md#2.4 (AC-19)
+  resetTelemetryReportingId(): Promise<RestApiResult<TelemetryReportingStatus>> {
+    return this.request<TelemetryReportingStatus>("POST", "/api/telemetry/reporting/reset-id", {
+      body: {},
       includeAuth: true,
     });
   }

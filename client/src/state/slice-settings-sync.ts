@@ -3,6 +3,8 @@ import {
   type PublicAppSettings,
   resolveClientProfile,
   type SettingsUpdateInput,
+  type TelemetryReportingStatus,
+  type TelemetryReportPayload,
 } from "@tesroid/shared";
 import type { ClientTimerHandle } from "../transport/ports.js";
 import {
@@ -107,8 +109,24 @@ export class SettingsSyncSlice {
   }
   // Spec: docs/specs/07-ui-hud-settings.md#2.4
   async fetchMetricsSummary(): Promise<void> {
-    const result = await this.ctx.deps.rest.getMetricsSummary();
-    if (this.ctx.isDisposed() || !result.ok) {
+    const transportKind = this.ctx.deps.transport.getTransportKind?.() ?? "ws";
+    this.ctx.dispatch({
+      type: "SET_TRANSPORT_KIND",
+      transportKind,
+    });
+    const icePathPromise =
+      transportKind === "webrtc" && typeof this.ctx.deps.transport.getWebRtcIcePath === "function"
+        ? this.ctx.deps.transport.getWebRtcIcePath().catch(() => "unknown" as const)
+        : Promise.resolve("unknown" as const);
+    const [result, icePath] = await Promise.all([
+      this.ctx.deps.rest.getMetricsSummary(),
+      icePathPromise,
+    ]);
+    if (this.ctx.isDisposed()) {
+      return;
+    }
+    this.ctx.dispatch({ type: "SET_WEBRTC_ICE_PATH", icePath });
+    if (!result.ok) {
       return;
     }
     this.ctx.dispatch({ type: "SET_METRICS_SUMMARY", summary: result.data });
@@ -124,6 +142,62 @@ export class SettingsSyncSlice {
       return false;
     }
     return true;
+  }
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  async getTelemetryReportingStatus(): Promise<TelemetryReportingStatus | null> {
+    const fn = this.ctx.deps.rest.getTelemetryReportingStatus;
+    if (typeof fn !== "function") {
+      return null;
+    }
+    const result = await fn.call(this.ctx.deps.rest);
+    if (this.ctx.isDisposed() || !result.ok) {
+      return null;
+    }
+    return result.data;
+  }
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  async setTelemetryReportingEnabled(enabled: boolean): Promise<TelemetryReportingStatus | null> {
+    const fn = this.ctx.deps.rest.setTelemetryReportingEnabled;
+    if (typeof fn !== "function") {
+      return null;
+    }
+    const result = await fn.call(this.ctx.deps.rest, enabled);
+    if (this.ctx.isDisposed()) {
+      return null;
+    }
+    if (!result.ok) {
+      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: result.error });
+      return null;
+    }
+    return result.data;
+  }
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35) / Spec 08 AC-22
+  async getTelemetryReportingPreview(): Promise<TelemetryReportPayload | null> {
+    const fn = this.ctx.deps.rest.getTelemetryReportingPreview;
+    if (typeof fn !== "function") {
+      return null;
+    }
+    const result = await fn.call(this.ctx.deps.rest);
+    if (this.ctx.isDisposed() || !result.ok) {
+      return null;
+    }
+    return result.data;
+  }
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35) / Spec 08 AC-19
+  async resetTelemetryReportingId(): Promise<TelemetryReportingStatus | null> {
+    const fn = this.ctx.deps.rest.resetTelemetryReportingId;
+    if (typeof fn !== "function") {
+      return null;
+    }
+    const result = await fn.call(this.ctx.deps.rest);
+    if (this.ctx.isDisposed()) {
+      return null;
+    }
+    if (!result.ok) {
+      this.ctx.dispatch({ type: "SET_ERROR_BANNER", message: result.error });
+      return null;
+    }
+    return result.data;
   }
   applyAuthoritativeSettings(settings: PublicAppSettings): void {
     this.ctx.dispatch({ type: "SET_SETTINGS", settings });

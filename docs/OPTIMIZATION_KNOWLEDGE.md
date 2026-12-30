@@ -8,12 +8,12 @@
 
 ## 1. 全体アーキテクチャ & パイプライン
 
-Tesroid は、一般的なリモートデスクトップ（VNC / RDP）や WebRTC とは異なる独自パイプラインを採用しています。
+Tesroid は、一般的なリモートデスクトップ（VNC / RDP）や `<video>` 要素前提の WebRTC メディアトラック（RTP/SRTP）とは異なる独自パイプライン（WebCodecs + `<canvas>`）を採用し、転送層は WebSocket と WebRTC DataChannel を選択できます。
 
 ```text
 [ Tesla Browser (Client) ]
   │  ▲
-  │  ├── 1. WebSocket（単一 WSS 接続・バイナリ多重化）
+  │  ├── 1. WebSocket（単一 WSS 接続）または WebRTC DataChannel（バイナリ多重化）
   │  │      - 論理チャネル: 映像 / 音声 / 制御コマンド / 制御応答 / タッチ入力 / メトリクス / テレメトリ
   │  │      - 映像描画: WebCodecs VideoDecoder -> <canvas desynchronized> ゼロコピー描画（D レンジ動画停止回避）
   │  │      - 音声再生: WebCodecs AudioDecoder -> Web Audio API（20ms Opus 低遅延再生・単一マスタークロック）
@@ -170,7 +170,7 @@ CDP の `Input.dispatchTouchEvent` は Web ページの DOM に対してイベ�
 
 ### 解決策
 - 上部 HUD のキーボードボタンから展開するドロワー内に、`user-select: text` を明示した実 HTML `<input class="virtual-keyboard-input" data-testid="virtual-keyboard-input">` を配置し、タップで車載 OSK を確実に起動させます。
-- 入力テキストは WebSocket 経由でサーバーへ送り、CDP `Input.insertText` でフォーカス中の入力欄へ直接注入します（日本語・記号のエンコーディング化けやクリップボード依存なし）。
+- 入力テキストは制御チャンネル（WebSocket / WebRTC DataChannel）経由でサーバーへ送り、CDP `Input.insertText` でフォーカス中の入力欄へ直接注入します（日本語・記号のエンコーディング化けやクリップボード依存なし）。
 - `Enter` / `Backspace` / `Tab` は CDP `Input.dispatchKeyEvent` で送信します。物理キーボードや `keydown` 依存の UI は実装しません（車載は完全タッチオンリー）。
 
 ---
@@ -276,7 +276,7 @@ Tesroid は特定の Linux カーネルバージョンに依存せず、Linux / 
 
 ## 12. 実機デバッグ & 診断コマンド集
 
-トラブルシューティング時にコンテナ内の状態を確認するためのコマンド一覧です（`docker compose` のサービス名は `tesroid`）。
+トラブルシューティング時にコンテナ内の状態を確認するためのコマンド一覧です（`docker-compose.yml` の全プロファイル共通でコンテナ名は `tesroid`）。
 
 ```bash
 # 0. 接続先ホストの設定（実 IP は環境に応じてください・公開リポジトリには記載しない）
@@ -290,20 +290,20 @@ curl -s http://127.0.0.1:9001/api/health
 
 # 2. コンテナ内 Chrome の CDP バージョン確認
 ssh "${SERVER_USER}@${SERVER_HOST}" \
-  "docker compose exec tesroid curl -s http://127.0.0.1:9222/json/version"
+  "docker exec tesroid curl -s http://127.0.0.1:9222/json/version"
 
 # 3. X11 仮想画面 (:99) のリアルタイム画面キャプチャ
 ssh "${SERVER_USER}@${SERVER_HOST}" \
-  "docker compose exec tesroid sh -c 'ffmpeg -y -f x11grab -draw_mouse 0 -i :99 -vframes 1 /tmp/debug_screen.png' \
-   && docker compose cp tesroid:/tmp/debug_screen.png /tmp/debug_screen.png"
+  "docker exec tesroid sh -c 'ffmpeg -y -f x11grab -draw_mouse 0 -i :99 -vframes 1 /tmp/debug_screen.png' \
+   && docker cp tesroid:/tmp/debug_screen.png /tmp/debug_screen.png"
 scp "${SERVER_USER}@${SERVER_HOST}:/tmp/debug_screen.png" ./debug_screen.png
 
 # 4. VAAPI デバイス診断（Xvfb :99 を誤プローブしないよう --display drm --device を明示）
 ssh "${SERVER_USER}@${SERVER_HOST}" \
-  "docker compose exec tesroid vainfo --display drm --device \${VAAPI_DEVICE:-/dev/dri/renderD128}"
+  "docker exec tesroid vainfo --display drm --device \${VAAPI_DEVICE:-/dev/dri/renderD128}"
 
 # 5. コンテナログのリアルタイム確認
-ssh "${SERVER_USER}@${SERVER_HOST}" "docker compose logs -f --tail 50 tesroid"
+ssh "${SERVER_USER}@${SERVER_HOST}" "docker logs -f --tail 50 tesroid"
 ```
 
 > [!NOTE]

@@ -1,4 +1,4 @@
-name: AI PR Reviewer (Gemini 4 Neon Medium)
+name: AI PR Reviewer (Gemini 4 Neon High)
 
 on:
   pull_request:
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  AI_REVIEW_MODEL: gemini-4-neon-medium
+  AI_REVIEW_MODEL: gemini-4-neon-high
 
 jobs:
   review:

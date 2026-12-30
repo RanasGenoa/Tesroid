@@ -86,7 +86,7 @@ export function renderDeviceSecuritySection(
     ]),
     el(doc, "p", {
       className: "form-hint",
-      text: `管理用スマホ: ${adminCountText} 台 / 承認済み車載端末: ${carCountText} 台。固定ドメインの HTTPS 環境向け（管理 URL: /pair/admin/）。`,
+      text: `管理用スマホ: ${adminCountText} 台 / 承認済み車載端末: ${carCountText} 台。固定ドメインの HTTPS URL（*.workers.dev や独自ドメイン等）向け（管理 URL: /pair/admin/）。`,
     }),
     el(doc, "p", {
       className: "form-hint",

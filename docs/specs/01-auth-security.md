@@ -20,7 +20,7 @@
   - セッション状態はサーバーのメモリ上のみに保持し、サーバー再起動時はすべての既存トークンを失効させる。
   - クライアントは取得したトークンおよびセッションロールをブラウザのタブ単位セッションストレージに保持し、WebSocket 再接続時の自動再認証（`TOKEN:<token>`）および REST API の `Authorization: Bearer <token>` 認証に使用する。
 - **エンドポイント認証境界**:
-  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、静的フロントエンド配信。
+  - **認証不要（公開）**: システム状態取得（`GET /api/status`）、ヘルスチェック（`GET /api/health`）、オンラインヘルプ情報取得（`GET /api/help`）、初期セットアップ（`POST /api/setup`、完了後は 403、V0.X 残留検知時は 409）、V0.X 残留データ初期化（`POST /api/system/reset-legacy`、残留未検知時は 409）、PIN 検証（`POST /api/auth/verify`）、2 鍵 Cookie 検証（`POST /api/auth/verify-device`）、WebRTC ICE 設定取得（`GET /api/webrtc/ice-config`、`deviceGate` ON 時は未承認 401）、静的フロントエンド配信。
   - **Bearer トークン必須**: 設定取得（`GET /api/settings`）、電源・ブラウザ状態取得（`GET /api/power/status`）、ブラウザナビゲーション。
   - **プライマリ権威必須（`PRIMARY` または昇格中 `ACTING_PRIMARY`、セカンダリは HTTP `403`）**: 設定更新（`PUT /api/settings`、PIN 変更含む）、システム電源・ライフサイクル制御（`POST /api/power/*`）、配信リセット（`POST /api/stream/reset`）、保存データ完全リセット（`POST /api/system/factory-reset`）。
   - **ループバック免除（リモートは Bearer 必須）**: 品質メトリクス取得 API（`/api/metrics/*`）および詳細テレメトリ API（`/api/telemetry/*`）はループバック接続を免除し、外部接続には Bearer トークンを要求する。
@@ -38,10 +38,11 @@
   - `NORMAL`（連続失敗回数 `0〜9`）→ PIN 検証失敗のたびに失敗回数を +1 し、最終失敗時刻とともにロックアウト状態ファイル（`lockout.json`）へ即時永続化する。
   - 連続失敗回数が **10 回** に達した時点で `LOCKED` 状態（`isLocked: true`）へ遷移し、`lockout.json` を永続化した上で接続中の全 WebSocket ソケットへポリシー違反クローズコード **`1008` (`POLICY_VIOLATION`)** を送信し、**200 ms 後** にサーバープロセスを終了コード `1` で強制停止する。
   - `NORMAL` 状態中に正しい PIN で認証成功した場合、または設定画面から有効な PIN に更新した場合は、連続失敗回数を `0`・`isLocked: false` へリセットする。
-- **認証 IP レート制限（`AuthRateLimiter`、Plan 009 Phase 1）**:
-  - `POST /api/auth/verify`・`POST /api/setup`・`POST /api/system/reset-legacy`・`/ws` アップグレード接続試行に対し、同一送信元クライアント IP あたり **60 秒間に 20 回** を超過した場合、HTTP **`429 Too Many Requests`**（`Retry-After` ヘッダー付き、WS はアップグレード拒否）を返す。
+- **認証 IP レート制限（`AuthRateLimiter`、Plan 009 Phase 1 / Plan 010 Phase 2〜3）**:
+  - `POST /api/auth/verify`・`POST /api/auth/verify-device`・`POST /api/setup`・`POST /api/system/reset-legacy`・`/ws` アップグレード接続試行・`POST /api/webrtc/signal`（`TRANSPORT_MODE=webrtc | both` 時）に対し、同一送信元クライアント IP あたり **60 秒間に 20 回** を超過した場合、HTTP **`429 Too Many Requests`**（`Retry-After` ヘッダー付き、WS はアップグレード拒否）を返す。
   - `AuthRateLimiter` は `LockoutManager`（10 回連続 PIN 失敗）とは独立し、超過時は `lockout.json` の失敗回数を加算しない。超過発生時は IP を含めない構造化ログ `auth_rate_limited` を記録する。
   - 実クライアント IP 解決は環境変数 `TRUST_PROXY`（既定 `false`、`loopback` / `true` オプトイン）に従う。`false` 時は `X-Forwarded-For` 等の転送ヘッダーを無視して偽装を防止する（メトリクス・テレメトリのループバック免除は転送ヘッダー検出時に免除しない既存ルールを維持）。
+  - 外向き外部リレー（Plan 010 Phase 3）経由で `app.inject()` へ注入されるリクエストでは、リレーが付与した接続元クライアント IP（`clientIp`、未指定時も非ループバック扱い）を `AuthRateLimiter` のレート制限キーとして適用し、`/api/metrics/*`・`/api/telemetry/*` のループバック免除は決して発動させない。
 - **起動時ガード**:
   - サーバー起動時に `lockout.json` を検証し、`isLocked === true` または `consecutiveFailures >= 10` の場合は一切のサービスを提供せず即時終了コード `1` で停止する。ロック解除には管理者による **永続ボリューム内の `lockout.json` の削除およびその後のコンテナ再起動が必須** である旨を手順書および画面案内へ明記する。
   - V0.X 形式の `lockout.json`（`lastFailureAt` が未存在で `lastFailureTimestamp` が有効な Date 範囲内の非負安全整数）は読み込み時に正規化し（`0` は `lastFailureAt: null`、正の整数は ISO-8601 文字列へ変換）、未ロック状態（`isLocked === false` かつ `consecutiveFailures < 10`）であれば失敗回数を引き継いで起動を継続する。ロック済み・JSON 破損・未知/不正スキーマ時は従来どおり fail-closed で即時終了コード `1` とする。
@@ -103,7 +104,7 @@
   - デバイス認証の有効化（`enabled: true`）は **管理用スマホ 1 台以上 かつ 承認済み車載端末 1 台以上** が登録されている場合のみ許可し、どちらか欠けている場合は HTTP `400` で拒否する（`ADMIN_DEVICE_REQUIRED` / `CAR_DEVICE_REQUIRED`）。
   - `POST /api/auth/device-gate/complete-onboarding`（IP レート制限＋プライマリ権威必須）は、既に PIN 認証済みのプライマリセッション上で管理用スマホ 1 台以上を確認した上で、**PIN 再入力なしで** 現在の車載ブラウザの承認登録（既存 `tesroid_device` がある場合は再利用、既定端末名 `車載ブラウザ`、任意で `deviceName` / `pinless`）、`tesroid_device`（および `pinless: true` 時は `tesroid_trust`）の `HttpOnly; Secure; SameSite=Strict` Cookie 発行、および `enabled: true` 永続化を原子的に実行する（端末名はあとから `/pair/admin/` で変更可能）。
 - **ゲート境界（`enabled: true` 時）**:
-  - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /`（および `GET /index.html`）を **`302 /pair/`** へ転送し、`GET /api/status`・`POST /api/setup`・`POST /api/system/reset-legacy`・`POST /api/auth/verify`・`/ws` を **PIN 照合・`lockout.json` 更新なしで即 HTTP `401`** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。
+  - 有効な署名済み車載 Cookie `tesroid_device=<deviceId>.<HMAC-SHA256>`（`HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=34560000` ローリング更新）を持たないリクエストは、`GET /`（および `GET /index.html`）を **`302 /pair/`** へ転送し、`GET /api/status`・`POST /api/setup`・`POST /api/system/reset-legacy`・`POST /api/auth/verify`・`POST /api/auth/verify-device`・`/ws`・`GET /api/webrtc/ice-config`・`POST /api/webrtc/signal` を **PIN 照合・`lockout.json` 更新・Answer SDP 生成・TURN 発行なしで即 HTTP `401`（`code: "DEVICE_UNAPPROVED"`）** で拒否する（`GET /api/health` と `/pair/*` のみ許可）。WebRTC クライアントは `401 DEVICE_UNAPPROVED` を受け取ると再接続ループせず終端 `4401 DEVICE_REVOKED` として扱い `/pair/` へ遷移する。
 - **6 桁確認コード承認フロー**:
   - 未承認端末が `/pair/` を開くと、**6 桁確認コード**（TTL **5 分**、最大 20 件、状態遷移は `shared/src/auth/pairing-fsm.ts` に集約）を発行して大きく表示する。
   - 管理用スマホの `/pair/admin/` には申請コード・有効期限・申請時刻・ブラウザ/OS 概要ヒント・概算接続元ヒントを表示する。承認時は対象端末へ `tesroid_device` Cookie を発行し、車側が自動で `/` へ遷移する（端末名変更・遠隔解除も管理画面で実行可）。
@@ -277,6 +278,22 @@
   - **Given** セットアップ完了済み・未ロック状態で、`pinless: true` の記憶済み 2 鍵 Cookie を持つ端末（プライマリ不在時および稼働時）および未信頼端末
   - **When** WS へ `SECONDARY_DEVICE:` 認証フレームを送信する
   - **Then** 記憶済み端末はプライマリ不在時に `SECONDARY_STANDBY`・稼働時に `SECONDARY_STREAMING` で認証され（`ACTING_PRIMARY` 稼働時は `4009` 拒否）、未信頼端末は `AUTH_FAILED`（`reason: "DEVICE_NOT_TRUSTED"`, `remainingAttempts: null`）となり失敗回数を消費しない。
+- **AC-33 (`POST /api/webrtc/signal` における IP レート制限とデバイス認証ゲート遮断)**:
+  - **Given** `TRANSPORT_MODE=webrtc` または `both` で稼働中のサーバー（`TRUST_PROXY=false` および `deviceGate` 有効状態を含む）
+  - **When** 同一 IP から 60 秒以内に `POST /api/webrtc/signal` を 21 回試行する／`deviceGate` 有効時に未承認端末から `POST /api/webrtc/signal` を呼び出す
+  - **Then** 21 回目は HTTP `429`（`Retry-After` 付き・`lockout.json` 非消費）で拒否され、未承認端末は PeerConnection・Answer SDP を生成せず即 HTTP `401`（`code: "DEVICE_UNAPPROVED"`）で遮断される。
+- **AC-34 (WebRTC DataChannel 接続での 2 鍵 Cookie 引き継ぎ認証と遠隔解除 `4401` 即時切断)**:
+  - **Given** `TRANSPORT_MODE=webrtc` または `both`・デバイス認証有効状態で、記憶済み 2 鍵 `HttpOnly` Cookie（`tesroid_device`・`tesroid_trust`）を付与して `POST /api/webrtc/signal` で確立した DataChannel セッション
+  - **When** DataChannel 上で `DEVICE` / `SECONDARY_DEVICE` 認証フレームを送信する、および接続中に管理画面から当該端末を遠隔解除（`revoke`）する
+  - **Then** WS 接続と同等に PIN 省略認証が成立し、遠隔解除時はクローズコード封筒経由で即座にコード `4401`（`DEVICE_REVOKED`）がクライアントへ伝搬・切断される。
+- **AC-35 (外向き外部リレー経由の `clientIp` レート制限と非ループバック扱い)**:
+  - **Given** `TRANSPORT_MODE=both`・外向き外部リレー接続済みのサーバー（注入 `Clock` 付き）
+  - **When** リレー RPC 封筒経由で同一 `clientIp` から 60 秒以内に `POST /api/webrtc/signal` を 21 回試行し、さらに未認証で `GET /api/metrics/summary` を呼び出す
+  - **Then** 21 回目は HTTP `429`（`Retry-After` 付き・`lockout.json` 非消費）で拒否され、`GET /api/metrics/summary` は `app.inject()` 経由でもループバック免除とならず HTTP `401` で拒否される。
+- **AC-36 (外向き外部リレー経由の未承認端末遮断と 2 鍵 Cookie 認証・遠隔解除 `4401`)**:
+  - **Given** `TRANSPORT_MODE=both`・`deviceGate` 有効・外向き外部リレー接続済みのサーバー
+  - **When** リレー経由で未承認端末から `POST /api/webrtc/signal` を呼び出す／承認済み 2 鍵 `HttpOnly` Cookie 付きで DataChannel を確立し管理画面から遠隔解除する
+  - **Then** 未承認端末は Answer SDP を返さず即 HTTP `401`（`lockout.json` 非消費）で遮断され、承認済み端末は PIN 省略認証後に遠隔解除でコード `4401` が即時伝搬・切断される。
 
 ---
 

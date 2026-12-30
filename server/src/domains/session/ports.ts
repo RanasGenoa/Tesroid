@@ -2,6 +2,7 @@ import type {
   PrimaryPlaybackMode,
   PrimarySyncMetadata,
   SessionRole,
+  TelemetryTransportPath,
   WsCloseCode,
 } from "@tesroid/shared";
 import type { PowerSessionPort } from "../power/ports.js";
@@ -12,6 +13,7 @@ export interface SessionTransportPort {
   readonly id: SessionConnectionId;
   readonly deviceId?: string | null;
   readonly trustToken?: string | null;
+  getTransportPath?(): TelemetryTransportPath;
   sendBinary(data: Uint8Array): void;
   getBufferedAmount(): number;
   close(code: WsCloseCode, reason?: string): void;

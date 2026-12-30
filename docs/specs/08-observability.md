@@ -18,9 +18,10 @@
   - サーバーは直近 **360 エントリ（約 1 時間分）** をメモリ内リングバッファに保持する。
   - サーバーは認証済みクライアントが存在する場合、**2 秒周期** でサーバー側統計（エンコード FPS、送出ビットレート kbps、音声 PPS、ブラウザ状態）を配信する。
 - **REST API（閲覧・診断用）**:
-  - `GET /api/metrics/summary`: 全保持サンプルの統計サマリ（サンプル数、計測時間秒、現在/平均/最小/最大 FPS、平均/最大 RTT、**10 秒窓差分値の合算による正確な総ドロップ数・総デコーダエラー数**、平均ビットレート、**符号付き平均 A/V ドリフトおよび先行/遅延が判別可能な統計値**、最終更新時刻）を返却（未計測時はすべて 0 値の空サマリ）。
+  - `GET /api/metrics/summary`: 全保持サンプルの統計サマリ（サンプル数、計測時間秒、現在/平均/最小/最大 FPS、平均/最大 RTT、**10 秒窓差分値の合算による正確な総ドロップ数・総デコーダエラー数**、平均ビットレート、**符号付き平均 A/V ドリフトおよび先行/遅延が判別可能な統計値**、最終更新時刻）に加え、呼び出し時のみオンデマンド算出するオプショナルな `server` 診断ブロック（`cpuUsagePercent`（Linux `/proc/stat` 先頭行差分 %、初回・非 Linux・失敗時は `null`）、`loadAvg1m`、`cpuCores`、`requestViaRelay`（BYO 外部リレー経由の内部転送リクエストか））を返却（未計測時はサマリ数値項目 0 値）。常駐タイマーや外部コマンドは一切使用せず、内部リレー判定は起動時ランダムマーカーの定数時間比較＋外部からの同名ヘッダー除去により偽装を拒否し、トークン・内部マーカー・URL・IP は一切露出しない。
   - `GET /api/metrics/history?limit=`: 時系列履歴を返却（既定 `60` 件、正の整数へサニタイズ）。
   - `GET /api/health`（公開）: 稼働状態、稼働時間、現在時刻、エンコーダ稼働状態（実行有無、バックエンド、動作モード、圧縮設定、x264 プリセット、ドライバ名、直近フォールバック理由・時刻、キャプチャ解像度、エンコード解像度）、および**配信診断ブロック `streaming`**（ストリーミング状態 `stateKind`、現在 `streamEpoch`、リングバッファ使用バイト数 `ringBytes` と上限 `ringMaxBytes`・エントリ数 `ringEntryCount`、未消費占有率 `unconsumedOccupancyRatio`（[仕様書 03 §2.4](03-streaming-transport.md) の `calculateBufferHoldOccupancy` と同一式、確認済み PTS 未確立時は `0`）、CATCHUP 送出キュー長 `catchupQueueSize`）を返却する。セッション ID・IP・トークン等の識別子は含めない。
+  - `GET /api/status`（公開・端末ゲート配下）: 既存の認証・電源・`transportMode` 等に加え、初回ロード時点の接続診断フィールド `requestViaRelay: boolean`（`GET /api/metrics/summary` と同一の定数時間内部リレーマーカー比較。外部からの同名ヘッダー偽装は無視）および `webrtcTurnConfigured: boolean`（動的 TURN API または静的 TURN サーバーが設定済みか。URL・トークン・資格情報・IP は一切非露出）を返却する。
   - ※ メトリクスおよびテレメトリ REST API は、機密情報やサービス停止を伴わないためループバック接続の認証免除を維持し、外部 IP からの接続には Bearer トークンを必須とする。
   - ※ テスト音声出力機能（`POST /api/audio/test`）は不要のため仕様から完全削除する。
 
@@ -52,9 +53,13 @@
   - `power_transition`: 電源 FSM の確定遷移のみ（`from`, `to`）。
   - `streaming_transition`: `StreamingState` の単一遷移関数における状態種別または `streamEpoch` の変化のみ（`trigger`（投入イベント種別。例: `SESSION_ACTIVATED` / `SOCKET_CONGESTED` / `STREAM_LAG_DETECTED` / `USER_INTERACTION`。`trigger` により遷移源を判別する — ソケット送信残量の水位超過（`SOCKET_CONGESTED`）とエンドツーエンド実滞留の閾値持続超過（`STREAM_LAG_DETECTED`、[仕様書 03 §2.4](03-streaming-transport.md)）を区別できる）, `from`, `to`, `streamEpoch`）。同一状態・同一 epoch への無効果遷移は出力しない。
   - `catchup_lifecycle`: CATCHUP 排水の開始と完了（`phase`（`start`/`drained`）、開始時のみ `backlogEntries`, `targetBufferMs`）。
-  - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`/`DEVICE`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
+  - `ws_auth_lifecycle`: WS 認証の成否確定時（`kind`（`PRIMARY_PIN`/`SECONDARY_PIN`/`TOKEN`/`DEVICE`/`SECONDARY_DEVICE`）, `ok`、失敗時は `reason`, `closeCode`、成功時は `role`, `connectMode`）。
   - `ws_close`: WS 接続クローズ（`closeCode`, `authenticated`）。未認証ソケットの切断も `authenticated: false` で区別可能とする。
-  - `auth_rate_limited`（Plan 009 Phase 1）: 認証 IP レート制限超過（`surface`: `http_auth` / `http_setup` / `http_reset_legacy` / `ws_upgrade`）。
+  - `webrtc_relay_lifecycle`: 外向き外部リレー接続の遷移（`phase`: `connecting` / `connected` / `disconnected` / `stopped`）。
+  - `webrtc_ice_lifecycle`: WebRTC シグナリングおよび ICE 経路確定の診断イベント。**IP アドレス・ポート・SDP 原文・資格情報・トークン・セッション ID は一切含めない**。
+    - `phase: "negotiated"`: Offer / Answer SDP 内の ICE 候補種別件数（`offerHost`, `offerSrflx`, `offerRelay`, `offerUdp`, `offerTcp`, `answerHost`, `answerSrflx`, `answerRelay`, `answerUdp`, `answerTcp`）、`answerGatherMs`、`viaRelay`。
+    - `phase: "connected" | "failed" | "timeout"`: サーバー側で選択された候補ペアの種別サマリ（`path`: `p2p` / `turn` / `unknown`、`localType`、`remoteType`、`protocol`: `udp` / `tcp` / `unknown`、`elapsedMs`）。
+  - `auth_rate_limited`（Plan 009 Phase 1）: 認証 IP レート制限超過（`surface`: `http_auth` / `http_setup` / `http_reset_legacy` / `ws_upgrade` / `webrtc_signal`）。
   - `device_pairing_lifecycle`（Plan 009 Phase 2）: 端末承認ゲート操作（`action`: `invite_created` / `invite_consumed` / `pairing_started` / `pairing_approved` / `pairing_rejected` / `device_revoked` / `onboarding_completed` / `gate_disabled_reset` / `gate_toggled`（`enabled` 真偽値付き））。
   - `device_trust_lifecycle`（Plan 009 Phase 3）: PIN 省略記憶トークン操作（`action`: `issued` / `verified` / `rejected` / `revoked` / `revoked_all`）。
 - **機密非出力（絶対）**: 生 PIN・トークン文字列・Cookie 値・セッション ID・IP アドレスをフィールドに含めない（型レベルでも渡さない）。
@@ -138,6 +143,55 @@
   - **Given** 詳細テレメトリが有効および無効のクライアント
   - **When** ページを読み込み、続けて描画を 2,500 ms 停止させてから再開する
   - **Then** 有効時は WS `0x15` 経由で `network/page_load` と `pacer/playback_stall`（`start` および `durationMs >= 2000` の `end`）が記録され、無効時は記録・送信されない。
+
+- **AC-14 (`GET /api/metrics/summary` のオンデマンドサーバー CPU 診断・リレー経路判定・偽装拒否)**:
+  - **Given** 稼働中のサーバー（認証 Bearer またはループバック）と BYO 外部リレークライアント
+  - **When** 直接 HTTP 呼び出し（偽装ヘッダー付与含む）および外部リレー経由で `GET /api/metrics/summary` を呼び出す
+  - **Then** 直接呼び出しでは `server` ブロックに CPU 使用率・1 分ロードアベレージ・コア数と `requestViaRelay: false` が返り（偽装ヘッダーは無視）、外部リレー経由の呼び出しでのみ `requestViaRelay: true` となり、レスポンスに内部マーカー・リレートークン・URL・IP が一切含まれない。
+- **AC-15 (`GET /api/status` の `requestViaRelay`・`webrtcTurnConfigured` 診断フィールドと偽装拒否)**:
+  - **Given** 稼働中のサーバー（TURN 構成あり／なし、BYO 外部リレークライアントあり）
+  - **When** 直接 HTTP 呼び出し（偽装 `x-tesroid-internal-relay` ヘッダー付与含む）および外部リレー経由で `GET /api/status` を呼び出す
+  - **Then** 直接呼び出しでは `requestViaRelay: false`（偽装ヘッダーは無視）、リレー経由では `requestViaRelay: true` となり、TURN 構成有無が `webrtcTurnConfigured` 真偽値として返り、レスポンスに URL・トークン・資格情報・内部マーカー・IP が一切含まれない。
+- **AC-16 (`webrtc_ice_lifecycle` 構造化ログの候補件数・経路サマリ記録と機密非出力)**:
+  - **Given** 記録用 `StructuredLogger` を注入した WebRTC シグナリングサーバー
+  - **When** Offer/Answer ネゴシエーション後に DataChannel が開通（`connected`）・開通前切断（`failed`）・タイムアウト（`timeout`）する
+  - **Then** `negotiated` で Offer/Answer の `host`/`srflx`/`relay`/`udp`/`tcp` 件数・`answerGatherMs`・`viaRelay`、`connected`/`failed`/`timeout` で `path`/`localType`/`remoteType`/`protocol`/`elapsedMs` が 1 行 JSON 記録され、出力文字列に IP アドレス・ポート・SDP 原文・トークン・セッション ID が一切含まれない。
+
+### 2.4 オプトイン匿名テレメトリ自動送信（Plan 011・既定 OFF）
+
+- **既定完全 OFF & `DO_NOT_TRACK` 優先**: 初期状態は `enabled: false`・`consentDecided: false` とし、ユーザーが明示的に有効化するまで鍵生成・PoW・外部 HTTP 通信を一切行わない。`PUT /api/telemetry/reporting` で ON または OFF を確定した時点でサーバー設定ファイル（`telemetry-reporting.json`）に `consentDecided: true` を永続化し、`GET /api/telemetry/reporting/status` に含めることで、v3 未満からのアップデート時の初回接続確認を `localStorage` なしで 1 回限り制御する。環境変数 `DO_NOT_TRACK=1`・`TELEMETRY_REPORTING_ENABLED=false`・空文字の `TELEMETRY_ENDPOINT_URL` が設定されている場合は UI 設定より優先して無条件に無効化する。
+- **匿名認証（Ed25519 ＋ PoW）**: 有効化初回（および匿名 ID リセット時）のみ `GET /v1/challenge` で取得した PoW を解決してローカル生成 Ed25519 公開鍵を `POST /v1/enroll` へ登録し、秘密鍵と `instanceId` を永続データ領域へ `0600` 権限・アトミック書き込みで保存する。送信時は `X-Instance-Id`・`X-Timestamp`・`X-Signature`（`${timestamp}.${rawBody}` の Ed25519 署名）を付与する。
+- **ホワイトリスト固定スキーマ（`schemaVersion: 1`・最大 32 KiB）**:
+  - 配信中（ACTIVE）は既存 WS `0x14` の 10 秒ウィンドウを 1 サンプルとして蓄積し、5 分ごと（通常 30 件・最大 60 件/バッチ）に `metrics_batch` として送信する（セッション終了時・重大エラー発生時は即時フラッシュ）。待機中（STANDBY）は 6 時間ごとに `heartbeat` を送信し、重大エラーは同一 `(category, code, stackTopFrame)` を 10 分窓で集約して `error_summary` を送信する。
+  - IP アドレス・公開ドメイン・認証 PIN・トークン・Cookie・TURN 資格情報・Chrome 閲覧 URL/タイトル/画面データは型レベルで含めず、`stackTopFrame` はプロジェクト内相対パス＋行番号へ正規化する。
+- **レート制限・fail-open・プレビュー API**:
+  - ローカル日次上限は **400 件/日**、HTTP タイムアウトは **3 秒** とし、失敗時は例外を漏らさず破棄する（fail-open）。コレクタから `403`（失効）を受信した場合は自動送信を自動停止する。
+  - 管理 REST API: `GET /api/telemetry/reporting/status`、`PUT /api/telemetry/reporting`、`GET /api/telemetry/reporting/preview`（外部送信なしで次回送信相当の JSON を返却）、`POST /api/telemetry/reporting/reset-id`（ローカル鍵破棄・匿名 ID 再生成）。既存 `/api/telemetry/*` と同一の認証境界（外部 IP は Bearer 必須・ループバック免除）を適用する。
+
+- **AC-17 (匿名テレメトリ既定 OFF・`DO_NOT_TRACK` 優先・外部通信ゼロ)**:
+  - **Given** 既定設定または `DO_NOT_TRACK=1` / `TELEMETRY_REPORTING_ENABLED=false` / 空 `TELEMETRY_ENDPOINT_URL` のサーバー
+  - **When** 起動・セッション稼働・エラー発生を行う
+  - **Then** 鍵生成・PoW・外部 HTTP 送信が一切発生せず、配信・UI に影響しない。
+- **AC-18 (ホワイトリスト構築・32 KiB / 60 サンプル上限・機密非混入・パス正規化)**:
+  - **Given** 匿名テレメトリのペイロード構築器および検証器
+  - **When** 許可外フィールド・絶対パス付きスタックトレース・32 KiB 超・61 サンプル以上の入力を処理する
+  - **Then** 許可フィールドのみが採用されて 32 KiB / 60 サンプル上限が強制され、スタックフレームから絶対パス・IP・ドメイン・トークンが完全に除外される。
+- **AC-19 (オプトイン登録・Ed25519 署名・匿名 ID リセット)**:
+  - **Given** 模擬コレクタへ接続したテレメトリ送信器
+  - **When** 匿名テレメトリを有効化して送信し、続けて匿名 ID リセットを実行する
+  - **Then** PoW 解決→公開鍵登録後に有効な `X-Instance-Id` / `X-Timestamp` / `X-Signature` 付きで送信され、リセット後はローカル鍵が差し替わり新しい `instanceId` が発行される。
+- **AC-20 (10 秒サンプル 5 分バッチ・重複排除・日次 400 件上限・`403` 自動停止)**:
+  - **Given** 有効化済みのテレメトリ送信器と仮想クロック
+  - **When** 10 秒サンプルを 5 分分投入する／セッションを終了する／同一エラーを 10 分以内に再発生させる／日次 400 件を超えて送信する／`403` を受信する
+  - **Then** 5 分経過およびセッション終了で `metrics_batch` が送信され、同一エラーは 10 分間抑止され、401 件目以降は破棄され、`403` 受信時は自動送信が停止する。
+- **AC-21 (fail-open・非ブロッキング)**:
+  - **Given** 応答不能・タイムアウト・HTTP 500 を返すコレクタ
+  - **When** 登録またはメトリクス送信を実行する
+  - **Then** 例外が呼び出し元へ伝播せず、キュー肥大化を起こさず安全に破棄される。
+- **AC-22 (送信内容プレビュー API・認証境界)**:
+  - **Given** 稼働中のサーバー（外部 IP およびループバック）
+  - **When** `GET /api/telemetry/reporting/preview` 等を呼び出す
+  - **Then** 外部送信を一切行わずにホワイトリスト済みプレビュー JSON が返却され、外部 IP からの無認証アクセスは HTTP `401` で拒否される。
 
 ---
 

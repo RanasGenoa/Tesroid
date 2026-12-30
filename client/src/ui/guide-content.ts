@@ -1,8 +1,22 @@
+import {
+  buildOnlineHelpUrl,
+  type OnlineHelpInfoResponse,
+  resolveOnlineHelpVersionSegment,
+} from "@tesroid/shared";
 import { el } from "./dom.js";
 import { ICONS, svgSpan } from "./icons.js";
+import { buildSafeQrElement } from "./qr-svg.js";
 
-// Spec: docs/specs/01-auth-security.md#2.3 & docs/specs/07-ui-hud-settings.md#2.4
-export function buildOnboardingGuideElement(doc: Document): HTMLElement {
+export interface OnboardingGuideOptions {
+  readonly appVersion?: string | null;
+  readonly onlineHelp?: OnlineHelpInfoResponse | null;
+}
+
+// Spec: docs/specs/01-auth-security.md#2.3 & docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+export function buildOnboardingGuideElement(
+  doc: Document,
+  options?: OnboardingGuideOptions,
+): HTMLElement {
   const root = el(doc, "div", {
     className: "onboarding-guide",
     attrs: { "data-testid": "onboarding-guide" },
@@ -17,13 +31,15 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
     ]),
   );
 
+  root.appendChild(buildOnlineHelpCardElement(doc, options));
+
   root.appendChild(
     el(doc, "div", { className: "onboarding-callout onboarding-callout--ssl" }, [
       svgSpan(doc, ICONS.lock),
       el(doc, "div", {}, [
-        el(doc, "strong", { text: "公的 CA 証明書による HTTPS / WSS 接続が必要です" }),
+        el(doc, "strong", { text: "公的 CA 証明書による有効な HTTPS 接続が必要です" }),
         el(doc, "span", {
-          text: "車載ブラウザで WebCodecs を動作させるため、Cloudflare Tunnel やリバースプロキシ経由の有効な HTTPS 環境からアクセスしてください。",
+          text: "車載ブラウザで WebCodecs を動作させるため、Cloudflare Workers + WebRTC やリバースプロキシ等の有効な HTTPS 環境からアクセスしてください。",
         }),
       ]),
     ]),
@@ -123,6 +139,70 @@ export function buildOnboardingGuideElement(doc: Document): HTMLElement {
   );
 
   return root;
+}
+
+// Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+export function buildOnlineHelpCardElement(
+  doc: Document,
+  options?: OnboardingGuideOptions,
+): HTMLElement {
+  const helpInfo = options?.onlineHelp ?? null;
+  const docsVersion =
+    helpInfo?.docsVersion ?? resolveOnlineHelpVersionSegment(options?.appVersion ?? null);
+  const helpUrl = helpInfo?.url ?? buildOnlineHelpUrl(options?.appVersion ?? null);
+  const versionLabel = docsVersion === "latest" ? "最新版" : `${docsVersion} 対応`;
+
+  const openLink = el(doc, "a", {
+    className: "btn btn--primary btn--sm",
+    text: "オンラインヘルプを開く",
+    attrs: {
+      href: helpUrl,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      "data-testid": "online-help-link",
+    },
+  });
+
+  const body = el(doc, "div", { className: "online-help-card__body" }, [
+    el(doc, "div", { className: "online-help-card__head" }, [
+      svgSpan(doc, ICONS.help),
+      el(doc, "strong", { text: "オンラインヘルプ（Wiki）" }),
+      el(doc, "span", {
+        className: "online-help-version-badge",
+        text: versionLabel,
+        attrs: { "data-testid": "online-help-version" },
+      }),
+    ]),
+    el(doc, "p", {
+      className: "form-hint",
+      text: "車内では視聴を止めずにスマホで QR コードを読み取って閲覧できます。PC・スマホからは下のボタンで直接開けます。",
+    }),
+    el(doc, "div", {
+      className: "qr-invite-url",
+      text: helpUrl,
+      attrs: { "data-testid": "online-help-url" },
+    }),
+    el(doc, "div", { className: "row-actions" }, [openLink]),
+  ]);
+
+  const children: HTMLElement[] = [body];
+  if (helpInfo !== null && helpInfo.qrSvg.length > 0) {
+    children.push(
+      el(doc, "div", { className: "online-help-card__qr" }, [
+        buildSafeQrElement(doc, helpInfo.qrSvg, "online-help-qr-svg"),
+      ]),
+    );
+  }
+
+  return el(
+    doc,
+    "div",
+    {
+      className: "online-help-card",
+      attrs: { "data-testid": "online-help-card" },
+    },
+    children,
+  );
 }
 
 function featureCard(doc: Document, iconSvg: string, title: string, desc: string): HTMLElement {

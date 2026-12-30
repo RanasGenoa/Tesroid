@@ -6,6 +6,8 @@ import {
 } from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
+import { isWebRtcTurnConfigured } from "../transport/webrtc-ice-provider.js";
+import { INTERNAL_RELAY_HEADER, isInternalRelayRequest } from "../transport/webrtc-relay-client.js";
 import {
   createAuthRateLimitHook,
   createRequireBearerHook,
@@ -19,6 +21,11 @@ import {
   extractVerifiedPinlessDeviceId,
   isRequestPinlessEligible,
 } from "./device-gate-middleware.js";
+import { buildServerOnlineHelpInfo, resolveServerAppVersion } from "./help-info.js";
+
+export interface AuthAndSettingsRouteOptions {
+  readonly internalRelayMarker?: string;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,7 +39,11 @@ const PIN_VERIFY_FAILURE_MESSAGES = {
 } as const;
 
 // Spec: docs/specs/01-auth-security.md#2.1
-export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: AppContainer): void {
+export function registerAuthAndSettingsRoutes(
+  app: FastifyInstance,
+  container: AppContainer,
+  options?: AuthAndSettingsRouteOptions,
+): void {
   const requireBearer = createRequireBearerHook(container.auth);
   const requirePrimaryAuthority = createRequirePrimaryAuthorityHook(
     container.auth,
@@ -61,10 +72,25 @@ export function registerAuthAndSettingsRoutes(app: FastifyInstance, container: A
   const deviceGate = createDeviceGateApiHook(container.deviceAuth);
 
   app.get("/api/status", { preHandler: deviceGate }, (request, reply) => {
+    const appVersion = resolveServerAppVersion();
+    const requestViaRelay = isInternalRelayRequest(
+      request.headers[INTERNAL_RELAY_HEADER],
+      options?.internalRelayMarker,
+    );
     return reply.header("cache-control", "no-store").send({
       ...container.coordinator.getSystemStatus(),
       devicePinlessEligible: isRequestPinlessEligible(request, container.deviceAuth),
+      transportMode: container.env.transportMode ?? "ws",
+      requestViaRelay,
+      webrtcTurnConfigured: isWebRtcTurnConfigured(container.env),
+      ...(appVersion !== null ? { appVersion } : {}),
     });
+  });
+
+  // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
+  app.get("/api/help", { preHandler: deviceGate }, async (_request, reply) => {
+    const info = await buildServerOnlineHelpInfo();
+    return reply.header("cache-control", "no-store").send(info);
   });
 
   app.post("/api/setup", { preHandler: [rateLimitSetup, deviceGate] }, async (request) => {

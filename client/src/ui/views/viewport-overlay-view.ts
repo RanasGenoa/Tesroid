@@ -1,7 +1,13 @@
 import type { HealthResponse } from "@tesroid/shared";
-import { type AppState, type AppStore, isPrimaryAuthorityRole } from "../../state/index.js";
+import {
+  type AppState,
+  type AppStore,
+  connectionPhaseRenderKey,
+  isPrimaryAuthorityRole,
+} from "../../state/index.js";
 import { el, getDoc, touchButton } from "../dom.js";
 import { ICONS, svgSpan } from "../icons.js";
+import { formatConnectionAttemptDetail } from "./connection-status-formatter.js";
 
 export class ViewportOverlayView {
   private readonly store: AppStore;
@@ -45,6 +51,7 @@ export class ViewportOverlayView {
       state.errorBanner ?? "",
       state.health?.powerState ?? "",
       state.health?.encoder.running ? "1" : "0",
+      connectionPhaseRenderKey(state.connectionPhase),
     ].join("|");
     if (renderKey === this.lastRenderKey) {
       return;
@@ -238,6 +245,7 @@ export class ViewportOverlayView {
     }
 
     if (state.wsStatus !== "CONNECTED" && !state.localBufferSurvivalActive) {
+      const attempt = formatConnectionAttemptDetail(state.connectionPhase);
       this.container.replaceChildren(
         el(
           doc,
@@ -250,7 +258,16 @@ export class ViewportOverlayView {
             el(doc, "div", { className: "notice-card" }, [
               el(doc, "div", { className: "spinner" }),
               el(doc, "h2", { text: "再接続中..." }),
-              el(doc, "p", { text: "サーバーとの接続を復旧しています。" }),
+              el(doc, "span", {
+                className: `connection-phase-badge connection-phase-badge--${attempt.tone}`,
+                text: attempt.badge,
+                attrs: { "data-testid": "reconnecting-transport-badge" },
+              }),
+              el(doc, "p", {
+                className: "connection-phase-detail",
+                text: attempt.detail,
+                attrs: { "data-testid": "reconnecting-transport-detail" },
+              }),
               touchButton(
                 doc,
                 "切断",

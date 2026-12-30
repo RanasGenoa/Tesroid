@@ -1,7 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
 import { sanitizeTelemetrySessionId } from "../../domains/observability/index.js";
+import { NodeSystemCpuProbe, type SystemCpuProbePort } from "../../infra/index.js";
+import { INTERNAL_RELAY_HEADER, isInternalRelayRequest } from "../transport/webrtc-relay-client.js";
 import { createLoopbackOrBearerHook } from "./auth-middleware.js";
+
+export interface ObservabilityRouteOptions {
+  readonly cpuProbe?: SystemCpuProbePort;
+  readonly internalRelayMarker?: string;
+}
 
 function parseOptionalLimit(rawLimit: unknown): number | undefined {
   if (typeof rawLimit !== "string" || rawLimit.trim().length === 0) {
@@ -12,15 +19,30 @@ function parseOptionalLimit(rawLimit: unknown): number | undefined {
 }
 
 // Spec: docs/specs/08-observability.md#2.1
-export function registerObservabilityRoutes(app: FastifyInstance, container: AppContainer): void {
+export function registerObservabilityRoutes(
+  app: FastifyInstance,
+  container: AppContainer,
+  options?: ObservabilityRouteOptions,
+): void {
   const requireLoopbackOrBearer = createLoopbackOrBearerHook(container.auth);
+  const cpuProbe = options?.cpuProbe ?? new NodeSystemCpuProbe();
 
   app.get("/api/health", () => {
     return container.coordinator.getHealthStatus();
   });
 
-  app.get("/api/metrics/summary", { preHandler: requireLoopbackOrBearer }, () => {
-    return container.metrics.getSummary();
+  app.get("/api/metrics/summary", { preHandler: requireLoopbackOrBearer }, (request) => {
+    const requestViaRelay = isInternalRelayRequest(
+      request.headers[INTERNAL_RELAY_HEADER],
+      options?.internalRelayMarker,
+    );
+    return {
+      ...container.metrics.getSummary(),
+      server: {
+        ...cpuProbe.sample(),
+        requestViaRelay,
+      },
+    };
   });
 
   app.get<{ Querystring: { readonly limit?: string } }>(

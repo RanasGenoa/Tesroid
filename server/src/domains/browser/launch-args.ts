@@ -216,6 +216,9 @@ export function buildChromeProcessEnv(
     delete env.GALLIUM_DRIVER;
   }
   delete env.TUNNEL_TOKEN;
+  delete env.WEBRTC_RELAY_TOKEN;
+  delete env.WEBRTC_TURN_API_TOKEN;
+  delete env.WEBRTC_ICE_SERVERS;
   // Chrome はソフトウェア描画固定で libva を用いないため、エンコーダ側の検出変数をブラウザへ伝播しない（仕様 06 §2.1）。
   delete env.LIBVA_DRIVER_NAME;
 

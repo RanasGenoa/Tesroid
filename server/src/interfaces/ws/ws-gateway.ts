@@ -1,5 +1,5 @@
 import fastifyWebsocket from "@fastify/websocket";
-import type { WsCloseCode } from "@tesroid/shared";
+import type { TelemetryTransportPath, WsCloseCode } from "@tesroid/shared";
 import type { FastifyInstance } from "fastify";
 import { type RawData, WebSocket } from "ws";
 import type { AppContainer } from "../../app/index.js";
@@ -10,6 +10,7 @@ import {
   extractRawTrustCookie,
   extractVerifiedCarDeviceId,
 } from "../http/device-gate-middleware.js";
+import { INTERNAL_RELAY_HEADER, isInternalRelayRequest } from "../transport/webrtc-relay-client.js";
 
 function toUint8Array(data: RawData): Uint8Array {
   if (data instanceof Uint8Array) {
@@ -27,6 +28,7 @@ export class WsTransportAdapter implements SessionTransportPort {
   readonly deviceId: string | null;
   readonly trustToken: string | null;
   private readonly socket: WebSocket;
+  private readonly transportPath: TelemetryTransportPath;
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
   constructor(
@@ -34,11 +36,17 @@ export class WsTransportAdapter implements SessionTransportPort {
     socket: WebSocket,
     deviceId: string | null = null,
     trustToken: string | null = null,
+    viaRelay = false,
   ) {
     this.id = id;
     this.socket = socket;
     this.deviceId = deviceId;
     this.trustToken = trustToken;
+    this.transportPath = viaRelay ? "ws_relay" : "ws_direct";
+  }
+
+  getTransportPath(): TelemetryTransportPath {
+    return this.transportPath;
   }
 
   // Spec: docs/specs/03-streaming-transport.md#2.1
@@ -64,8 +72,16 @@ export class WsTransportAdapter implements SessionTransportPort {
   }
 }
 
+export interface WebSocketGatewayOptions {
+  readonly internalRelayMarker?: string;
+}
+
 // Spec: docs/specs/03-streaming-transport.md#2.1
-export function registerWebSocketGateway(app: FastifyInstance, container: AppContainer): void {
+export function registerWebSocketGateway(
+  app: FastifyInstance,
+  container: AppContainer,
+  options?: WebSocketGatewayOptions,
+): void {
   let nextConnectionSeq = 1;
   const wsRateLimit = createAuthRateLimitHook({
     rateLimiter: container.authRateLimiter,
@@ -85,7 +101,17 @@ export function registerWebSocketGateway(app: FastifyInstance, container: AppCon
         const connectionId = `ws-${nextConnectionSeq++}`;
         const deviceId = extractVerifiedCarDeviceId(request, container.deviceAuth);
         const trustToken = extractRawTrustCookie(request);
-        const transport = new WsTransportAdapter(connectionId, socket, deviceId, trustToken);
+        const viaRelay = isInternalRelayRequest(
+          request.headers[INTERNAL_RELAY_HEADER],
+          options?.internalRelayMarker,
+        );
+        const transport = new WsTransportAdapter(
+          connectionId,
+          socket,
+          deviceId,
+          trustToken,
+          viaRelay,
+        );
         container.coordinator.handleWsOpen(transport);
 
         let messageChain = Promise.resolve();
