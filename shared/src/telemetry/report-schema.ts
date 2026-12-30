@@ -81,6 +81,21 @@ export interface TelemetryReportPayload {
   readonly error?: TelemetryReportErrorSummary;
 }
 
+export type TelemetryReportingForcedOffReason = "do_not_track" | "env_disabled" | "no_endpoint";
+
+export interface TelemetryReportingStatus {
+  readonly enabled: boolean;
+  readonly effectiveEnabled: boolean;
+  readonly forcedOff: boolean;
+  readonly forcedOffReason: TelemetryReportingForcedOffReason | null;
+  readonly enrolled: boolean;
+  readonly instanceId: string | null;
+  readonly revoked: boolean;
+  readonly bufferedSamples: number;
+  readonly dailySentCount: number;
+  readonly dailyLimit: number;
+}
+
 const PLATFORM_SET = new Set<string>(["linux", "darwin", "win32", "freebsd"]);
 const ARCH_SET = new Set<string>(["x64", "arm64", "arm", "ia32"]);
 const ENCODER_SET = new Set<string>(["nvenc", "vaapi", "qsv", "videotoolbox", "libx264"]);

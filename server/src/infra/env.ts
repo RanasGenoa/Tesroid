@@ -66,9 +66,9 @@ export const SERVER_ENV_DEFAULTS = {
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
   allowFileUrl: false,
-  telemetryReportingForcedOff: true,
-  telemetryReportingForcedOffReason: "no_endpoint" as TelemetryReportingForcedOffReason,
-  telemetryEndpointUrl: null as string | null,
+  telemetryReportingForcedOff: false,
+  telemetryReportingForcedOffReason: null as TelemetryReportingForcedOffReason,
+  telemetryEndpointUrl: "https://tesroid-telemetry-worker.rtentx.workers.dev/",
 } as const;
 
 export interface EnvReader {
@@ -255,7 +255,11 @@ function parseTelemetryReportingEnv(raw: Readonly<Record<string, string | undefi
   if (enabledRaw === "false" || enabledRaw === "0") {
     return { forcedOff: true, forcedOffReason: "env_disabled", endpointUrl: null };
   }
-  const endpointUrl = parseHttpsUrl(raw.TELEMETRY_ENDPOINT_URL);
+  const rawEndpoint =
+    raw.TELEMETRY_ENDPOINT_URL === undefined
+      ? SERVER_ENV_DEFAULTS.telemetryEndpointUrl
+      : raw.TELEMETRY_ENDPOINT_URL;
+  const endpointUrl = parseHttpsUrl(rawEndpoint);
   if (endpointUrl === null) {
     return { forcedOff: true, forcedOffReason: "no_endpoint", endpointUrl: null };
   }

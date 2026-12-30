@@ -316,9 +316,21 @@ describe("仕様 09 AC-12 TELEMETRY_REPORTING_ENABLED / TELEMETRY_ENDPOINT_URL /
 
     expect(
       parseServerEnv({
+        TELEMETRY_ENDPOINT_URL: "",
+      }).telemetryReportingForcedOffReason,
+    ).toBe("no_endpoint");
+
+    expect(
+      parseServerEnv({
         TELEMETRY_ENDPOINT_URL: "http://insecure.example.com",
       }).telemetryReportingForcedOffReason,
     ).toBe("no_endpoint");
+
+    const defaultEnv = parseServerEnv({});
+    expect(defaultEnv.telemetryReportingForcedOff).toBe(false);
+    expect(defaultEnv.telemetryEndpointUrl).toBe(
+      "https://tesroid-telemetry-worker.rtentx.workers.dev/",
+    );
 
     const okEnv = parseServerEnv({
       TELEMETRY_ENDPOINT_URL: "https://telemetry.example.workers.dev",
