@@ -367,7 +367,12 @@ export function createAppContainer(
     new TelemetryReporter({
       envPolicy: {
         forcedOff: env.telemetryReportingForcedOff ?? true,
-        forcedOffReason: env.telemetryReportingForcedOffReason ?? "no_endpoint",
+        forcedOffReason:
+          env.telemetryReportingForcedOffReason !== undefined
+            ? env.telemetryReportingForcedOffReason
+            : env.telemetryReportingForcedOff === false
+              ? null
+              : "no_endpoint",
         endpointUrl: telemetryEndpointUrl,
       },
       identityStore: telemetryIdentityStore,
