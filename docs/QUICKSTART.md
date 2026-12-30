@@ -99,6 +99,12 @@ node setup.mjs
 
 お使いの環境（**A: Linux / B: NAS / C: Windows**）のセクションだけ実施してください。
 
+> [!NOTE]
+> **既存の Tesroid 環境（v2.x / VPS 等）から切り替える場合**
+> - **イメージと `docker-compose.yml` の両方を v3.0 最新版へ更新してください**（`git pull` または最新 `docker-compose.yml` の再取得＋`docker compose pull`）。v2.x 時代の古い `docker-compose.yml` には `TRANSPORT_MODE` / `WEBRTC_*` の転送定義がないため、`.env` に追記してもコンテナへ渡らず `HOME_OFFLINE` になります。
+> - すでに `.env` がある場合は上書きせず、Step 1-B の 7 変数を追記して `docker compose up -d` でコンテナを再作成してください（`restart` では環境変数が反映されません）。
+> - 既存の LAN / VPS（nginx）経由の WebSocket 接続も併用したい場合は `TRANSPORT_MODE=both` を指定します。
+
 ### A. Linux（Ubuntu / Debian / ミニ PC）
 
 1. Intel / AMD GPU を使う場合は `/dev/dri` とユーザー権限を確認します（NVIDIA GPU は NVIDIA Container Toolkit を事前導入）：
@@ -107,7 +113,7 @@ node setup.mjs
    sudo usermod -aG render,video,docker "$USER"
    # 権限反映のため一度ログアウト＆再ログイン
    ```
-2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから `.env` を作成します（`COMPOSE_PROFILES` は Intel/AMD=`vaapi`、NVIDIA=`nvidia`、GPU なし=`cpu`）：
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから `.env` を作成します（方法 A の `setup.mjs` で出力された 7 行をそのまま貼り付けられます。`COMPOSE_PROFILES` は Intel/AMD=`vaapi`、NVIDIA=`nvidia`、GPU なし=`cpu`）：
    ```bash
    # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
    cd ../..
@@ -125,10 +131,11 @@ node setup.mjs
    EOF
    chmod 600 .env
    ```
-3. 起動してヘルスチェックを確認します（初回のみ Chrome 自動取得に 1〜2 分かかります）：
+3. 起動してヘルスチェックと Worker リレー接続ログ（`webrtc_relay_lifecycle` で `phase: "connected"`）を確認します（初回のみ Chrome 自動取得に 1〜2 分かかります）：
    ```bash
    docker compose up -d
    curl -s http://127.0.0.1:9001/api/health
+   docker logs tesroid 2>&1 | grep webrtc_relay | tail -n 5
    ```
 
 ### B. NAS（TrueNAS SCALE / UGREEN / QNAP / Synology）
@@ -168,6 +175,8 @@ volumes:
 > - 搭載メモリに余裕のある NAS（8 GB 以上）では `shm_size: "2g"` に増やしても問題ありません。
 > - GUI の Key / Value フォームに個別入力する場合、`WEBRTC_ICE_SERVERS` の Value 欄には外側の `'...'` を付けず `[{"urls":"stun:stun.l.google.com:19302"}]` と入力してください。
 
+プロジェクトを起動し、コンテナログに `webrtc_relay_lifecycle`（`phase: "connected"`）が出ていることを確認してください。
+
 ### C. Windows 10 / 11（Docker Desktop for Windows）
 
 > [!NOTE]
@@ -177,7 +186,7 @@ volumes:
    ```powershell
    docker info --format "{{.OSType}} / {{.KernelVersion}}"
    ```
-2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから BOM なし UTF-8 の `.env` を作成します：
+2. Step 1-B で `deploy/relay-worker` に移動している場合は、リポジトリルート（`docker-compose.yml` がある場所）へ戻ってから BOM なし UTF-8 の `.env` を作成します（方法 A の `setup.mjs` で出力された 7 行をそのまま貼り付けられます）：
    ```powershell
    # Step 1-B から続けて実行する場合（deploy/relay-worker からルートへ戻る）
    cd ../..
@@ -195,10 +204,11 @@ volumes:
    "@ -replace "`r`n", "`n"
    [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), ($envText.TrimEnd() + "`n"), (New-Object System.Text.UTF8Encoding($false)))
    ```
-3. 起動してヘルスチェックを確認します：
+3. 起動してヘルスチェックと Worker リレー接続ログ（`webrtc_relay_lifecycle` で `phase: "connected"`）を確認します：
    ```powershell
    docker compose up -d
    curl.exe -s http://127.0.0.1:9001/api/health
+   docker logs tesroid 2>&1 | Select-String webrtc_relay | Select-Object -Last 5
    ```
 
 ---
@@ -210,6 +220,10 @@ volumes:
 3. テスラ車載ブラウザで同じ URL を開き、管理用スマホで承認して接続します。
 4. 映像が映ったら、HUD 右端の歯車アイコン ➔ **「品質統計」** タブで、テスラ車載ブラウザでは **`WebRTCリレー (TURN)`** と表示されれば導入完了です（PC / スマホ等では `WebRTCリレー (P2P)` になる場合もあります）。
 
+> [!TIP]
+> **`HOME_OFFLINE`（`Home Tesroid is not connected`）と表示される場合**:
+> Worker 側は正常に動作していますが、Tesroid コンテナからの外向き接続が未確立です。v3.0 へのイメージ更新、`TRANSPORT_MODE=webrtc`（または `both`）、`WEBRTC_SIGNALING_URL` 末尾の `/_relay/connect`、`WEBRTC_RELAY_TOKEN` の一致を確認してください（詳細は **[トラブルシューティング（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/reference/troubleshooting)**）。
+
 > [!WARNING]
 > **TURN で繋がらない場合**:
 > ① デバイス認証が ON かつ承認済み端末であること、② `WEBRTC_TURN_API_URL` の `<TURN_KEY_ID>` と `WEBRTC_TURN_API_TOKEN` に空白・改行がないことを確認してください。自前 `coturn` 運用等の詳細は **[方式 4: TURN リレー詳細（オンラインヘルプ）](https://ranasgenoa.github.io/Tesroid/latest/network/turn-relay)** を参照してください。
@@ -219,9 +233,14 @@ volumes:
 ## アップデート方法
 
 ```bash
+git pull  # ZIP 導入の場合は最新の docker-compose.yml を再取得
 docker compose pull
 docker compose up -d --remove-orphans
 ```
+
+> [!WARNING]
+> **v2.x から v3.0 へ更新する際の注意**
+> v2.x 時代の古い `docker-compose.yml` には `TRANSPORT_MODE` や `WEBRTC_*` 環境変数の定義が含まれていないため、`docker compose pull` だけでは `.env` の WebRTC 設定がコンテナへ渡らず `HOME_OFFLINE` になります。必ず `docker-compose.yml` 自体も最新版へ更新してから `docker compose up -d` を実行してください。
 
 ---
 
