@@ -1,0 +1,329 @@
+import {
+  TELEMETRY_BATCH_FLUSH_INTERVAL_MS,
+  TELEMETRY_ERROR_DEDUP_WINDOW_MS,
+  type TelemetryReportEnvInfo,
+  type TelemetryReportSample,
+} from "@tesroid/shared";
+import { describe, expect, it } from "vitest";
+import {
+  type TelemetryCryptoPort,
+  type TelemetryEnrollRequest,
+  type TelemetryHttpClientPort,
+  type TelemetryIdentity,
+  type TelemetryIdentityStorePort,
+  type TelemetryPostRequest,
+  TelemetryReporter,
+  type TelemetryReportingEnvPolicy,
+} from "../../src/domains/observability/index.js";
+import { parseServerEnv } from "../../src/infra/env.js";
+import {
+  generateEd25519Identity,
+  signTelemetryRequest,
+  solvePowChallenge,
+  verifyTelemetrySignature,
+} from "../../src/infra/telemetry-crypto.js";
+
+const SAMPLE_ENV: TelemetryReportEnvInfo = {
+  appVersion: "3.0.0",
+  nodeMajor: 22,
+  osPlatform: "linux",
+  osArch: "x64",
+  inDocker: true,
+  transportMode: "both",
+  relayEnabled: true,
+  turnConfigured: true,
+  deviceGateEnabled: true,
+  encoderBackend: "vaapi",
+  encoderFallbackCount: 0,
+};
+
+function makeSample(offsetSec = 0): TelemetryReportSample {
+  return {
+    ts: new Date(Date.parse("2026-12-30T06:00:00.000Z") + offsetSec * 1000).toISOString(),
+    transportPath: "webrtc_relay_p2p",
+    streamingState: "LIVE",
+    fps: 58.9,
+    minFps: 50.0,
+    rttMs: 31.2,
+    bitrateKbps: 2000,
+    droppedFrames: 0,
+    decoderErrors: 0,
+    signedDriftMs: -3.5,
+    playbackStallCount: 0,
+  };
+}
+
+class InMemoryIdentityStore implements TelemetryIdentityStorePort {
+  saved: TelemetryIdentity | null = null;
+  clearCount = 0;
+
+  async load(): Promise<TelemetryIdentity | null> {
+    return this.saved;
+  }
+  async save(identity: TelemetryIdentity): Promise<void> {
+    this.saved = identity;
+  }
+  async clear(): Promise<void> {
+    this.saved = null;
+    this.clearCount += 1;
+  }
+}
+
+class FakeTelemetryHttpClient implements TelemetryHttpClientPort {
+  challengeCalls = 0;
+  enrollCalls: TelemetryEnrollRequest[] = [];
+  postCalls: TelemetryPostRequest[] = [];
+  nextPostStatus = 202;
+  throwOnPost = false;
+
+  async fetchChallenge() {
+    this.challengeCalls += 1;
+    return { challenge: "test-challenge-token", difficulty: 8, expiresAt: 1_900_000_000 };
+  }
+
+  async enroll(req: TelemetryEnrollRequest) {
+    this.enrollCalls.push(req);
+    return {
+      status: 201,
+      data: {
+        instanceId: `inst-${this.enrollCalls.length}`.padEnd(32, "0"),
+        enrolledAt: "2026-12-30T06:00:00.000Z",
+      },
+    };
+  }
+
+  async postMetrics(req: TelemetryPostRequest) {
+    if (this.throwOnPost) {
+      throw new Error("Network timeout");
+    }
+    this.postCalls.push(req);
+    return {
+      status: this.nextPostStatus,
+      ok: this.nextPostStatus >= 200 && this.nextPostStatus < 300,
+    };
+  }
+}
+
+const REAL_CRYPTO: TelemetryCryptoPort = {
+  generateIdentity: generateEd25519Identity,
+  sign: signTelemetryRequest,
+  solvePow: solvePowChallenge,
+};
+
+const ACTIVE_POLICY: TelemetryReportingEnvPolicy = {
+  forcedOff: false,
+  forcedOffReason: null,
+  endpointUrl: "https://telemetry.example.workers.dev",
+};
+
+describe("仕様 08 AC-17 匿名テレメトリ既定 OFF・DO_NOT_TRACK 優先・外部通信ゼロ", () => {
+  it("performs zero crypto, PoW, or HTTP calls when disabled by default or forcedOff", async () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+    });
+
+    await reporter.recordSample(makeSample());
+    await reporter.flushSessionEnd();
+    await reporter.recordError("cdp_disconnect", "CDP_CLOSED");
+    await reporter.maybeSendHeartbeat();
+
+    expect(http.challengeCalls).toBe(0);
+    expect(http.enrollCalls).toHaveLength(0);
+    expect(http.postCalls).toHaveLength(0);
+    expect(store.saved).toBeNull();
+
+    // Even when user toggles enabled=true, DO_NOT_TRACK forcedOff blocks all traffic
+    const forcedOffReporter = new TelemetryReporter({
+      envPolicy: { forcedOff: true, forcedOffReason: "do_not_track", endpointUrl: null },
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+    });
+    forcedOffReporter.setEnabled(true);
+    await forcedOffReporter.maybeSendHeartbeat();
+    expect(http.challengeCalls).toBe(0);
+    expect(http.postCalls).toHaveLength(0);
+    expect(forcedOffReporter.getStatus().effectiveEnabled).toBe(false);
+  });
+});
+
+describe("仕様 08 AC-19 オプトイン登録・Ed25519 署名・匿名 ID リセット", () => {
+  it("enrolls with PoW + Ed25519, signs requests validly, and rotates identity on reset", async () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+    let nowMs = Date.parse("2026-12-30T06:00:00.000Z");
+
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+      now: () => nowMs,
+    });
+
+    reporter.setEnabled(true);
+    const sent = await reporter.maybeSendHeartbeat();
+    expect(sent).toBe(true);
+    expect(http.enrollCalls).toHaveLength(1);
+    expect(http.postCalls).toHaveLength(1);
+
+    const firstReq = http.postCalls[0];
+    const firstPub = http.enrollCalls[0]?.publicKey;
+    expect(firstReq).toBeDefined();
+    expect(firstPub).toBeDefined();
+    if (!firstReq || !firstPub) {
+      throw new Error("Expected first request and public key");
+    }
+    expect(
+      verifyTelemetrySignature(
+        firstPub,
+        firstReq.timestampSec,
+        firstReq.rawBody,
+        firstReq.signature,
+      ),
+    ).toBe(true);
+
+    // Reset identity -> clears store and enrolls fresh keypair on next send
+    await reporter.resetIdentity();
+    expect(store.clearCount).toBe(1);
+    expect(reporter.getStatus().enrolled).toBe(false);
+
+    nowMs += 7 * 60 * 60 * 1000;
+    const sentAfterReset = await reporter.maybeSendHeartbeat();
+    expect(sentAfterReset).toBe(true);
+    expect(http.enrollCalls).toHaveLength(2);
+    expect(http.enrollCalls[1]?.publicKey).not.toBe(firstPub);
+  });
+});
+
+describe("仕様 08 AC-20 10 秒サンプル 5 分バッチ・重複排除・日次上限・403 自動停止", () => {
+  it("flushes metrics_batch after 5 minutes and on session end, deduplicates errors, enforces daily cap, and stops on 403", async () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+    let nowMs = Date.parse("2026-12-30T06:00:00.000Z");
+
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+      now: () => nowMs,
+      dailyLimit: 4,
+    });
+    reporter.setEnabled(true);
+
+    // Buffered before 5-min window
+    expect(await reporter.recordSample(makeSample(0))).toBe(false);
+    expect(http.postCalls).toHaveLength(0);
+
+    // After 5 min -> triggers batch flush (1/4)
+    nowMs += TELEMETRY_BATCH_FLUSH_INTERVAL_MS;
+    expect(await reporter.recordSample(makeSample(300))).toBe(true);
+    expect(http.postCalls).toHaveLength(1);
+    const batchBody = JSON.parse(http.postCalls[0]?.rawBody ?? "{}") as {
+      eventType: string;
+      samples: unknown[];
+    };
+    expect(batchBody.eventType).toBe("metrics_batch");
+    expect(batchBody.samples).toHaveLength(2);
+
+    // Session end flushes remaining sample (2/4)
+    nowMs += 10_000;
+    expect(await reporter.recordSample(makeSample(310))).toBe(false);
+    expect(await reporter.flushSessionEnd()).toBe(true);
+    expect(http.postCalls).toHaveLength(2);
+
+    // Error deduplication within 10 minutes (3/4)
+    expect(await reporter.recordError("webrtc_ice_failed", "ICE_TIMEOUT")).toBe(true);
+    expect(await reporter.recordError("webrtc_ice_failed", "ICE_TIMEOUT")).toBe(false);
+    expect(http.postCalls).toHaveLength(3);
+
+    // After 10 min window -> sends aggregated occurrences=2 (4/4)
+    nowMs += TELEMETRY_ERROR_DEDUP_WINDOW_MS;
+    expect(await reporter.recordError("webrtc_ice_failed", "ICE_TIMEOUT")).toBe(true);
+    const errBody = JSON.parse(http.postCalls[3]?.rawBody ?? "{}") as {
+      error: { occurrences: number };
+    };
+    expect(errBody.error.occurrences).toBe(2);
+
+    // 5th event in same UTC day blocked by dailyLimit=4
+    expect(await reporter.maybeSendHeartbeat()).toBe(false);
+    expect(http.postCalls).toHaveLength(4);
+
+    // Next UTC day resets quota, then 403 revokes and permanently halts auto-sending
+    nowMs += 24 * 60 * 60 * 1000;
+    http.nextPostStatus = 403;
+    expect(await reporter.maybeSendHeartbeat()).toBe(false);
+    expect(reporter.getStatus().revoked).toBe(true);
+    expect(reporter.isEffectiveEnabled()).toBe(false);
+
+    const callsAfterRevoke = http.postCalls.length;
+    await reporter.recordError("cdp_disconnect", "CDP_LOST");
+    expect(http.postCalls.length).toBe(callsAfterRevoke);
+  });
+});
+
+describe("仕様 08 AC-21 fail-open・非ブロッキング & AC-22 プレビュー非送信", () => {
+  it("never throws on network failure and generates preview without HTTP calls", async () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+    http.throwOnPost = true;
+
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+    });
+    reporter.setEnabled(true);
+
+    // Preview does not trigger challenge, enroll, or post
+    const preview = reporter.buildPreview();
+    expect(preview.schemaVersion).toBe(1);
+    expect(preview.eventType).toBe("heartbeat");
+    expect(http.challengeCalls).toBe(0);
+
+    // Network throw is swallowed safely (fail-open)
+    await expect(reporter.maybeSendHeartbeat()).resolves.toBe(false);
+  });
+});
+
+describe("仕様 09 AC-12 TELEMETRY_REPORTING_ENABLED / TELEMETRY_ENDPOINT_URL / DO_NOT_TRACK 環境変数パース", () => {
+  it("enforces forcedOff on DO_NOT_TRACK=1, false/0, or non-https/empty endpoint URL", () => {
+    expect(
+      parseServerEnv({
+        DO_NOT_TRACK: "1",
+        TELEMETRY_ENDPOINT_URL: "https://telemetry.example.workers.dev",
+      }).telemetryReportingForcedOffReason,
+    ).toBe("do_not_track");
+
+    expect(
+      parseServerEnv({
+        TELEMETRY_REPORTING_ENABLED: "false",
+        TELEMETRY_ENDPOINT_URL: "https://telemetry.example.workers.dev",
+      }).telemetryReportingForcedOffReason,
+    ).toBe("env_disabled");
+
+    expect(
+      parseServerEnv({
+        TELEMETRY_ENDPOINT_URL: "http://insecure.example.com",
+      }).telemetryReportingForcedOffReason,
+    ).toBe("no_endpoint");
+
+    const okEnv = parseServerEnv({
+      TELEMETRY_ENDPOINT_URL: "https://telemetry.example.workers.dev",
+    });
+    expect(okEnv.telemetryReportingForcedOff).toBe(false);
+    expect(okEnv.telemetryEndpointUrl).toBe("https://telemetry.example.workers.dev/");
+  });
+});
