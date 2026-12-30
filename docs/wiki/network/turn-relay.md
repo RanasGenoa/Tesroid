@@ -11,7 +11,7 @@ description: テスラ車載ブラウザの WebRTC 接続で必須となる TURN
 
 ## 選択肢 A: Cloudflare Realtime (Calls) TURN（最も簡単・月 1,000 GB 無料）
 
-Tesroid v2.4 は Cloudflare Realtime TURN の **時限クレデンシャル自動発行 API** にネイティブ対応しています。
+Tesroid v3.0 は Cloudflare Realtime TURN の **時限クレデンシャル自動発行 API** にネイティブ対応しています。
 
 ### 料金と安全ガード（必読）
 

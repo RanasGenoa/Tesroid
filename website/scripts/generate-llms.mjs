@@ -37,6 +37,7 @@ const SECTIONS = [
     pages: [
       { file: "nas/index.md", route: "/nas/" },
       { file: "reference/env.md", route: "/reference/env" },
+      { file: "reference/telemetry.md", route: "/reference/telemetry" },
       { file: "reference/troubleshooting.md", route: "/reference/troubleshooting" },
     ],
   },

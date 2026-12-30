@@ -74,6 +74,7 @@ export default defineConfig({
         items: [
           { text: "NAS 別ガイド（TrueNAS / UGREEN / QNAP 等）", link: "/nas/" },
           { text: "環境変数リファレンス", link: "/reference/env" },
+          { text: "匿名テレメトリとプライバシー", link: "/reference/telemetry" },
           { text: "品質統計・トラブルシューティング", link: "/reference/troubleshooting" },
         ],
       },
