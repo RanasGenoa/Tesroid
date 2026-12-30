@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { TELEMETRY_POW_MAX_DIFFICULTY } from "@tesroid/shared";
 
 export interface GeneratedTelemetryIdentity {
   readonly instanceId: string;
@@ -81,15 +82,40 @@ export function verifyTelemetrySignature(
   }
 }
 
-export function solvePowChallenge(
+export interface SolvePowOptions {
+  readonly maxIterations?: number;
+  readonly chunkSize?: number;
+  readonly maxDurationMs?: number;
+}
+
+const DEFAULT_POW_MAX_ITERATIONS = 5_000_000;
+const DEFAULT_POW_CHUNK_SIZE = 2_000;
+const DEFAULT_POW_MAX_DURATION_MS = 10_000;
+
+export async function solvePowChallenge(
   challenge: string,
   difficulty: number,
-  maxIterations = 10_000_000,
-): string | null {
-  if (!Number.isInteger(difficulty) || difficulty < 0 || difficulty > 28) {
+  options?: SolvePowOptions,
+): Promise<string | null> {
+  if (
+    !Number.isInteger(difficulty) ||
+    difficulty < 0 ||
+    difficulty > TELEMETRY_POW_MAX_DIFFICULTY
+  ) {
     return null;
   }
+  const maxIterations = Math.max(1, options?.maxIterations ?? DEFAULT_POW_MAX_ITERATIONS);
+  const chunkSize = Math.max(1, options?.chunkSize ?? DEFAULT_POW_CHUNK_SIZE);
+  const maxDurationMs = Math.max(1, options?.maxDurationMs ?? DEFAULT_POW_MAX_DURATION_MS);
+  const startedAt = performance.now();
+
   for (let i = 0; i < maxIterations; i++) {
+    if (i > 0 && i % chunkSize === 0) {
+      if (performance.now() - startedAt >= maxDurationMs) {
+        return null;
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     const nonce = i.toString(36);
     const digest = crypto.createHash("sha256").update(`${challenge}:${nonce}`).digest();
     if (hasLeadingZeroBits(digest, difficulty)) {

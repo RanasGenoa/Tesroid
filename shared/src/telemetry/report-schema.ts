@@ -7,6 +7,7 @@ export const TELEMETRY_DAILY_LOCAL_LIMIT = 400;
 export const TELEMETRY_ERROR_DEDUP_WINDOW_MS = 10 * 60 * 1000;
 export const TELEMETRY_BATCH_FLUSH_INTERVAL_MS = 5 * 60 * 1000;
 export const TELEMETRY_HEARTBEAT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const TELEMETRY_POW_MAX_DIFFICULTY = 22;
 
 export type TelemetryReportEventType = "heartbeat" | "metrics_batch" | "error_summary";
 
@@ -119,7 +120,13 @@ const ERROR_CATEGORY_SET = new Set<string>([
 ]);
 
 const VERSION_PATTERN = /^[0-9A-Za-z._-]{1,32}$/;
-const CODE_PATTERN = /^[A-Z0-9_.-]{1,64}$/;
+const CODE_PATTERN = /^[A-Z0-9_-]{1,64}$/;
+const URL_PATTERN = /(?:https?|wss?):\/\/\S+/gi;
+const IPV4_PATTERN = /(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?/g;
+const IPV6_BRACKET_PATTERN = /\[[0-9a-fA-F:]+\](?::\d{1,5})?/g;
+const IPV6_PATTERN =
+  /(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,6}:/g;
+const DOMAIN_PATTERN = /(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}(?::\d{1,5})?/g;
 const APP_FRAME_PATTERN =
   /((?:shared|server|client)\/(?:src|dist)\/[A-Za-z0-9_./-]{1,120}):(\d{1,6})/;
 
@@ -168,10 +175,17 @@ export function normalizeEncoderBackend(raw: string): TelemetryEncoderBackend {
 }
 
 export function normalizeErrorCode(raw: string): string {
-  const cleaned = raw
+  const redacted = raw
+    .replace(URL_PATTERN, " ")
+    .replace(IPV6_BRACKET_PATTERN, " ")
+    .replace(IPV4_PATTERN, " ")
+    .replace(IPV6_PATTERN, " ")
+    .replace(DOMAIN_PATTERN, " ");
+  const cleaned = redacted
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9_.-]/g, "_")
+    .replace(/[^A-Z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
     .slice(0, 64);
   return CODE_PATTERN.test(cleaned) ? cleaned : "UNKNOWN_ERROR";
 }

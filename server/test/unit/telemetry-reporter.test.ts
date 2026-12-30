@@ -1,6 +1,7 @@
 import {
   TELEMETRY_BATCH_FLUSH_INTERVAL_MS,
   TELEMETRY_ERROR_DEDUP_WINDOW_MS,
+  TELEMETRY_POW_MAX_DIFFICULTY,
   type TelemetryReportEnvInfo,
   type TelemetryReportSample,
 } from "@tesroid/shared";
@@ -272,8 +273,8 @@ describe("仕様 08 AC-20 10 秒サンプル 5 分バッチ・重複排除・日
   });
 });
 
-describe("仕様 08 AC-21 fail-open・非ブロッキング & AC-22 プレビュー非送信", () => {
-  it("never throws on network failure and generates preview without HTTP calls", async () => {
+describe("仕様 08 AC-21 テレメトリ送信器の fail-open・非ブロッキング PoW", () => {
+  it("never throws on network failure", async () => {
     const store = new InMemoryIdentityStore();
     const http = new FakeTelemetryHttpClient();
     http.throwOnPost = true;
@@ -287,14 +288,56 @@ describe("仕様 08 AC-21 fail-open・非ブロッキング & AC-22 プレビュ
     });
     reporter.setEnabled(true);
 
-    // Preview does not trigger challenge, enroll, or post
+    await expect(reporter.maybeSendHeartbeat()).resolves.toBe(false);
+  });
+
+  it("rejects excessive PoW difficulty, yields to the event loop, and honors iteration/time caps", async () => {
+    expect(await solvePowChallenge("ch", TELEMETRY_POW_MAX_DIFFICULTY + 1)).toBeNull();
+    expect(await solvePowChallenge("ch", 28)).toBeNull();
+
+    let yielded = false;
+    const timer = setImmediate(() => {
+      yielded = true;
+    });
+    const nonce = await solvePowChallenge("yield-test", 8, {
+      chunkSize: 1,
+      maxIterations: 10_000,
+    });
+    clearImmediate(timer);
+    expect(nonce).not.toBeNull();
+    expect(yielded).toBe(true);
+
+    expect(await solvePowChallenge("cap-test", 20, { maxIterations: 3, chunkSize: 1 })).toBeNull();
+    expect(
+      await solvePowChallenge("time-test", 20, {
+        maxIterations: 5_000_000,
+        chunkSize: 1,
+        maxDurationMs: 1,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("仕様 08 AC-22 テレメトリ送信器のプレビュー生成（外部非送信）", () => {
+  it("generates preview without HTTP calls", () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+    });
+    reporter.setEnabled(true);
+
     const preview = reporter.buildPreview();
     expect(preview.schemaVersion).toBe(1);
     expect(preview.eventType).toBe("heartbeat");
     expect(http.challengeCalls).toBe(0);
-
-    // Network throw is swallowed safely (fail-open)
-    await expect(reporter.maybeSendHeartbeat()).resolves.toBe(false);
+    expect(http.enrollCalls).toHaveLength(0);
+    expect(http.postCalls).toHaveLength(0);
   });
 });
 

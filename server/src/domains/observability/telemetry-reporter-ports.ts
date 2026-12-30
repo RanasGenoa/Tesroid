@@ -64,5 +64,5 @@ export interface TelemetryCryptoPort {
     readonly privateKeyPem: string;
   };
   sign(privateKeyPem: string, timestampSec: number, rawBody: string): string;
-  solvePow(challenge: string, difficulty: number): string | null;
+  solvePow(challenge: string, difficulty: number): Promise<string | null>;
 }

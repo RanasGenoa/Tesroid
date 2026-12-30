@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { TELEMETRY_POW_MAX_DIFFICULTY } from "@tesroid/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAppContainer } from "../../src/app/index.js";
 import {
@@ -31,7 +32,7 @@ afterEach(async () => {
   }
 });
 
-describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クライアント", () => {
+describe("仕様 08 AC-19 匿名 ID の 0600 永続化と HTTP ワイヤープロトコルヘッダー送信", () => {
   it("persists identity with 0600 permissions and config store defaults to false", async () => {
     const dir = await makeTempDir();
     const store = new NodeAtomicJsonStore();
@@ -66,7 +67,7 @@ describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クラ
     expect(await cfgStore.loadConfig()).toEqual({ enabled: false, consentDecided: true });
   });
 
-  it("sends wire-protocol headers and fails open on network errors", async () => {
+  it("sends wire-protocol headers for challenge, enroll, and signed metrics", async () => {
     const recordedRequests: Array<{ url: string; method: string; headers: Headers; body: string }> =
       [];
 
@@ -119,8 +120,11 @@ describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クラ
     expect(recordedRequests[2]?.headers.get("x-timestamp")).toBe("1767078000");
     expect(recordedRequests[2]?.headers.get("x-signature")).toBe("sig-xyz");
     expect(recordedRequests[2]?.headers.get("user-agent")).toBe("Tesroid");
+  });
+});
 
-    // Fail-open when fetch throws (timeout / unreachable)
+describe("仕様 08 AC-21 HTTP クライアントの fail-open 挙動と過大 PoW difficulty 拒否", () => {
+  it("fails open on network errors", async () => {
     const failingClient = new NodeTelemetryHttpClient({
       endpointUrl: "https://telemetry.example.workers.dev",
       fetchFn: async () => {
@@ -147,6 +151,22 @@ describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クラ
         rawBody: "{}",
       }),
     ).toEqual({ status: 0, ok: false });
+  });
+
+  it("rejects challenges whose difficulty exceeds TELEMETRY_POW_MAX_DIFFICULTY", async () => {
+    const highDiffClient = new NodeTelemetryHttpClient({
+      endpointUrl: "https://telemetry.example.workers.dev",
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            challenge: "too-hard",
+            difficulty: TELEMETRY_POW_MAX_DIFFICULTY + 1,
+            expiresAt: 1_900_000_000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    expect(await highDiffClient.fetchChallenge()).toBeNull();
   });
 });
 

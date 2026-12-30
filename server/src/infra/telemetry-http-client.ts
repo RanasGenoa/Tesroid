@@ -1,3 +1,5 @@
+import { TELEMETRY_POW_MAX_DIFFICULTY } from "@tesroid/shared";
+
 const DEFAULT_TIMEOUT_MS = 3_000;
 const MINIMAL_USER_AGENT = "Tesroid";
 
@@ -42,7 +44,7 @@ function isChallengeResponse(value: unknown): value is TelemetryHttpChallengeRes
     typeof rec.difficulty === "number" &&
     Number.isInteger(rec.difficulty) &&
     rec.difficulty >= 0 &&
-    rec.difficulty <= 28 &&
+    rec.difficulty <= TELEMETRY_POW_MAX_DIFFICULTY &&
     typeof rec.expiresAt === "number" &&
     Number.isFinite(rec.expiresAt)
   );

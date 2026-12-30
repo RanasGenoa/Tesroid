@@ -120,7 +120,13 @@ describe("仕様 08 AC-18 匿名テレメトリ allowlist 再構成・PII 除去
     expect(payload.samples?.[0]?.ts).toBe(makeSample(25).ts);
     expect(byteLength).toBeLessThanOrEqual(TELEMETRY_MAX_PAYLOAD_BYTES);
 
-    expect(normalizeErrorCode("ice_failed:203.0.113.1")).toBe("ICE_FAILED_203.0.113.1");
+    expect(normalizeErrorCode("ice_failed:203.0.113.1")).toBe("ICE_FAILED");
+    expect(normalizeErrorCode("ice_failed:[2001:db8::1]:443")).toBe("ICE_FAILED");
+    expect(normalizeErrorCode("connect_failed:https://secret.example.com/path")).toBe(
+      "CONNECT_FAILED",
+    );
+    expect(normalizeErrorCode("dns_fail_my-nas.internal.local:9001")).toBe("DNS_FAIL");
+    expect(normalizeErrorCode("203.0.113.1")).toBe("UNKNOWN_ERROR");
     expect(normalizeErrorCode("   ")).toBe("UNKNOWN_ERROR");
   });
 });

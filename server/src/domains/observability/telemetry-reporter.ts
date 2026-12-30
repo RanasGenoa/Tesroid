@@ -290,7 +290,7 @@ export class TelemetryReporter {
       const challengeRes = await this.httpClient.fetchChallenge();
       if (!challengeRes) return null;
 
-      const nonce = this.crypto.solvePow(challengeRes.challenge, challengeRes.difficulty);
+      const nonce = await this.crypto.solvePow(challengeRes.challenge, challengeRes.difficulty);
       if (nonce === null) return null;
 
       const generated = this.crypto.generateIdentity();
