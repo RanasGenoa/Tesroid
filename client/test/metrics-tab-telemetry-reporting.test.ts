@@ -6,6 +6,7 @@ import { createHarness } from "./helpers/ui-harness.js";
 function makeStatus(overrides?: Partial<TelemetryReportingStatus>): TelemetryReportingStatus {
   return {
     enabled: false,
+    consentDecided: true,
     effectiveEnabled: false,
     forcedOff: false,
     forcedOffReason: null,

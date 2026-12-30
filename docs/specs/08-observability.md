@@ -159,7 +159,7 @@
 
 ### 2.4 オプトイン匿名テレメトリ自動送信（Plan 011・既定 OFF）
 
-- **既定完全 OFF & `DO_NOT_TRACK` 優先**: 初期状態は `enabled: false` とし、ユーザーが明示的に有効化するまで鍵生成・PoW・外部 HTTP 通信を一切行わない。環境変数 `DO_NOT_TRACK=1`・`TELEMETRY_REPORTING_ENABLED=false`・空文字の `TELEMETRY_ENDPOINT_URL` が設定されている場合は UI 設定より優先して無条件に無効化する。
+- **既定完全 OFF & `DO_NOT_TRACK` 優先**: 初期状態は `enabled: false`・`consentDecided: false` とし、ユーザーが明示的に有効化するまで鍵生成・PoW・外部 HTTP 通信を一切行わない。`PUT /api/telemetry/reporting` で ON または OFF を確定した時点でサーバー設定ファイル（`telemetry-reporting.json`）に `consentDecided: true` を永続化し、`GET /api/telemetry/reporting/status` に含めることで、v3 未満からのアップデート時の初回接続確認を `localStorage` なしで 1 回限り制御する。環境変数 `DO_NOT_TRACK=1`・`TELEMETRY_REPORTING_ENABLED=false`・空文字の `TELEMETRY_ENDPOINT_URL` が設定されている場合は UI 設定より優先して無条件に無効化する。
 - **匿名認証（Ed25519 ＋ PoW）**: 有効化初回（および匿名 ID リセット時）のみ `GET /v1/challenge` で取得した PoW を解決してローカル生成 Ed25519 公開鍵を `POST /v1/enroll` へ登録し、秘密鍵と `instanceId` を永続データ領域へ `0600` 権限・アトミック書き込みで保存する。送信時は `X-Instance-Id`・`X-Timestamp`・`X-Signature`（`${timestamp}.${rawBody}` の Ed25519 署名）を付与する。
 - **ホワイトリスト固定スキーマ（`schemaVersion: 1`・最大 32 KiB）**:
   - 配信中（ACTIVE）は既存 WS `0x14` の 10 秒ウィンドウを 1 サンプルとして蓄積し、5 分ごと（通常 30 件・最大 60 件/バッチ）に `metrics_batch` として送信する（セッション終了時・重大エラー発生時は即時フラッシュ）。待機中（STANDBY）は 6 時間ごとに `heartbeat` を送信し、重大エラーは同一 `(category, code, stackTopFrame)` を 10 分窓で集約して `error_summary` を送信する。

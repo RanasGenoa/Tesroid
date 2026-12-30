@@ -51,17 +51,24 @@ export class NodeTelemetryIdentityStore {
   }
 }
 
+export interface TelemetryReportingConfigState {
+  readonly enabled: boolean;
+  readonly consentDecided: boolean;
+}
+
 export interface TelemetryReportingConfigStorePort {
+  loadConfig(): Promise<TelemetryReportingConfigState>;
   loadEnabled(): Promise<boolean>;
   saveEnabled(enabled: boolean): Promise<void>;
 }
 
 interface StoredTelemetryReportingConfig {
   readonly enabled: boolean;
+  readonly consentDecided: boolean;
   readonly updatedAt: string;
 }
 
-// Spec: docs/specs/07-ui-hud-settings.md (AC-35) — サーバー側設定ストア永続化（localStorage 不使用）
+// Spec: docs/specs/07-ui-hud-settings.md (AC-35, AC-36) — サーバー側設定ストア永続化（localStorage 不使用）
 export class NodeTelemetryReportingConfigStore implements TelemetryReportingConfigStorePort {
   private readonly store: AtomicJsonStore;
   private readonly filePath: string;
@@ -71,26 +78,33 @@ export class NodeTelemetryReportingConfigStore implements TelemetryReportingConf
     this.filePath = deps.filePath;
   }
 
-  async loadEnabled(): Promise<boolean> {
+  async loadConfig(): Promise<TelemetryReportingConfigState> {
     try {
       const parsed = await this.store.readJson<unknown>(this.filePath);
-      if (
-        typeof parsed === "object" &&
-        parsed !== null &&
-        !Array.isArray(parsed) &&
-        typeof (parsed as { enabled?: unknown }).enabled === "boolean"
-      ) {
-        return (parsed as { enabled: boolean }).enabled;
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const rec = parsed as { enabled?: unknown; consentDecided?: unknown };
+        if (typeof rec.enabled === "boolean") {
+          return {
+            enabled: rec.enabled,
+            consentDecided: typeof rec.consentDecided === "boolean" ? rec.consentDecided : true,
+          };
+        }
       }
-      return false;
+      return { enabled: false, consentDecided: false };
     } catch {
-      return false;
+      return { enabled: false, consentDecided: false };
     }
+  }
+
+  async loadEnabled(): Promise<boolean> {
+    const config = await this.loadConfig();
+    return config.enabled;
   }
 
   async saveEnabled(enabled: boolean): Promise<void> {
     const record: StoredTelemetryReportingConfig = {
       enabled,
+      consentDecided: true,
       updatedAt: new Date().toISOString(),
     };
     await this.store.writeJsonAtomic(this.filePath, record);

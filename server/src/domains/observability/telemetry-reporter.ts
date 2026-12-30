@@ -25,6 +25,7 @@ import type {
 
 export interface TelemetryReporterStatus {
   readonly enabled: boolean;
+  readonly consentDecided: boolean;
   readonly effectiveEnabled: boolean;
   readonly forcedOff: boolean;
   readonly forcedOffReason: TelemetryForcedOffReason | null;
@@ -63,6 +64,7 @@ export class TelemetryReporter {
   private readonly dailyLimit: number;
 
   private userEnabled = false;
+  private consentDecided = false;
   private revoked = false;
   private identityLoaded = false;
   private identity: TelemetryIdentity | null = null;
@@ -95,10 +97,15 @@ export class TelemetryReporter {
     }
   }
 
+  setConsentDecided(decided: boolean): void {
+    this.consentDecided = Boolean(decided);
+  }
+
   getStatus(): TelemetryReporterStatus {
     this.rolloverDailyCounterIfNeeded();
     return {
       enabled: this.userEnabled,
+      consentDecided: this.consentDecided,
       effectiveEnabled: this.isEffectiveEnabled(),
       forcedOff: this.envPolicy.forcedOff,
       forcedOffReason: this.envPolicy.forcedOffReason,

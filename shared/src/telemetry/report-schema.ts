@@ -85,6 +85,7 @@ export type TelemetryReportingForcedOffReason = "do_not_track" | "env_disabled" 
 
 export interface TelemetryReportingStatus {
   readonly enabled: boolean;
+  readonly consentDecided: boolean;
   readonly effectiveEnabled: boolean;
   readonly forcedOff: boolean;
   readonly forcedOffReason: TelemetryReportingForcedOffReason | null;

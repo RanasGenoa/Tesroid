@@ -26,6 +26,7 @@ export function registerTelemetryReportingRoutes(
       }
       await container.telemetryReportingConfig.saveEnabled(enabled);
       container.telemetryReporter.setEnabled(enabled);
+      container.telemetryReporter.setConsentDecided(true);
       return container.telemetryReporter.getStatus();
     },
   );

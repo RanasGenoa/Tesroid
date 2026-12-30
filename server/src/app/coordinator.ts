@@ -173,10 +173,11 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     }
     await this.deps.telemetry.initialize();
     if (this.deps.telemetryReporter && this.deps.telemetryReportingConfig) {
-      const savedEnabled = await this.deps.telemetryReportingConfig
-        .loadEnabled()
-        .catch(() => false);
-      this.deps.telemetryReporter.setEnabled(savedEnabled);
+      const savedConfig = await this.deps.telemetryReportingConfig
+        .loadConfig()
+        .catch(() => ({ enabled: false, consentDecided: false }));
+      this.deps.telemetryReporter.setEnabled(savedConfig.enabled);
+      this.deps.telemetryReporter.setConsentDecided(savedConfig.consentDecided);
     }
     this.deps.auth.startTokenSweep();
     this.stats.start();

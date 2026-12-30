@@ -3,64 +3,8 @@ import { type AppState, type AppStore, isPrimaryAuthorityRole } from "../../stat
 import { el, getDoc, touchButton } from "../dom.js";
 import { buildOnboardingGuideElement } from "../guide-content.js";
 import { ICONS, svgSpan } from "../icons.js";
-
-const MODAL_KEYPAD_KEYS: readonly {
-  readonly value: string;
-  readonly label: string;
-  readonly cls: string;
-}[] = [
-  { value: "1", label: "1", cls: "keypad-btn" },
-  { value: "2", label: "2", cls: "keypad-btn" },
-  { value: "3", label: "3", cls: "keypad-btn" },
-  { value: "4", label: "4", cls: "keypad-btn" },
-  { value: "5", label: "5", cls: "keypad-btn" },
-  { value: "6", label: "6", cls: "keypad-btn" },
-  { value: "7", label: "7", cls: "keypad-btn" },
-  { value: "8", label: "8", cls: "keypad-btn" },
-  { value: "9", label: "9", cls: "keypad-btn" },
-  { value: "クリア", label: "C", cls: "keypad-btn keypad-btn--clear" },
-  { value: "0", label: "0", cls: "keypad-btn" },
-  { value: "⌫", label: "⌫", cls: "keypad-btn keypad-btn--backspace" },
-];
-
-function closeIconButton(doc: Document, onClick: () => void, action = "close-modal"): HTMLElement {
-  const btn = el(
-    doc,
-    "button",
-    {
-      className: "btn modal-close-btn",
-      attrs: { type: "button", "aria-label": "閉じる", "data-action": action },
-    },
-    [svgSpan(doc, ICONS.close)],
-  );
-  btn.addEventListener("click", onClick);
-  return btn;
-}
-
-function powerActionButton(
-  doc: Document,
-  iconSvg: string,
-  label: string,
-  className: string,
-  action: string,
-  disabled: boolean,
-  onClick: () => void,
-): HTMLButtonElement {
-  const btn = el(
-    doc,
-    "button",
-    {
-      className: `btn power-action-btn ${className}`,
-      attrs: { type: "button", "data-action": action },
-    },
-    [svgSpan(doc, iconSvg), el(doc, "span", { text: label })],
-  );
-  if (disabled) {
-    btn.disabled = true;
-  }
-  btn.addEventListener("click", onClick);
-  return btn;
-}
+import { closeIconButton, MODAL_KEYPAD_KEYS, powerActionButton } from "./modal-helpers.js";
+import { TelemetryConsentModalController } from "./telemetry-consent-modal.js";
 
 export class AppModalsView {
   private readonly store: AppStore;
@@ -72,10 +16,14 @@ export class AppModalsView {
   private onlineHelpLoading = false;
   private lastModalKind = "none";
   private lastRenderKey: string | null = null;
+  private readonly telemetryConsent: TelemetryConsentModalController;
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
   constructor(store: AppStore) {
     this.store = store;
+    this.telemetryConsent = new TelemetryConsentModalController(store, () => {
+      this.render(this.store.getState());
+    });
   }
 
   // Spec: docs/specs/07-ui-hud-settings.md#2.2
@@ -106,6 +54,7 @@ export class AppModalsView {
         this.reauthPinBuffer = "";
         this.reauthError = null;
         this.factoryResetSubmitting = false;
+        this.telemetryConsent.reset();
       }
       this.lastModalKind = modalKind;
       this.lastRenderKey = null;
@@ -145,7 +94,7 @@ export class AppModalsView {
       attrs: { "data-testid": `modal-backdrop-${modalKind}` },
     });
     backdrop.addEventListener("click", (event) => {
-      if (event.target === backdrop) {
+      if (event.target === backdrop && modalKind !== "telemetry_consent") {
         this.store.closeModal();
       }
     });
@@ -153,9 +102,11 @@ export class AppModalsView {
     const cardClass =
       modalKind === "onboarding_guide"
         ? "modal-card onboarding-card"
-        : modalKind === "power_control" || modalKind === "restart_confirm"
-          ? "modal-card power-modal-card"
-          : "modal-card";
+        : modalKind === "telemetry_consent"
+          ? "modal-card telemetry-consent-card"
+          : modalKind === "power_control" || modalKind === "restart_confirm"
+            ? "modal-card power-modal-card"
+            : "modal-card";
 
     const card = el(doc, "section", {
       className: cardClass,
@@ -180,6 +131,10 @@ export class AppModalsView {
             onlineHelp: this.onlineHelpInfo,
           }),
         );
+        break;
+
+      case "telemetry_consent":
+        this.telemetryConsent.render(doc, card);
         break;
 
       case "power_control": {
@@ -422,6 +377,9 @@ export class AppModalsView {
     }
     if (kind === "onboarding_guide") {
       return `${kind}|${state.systemStatus?.appVersion ?? ""}|${this.onlineHelpInfo?.url ?? ""}|${this.onlineHelpInfo?.qrSvg.length ?? 0}`;
+    }
+    if (kind === "telemetry_consent") {
+      return `${kind}|${this.telemetryConsent.renderKey()}`;
     }
     return kind;
   }

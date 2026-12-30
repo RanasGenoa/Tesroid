@@ -43,6 +43,7 @@ describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クラ
 
     expect(await idStore.load()).toBeNull();
     expect(await cfgStore.loadEnabled()).toBe(false);
+    expect(await cfgStore.loadConfig()).toEqual({ enabled: false, consentDecided: false });
 
     const generated = generateEd25519Identity();
     const sampleIdentity = {
@@ -59,8 +60,10 @@ describe("仕様 08 AC-19 / AC-21 Infra 永続化 (0600) & fail-open HTTP クラ
 
     await cfgStore.saveEnabled(true);
     expect(await cfgStore.loadEnabled()).toBe(true);
+    expect(await cfgStore.loadConfig()).toEqual({ enabled: true, consentDecided: true });
     await cfgStore.saveEnabled(false);
     expect(await cfgStore.loadEnabled()).toBe(false);
+    expect(await cfgStore.loadConfig()).toEqual({ enabled: false, consentDecided: true });
   });
 
   it("sends wire-protocol headers and fails open on network errors", async () => {
@@ -205,7 +208,7 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
       });
       expect(extPreview.statusCode).toBe(401);
 
-      // Loopback default status -> OFF
+      // Loopback default status -> OFF & consentDecided=false
       const statusRes = await app.inject({
         method: "GET",
         url: "/api/telemetry/reporting/status",
@@ -214,6 +217,7 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
       expect(statusRes.statusCode).toBe(200);
       expect(statusRes.json()).toMatchObject({
         enabled: false,
+        consentDecided: false,
         forcedOff: false,
         effectiveEnabled: false,
       });
@@ -227,7 +231,7 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
       });
       expect(badPut.statusCode).toBe(400);
 
-      // Enable reporting via PUT -> persisted + effectiveEnabled=true
+      // Enable reporting via PUT -> persisted + consentDecided=true + effectiveEnabled=true
       const putRes = await app.inject({
         method: "PUT",
         url: "/api/telemetry/reporting",
@@ -237,6 +241,7 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
       expect(putRes.statusCode).toBe(200);
       expect(putRes.json()).toMatchObject({
         enabled: true,
+        consentDecided: true,
         effectiveEnabled: true,
       });
       expect(await container.telemetryReportingConfig.loadEnabled()).toBe(true);

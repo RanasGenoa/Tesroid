@@ -43,6 +43,7 @@ export type SettingsTabId = "browser" | "general" | "metrics";
 export type ActiveModalState =
   | { readonly kind: "none" }
   | { readonly kind: "onboarding_guide" }
+  | { readonly kind: "telemetry_consent" }
   | { readonly kind: "power_control" }
   | { readonly kind: "restart_confirm" }
   | { readonly kind: "factory_reset_confirm" }
