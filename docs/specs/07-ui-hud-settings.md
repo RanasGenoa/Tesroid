@@ -272,6 +272,14 @@
   - **Given** 初期接続画面（`CONNECTING`）または視聴中再接続オーバーレイ（`overlay-disconnected`）を表示しているクライアント
   - **When** `ConnectionAttemptPhase` がサーバー確認中・WebSocket 接続中・WebRTC ICE 設定取得中・候補収集中（通常 / TURN 強制 / TURN 構成あり）・シグナリング中・ICE 接続中（待機 / P2P / TURN）・認証中へ遷移する
   - **Then** 接続方式・経路（直結 / リレー経由）バッジと現在フェーズの詳細文言がリアルタイムに DOM へ反映され、`<video>`・`localStorage`・キーボード依存を一切持たない。
+- **AC-35 (設定モーダル「品質メトリクス」タブのオプトイン匿名テレメトリ UI・プレビュー・匿名 ID リセット)**:
+  - **Given** 設定コンソール「品質メトリクス」タブを開いているプライマリ端末（および閲覧専用セカンダリ端末）
+  - **When** 匿名テレメトリ自動送信トグル（既定 OFF）の切替・送信内容プレビュー表示・匿名 ID リセットを実行する
+  - **Then** `localStorage`・`window.confirm()`・ネイティブ `<select>` を一切使用せず、`PUT /api/telemetry/reporting`・`GET /api/telemetry/reporting/preview`・`POST /api/telemetry/reporting/reset-id` を介してサーバー設定へ即時反映され、環境変数で強制停止中（`DO_NOT_TRACK=1` 等）は理由付きで無効表示となり、セカンダリ閲覧専用モードでは操作が無効化される。
+- **AC-36 (v3 初回接続時の匿名テレメトリ協力依頼モーダル)**:
+  - **Given** v3 未満からのアップデート直後などサーバー側でテレメトリ同意が未決定（`consentDecided: false`）かつ環境変数による強制停止でない状態、および既決定・強制停止・セカンダリロールの状態
+  - **When** `PRIMARY` / `ACTING_PRIMARY` 端末または `SECONDARY_STREAMING` / `SECONDARY_STANDBY` 端末で認証を完了する
+  - **Then** `PRIMARY` / `ACTING_PRIMARY` かつ `consentDecided: false` かつ `!forcedOff` の場合のみ初回接続時にアプリ内タッチ専用モーダルが表示され、収集項目・非収集項目・注意点および外部送信なしのプレビューを確認した上で「協力する（ON）」「協力しない（OFF）」のいずれかをタップすると `PUT /api/telemetry/reporting` でサーバーへ永続化（`consentDecided: true`）されてモーダルが閉じ、次回以降は再表示されない。`forcedOff: true`・`consentDecided: true`・セカンダリロールでは表示されず、`localStorage`・`window.confirm()` は一切使用しない。
 
 ---
 

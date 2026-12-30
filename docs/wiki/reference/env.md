@@ -43,4 +43,7 @@ Tesroid の起動設定は `.env` または Docker Compose / NAS GUI の `enviro
 | `BUFFER_HOLD_EXPIRE_MINUTES` | `10` | Buffer-Hold 状態の有効期限（分） |
 | `TELEMETRY_LOG_DIR` | `${DATA_DIR}/telemetry` | 詳細テレメトリ JSONL の保存先ディレクトリ |
 | `TESROID_LOG_DIR` | *(空)* | 構造化イベントログの日次 JSONL 保存先（例: `/data/logs`。未指定時は無効、UTC 日付ローテーション・14 日超自動削除） |
+| `DO_NOT_TRACK` | *(未設定)* | `1` または `true` で匿名テレメトリ自動送信を無条件で強制停止（UI 設定より優先。詳細は[匿名テレメトリとプライバシーポリシー](./telemetry.md)） |
+| `TELEMETRY_REPORTING_ENABLED` | *(未設定＝UI 委譲)* | `false` または `0` で匿名テレメトリ自動送信を強制停止（既定 OFF・オプトイン） |
+| `TELEMETRY_ENDPOINT_URL` | *(公式 HTTPS エンドポイント)* | 匿名テレメトリ送信先 URL（HTTPS のみ）。空文字 `""` を指定すると送信先未設定として強制停止 |
 | `ALLOW_FILE_URL` | `false` | コンテナ内マウントのローカルメディア / HTML プレイヤー向けに `file://` URL を許可するか（`true` / `1` で有効） |

@@ -244,7 +244,34 @@ export class AuthSessionSlice {
     this.ctx.rearmAutoDimTimer();
     if (primaryAuthority) {
       this.ctx.deps.onPrimaryAuthorityActivated?.();
+      this.maybePromptTelemetryConsent();
     }
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-36)
+  private maybePromptTelemetryConsent(): void {
+    const getStatus = this.ctx.deps.rest.getTelemetryReportingStatus;
+    if (typeof getStatus !== "function" || this.ctx.getState().activeModal.kind !== "none") {
+      return;
+    }
+    void getStatus
+      .call(this.ctx.deps.rest)
+      .then((res) => {
+        if (this.ctx.isDisposed() || !res.ok) {
+          return;
+        }
+        const state = this.ctx.getState();
+        if (
+          !res.data.forcedOff &&
+          !res.data.consentDecided &&
+          state.route === "STREAMING" &&
+          state.activeModal.kind === "none" &&
+          isPrimaryAuthorityRole(state.role)
+        ) {
+          this.ctx.openModal({ kind: "telemetry_consent" });
+        }
+      })
+      .catch(() => undefined);
   }
 
   handleAuthFailed(message: AuthFailedFrame): void {

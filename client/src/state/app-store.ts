@@ -11,6 +11,8 @@ import type {
   SettingsUpdateInput,
   SetupRequestInput,
   SpecialKey,
+  TelemetryReportingStatus,
+  TelemetryReportPayload,
   TouchFrame,
 } from "@tesroid/shared";
 import { type ClientClock, createBrowserClock, type RestApiResult } from "../transport/ports.js";
@@ -285,6 +287,26 @@ export class AppStore {
   // Spec: docs/specs/07-ui-hud-settings.md#2.4
   deleteTelemetryLogs(): Promise<boolean> {
     return this.settings.deleteTelemetryLogs();
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  getTelemetryReportingStatus(): Promise<TelemetryReportingStatus | null> {
+    return this.settings.getTelemetryReportingStatus();
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  setTelemetryReportingEnabled(enabled: boolean): Promise<TelemetryReportingStatus | null> {
+    return this.settings.setTelemetryReportingEnabled(enabled);
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  getTelemetryReportingPreview(): Promise<TelemetryReportPayload | null> {
+    return this.settings.getTelemetryReportingPreview();
+  }
+
+  // Spec: docs/specs/07-ui-hud-settings.md (AC-35)
+  resetTelemetryReportingId(): Promise<TelemetryReportingStatus | null> {
+    return this.settings.resetTelemetryReportingId();
   }
 
   // Spec: docs/specs/02-session-multidisplay.md#4

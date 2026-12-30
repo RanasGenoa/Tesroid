@@ -17,6 +17,8 @@ import type {
   SetupRequestInput,
   SystemResetResponse,
   SystemStatusResponse,
+  TelemetryReportingStatus,
+  TelemetryReportPayload,
   TelemetrySessionSummary,
   WebRtcIcePath,
   WsCloseCode,
@@ -184,6 +186,10 @@ export interface RestApiClientPort {
   getMetricsHistory(limit?: number): Promise<RestApiResult<readonly ClientMetricsSample[]>>;
   listTelemetrySessions(): Promise<RestApiResult<readonly TelemetrySessionSummary[]>>;
   deleteTelemetrySessions(): Promise<RestApiResult<{ readonly ok: boolean }>>;
+  getTelemetryReportingStatus?(): Promise<RestApiResult<TelemetryReportingStatus>>;
+  setTelemetryReportingEnabled?(enabled: boolean): Promise<RestApiResult<TelemetryReportingStatus>>;
+  getTelemetryReportingPreview?(): Promise<RestApiResult<TelemetryReportPayload>>;
+  resetTelemetryReportingId?(): Promise<RestApiResult<TelemetryReportingStatus>>;
   resetLegacyData(pin?: string): Promise<RestApiResult<SystemResetResponse>>;
   factoryReset(pin: string): Promise<RestApiResult<SystemResetResponse>>;
   getDeviceGateStatus(): Promise<RestApiResult<DeviceGateStatusResponse>>;

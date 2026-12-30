@@ -20,6 +20,7 @@ import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
 import { registerObservabilityRoutes } from "./routes-observability.js";
 import { registerPairingRoutes } from "./routes-pairing.js";
 import { registerPowerAndStreamRoutes } from "./routes-power-stream.js";
+import { registerTelemetryReportingRoutes } from "./routes-telemetry-reporting.js";
 import {
   registerWebRtcSignalRoutes,
   type WebRtcSignalRouteOptions,
@@ -62,6 +63,13 @@ export function createHttpServer(
         code: "BAD_REQUEST",
       });
     }
+    void container.telemetryReporter
+      .recordError(
+        "unhandled_exception",
+        error instanceof Error && error.name ? error.name : "INTERNAL_ERROR",
+        error instanceof Error ? error.stack : undefined,
+      )
+      .catch(() => undefined);
     return reply.code(500).send({
       error: "Internal server error",
       code: "INTERNAL_ERROR",
@@ -76,8 +84,9 @@ export function createHttpServer(
     cpuProbe: options?.cpuProbe,
     internalRelayMarker,
   });
+  registerTelemetryReportingRoutes(app, container);
   if ((container.env.transportMode ?? "ws") !== "webrtc") {
-    registerWebSocketGateway(app, container);
+    registerWebSocketGateway(app, container, { internalRelayMarker });
   }
   registerWebRtcSignalRoutes(app, container, { ...options?.webrtc, internalRelayMarker });
   registerStaticFrontend(

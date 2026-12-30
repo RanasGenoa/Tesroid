@@ -3,6 +3,7 @@ import {
   DC_DEFAULT_MAX_CHUNK_PAYLOAD,
   encodeDataChannelFrames,
   encodeTransportCloseFrame,
+  type TelemetryTransportPath,
   WS_CLOSE_CODE,
   type WsCloseCode,
 } from "@tesroid/shared";
@@ -34,6 +35,7 @@ export interface WebRtcDataChannelAdapterOptions {
   readonly deviceId?: string | null;
   readonly trustToken?: string | null;
   readonly onLocalClose?: (code: WsCloseCode) => void;
+  readonly getTransportPath?: () => TelemetryTransportPath;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-35)
@@ -44,6 +46,7 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
   private readonly channel: WebRtcDataChannelLike;
   private readonly maxChunkPayload: number;
   private readonly onLocalClose?: (code: WsCloseCode) => void;
+  private readonly transportPathResolver?: () => TelemetryTransportPath;
   private nextMessageId = 0;
   private closeFrameSent = false;
 
@@ -58,6 +61,11 @@ export class WebRtcDataChannelAdapter implements SessionTransportPort {
     this.trustToken = options?.trustToken ?? null;
     this.maxChunkPayload = options?.maxChunkPayload ?? DC_DEFAULT_MAX_CHUNK_PAYLOAD;
     this.onLocalClose = options?.onLocalClose;
+    this.transportPathResolver = options?.getTransportPath;
+  }
+
+  getTransportPath(): TelemetryTransportPath {
+    return this.transportPathResolver?.() ?? "unknown";
   }
 
   sendBinary(data: Uint8Array): void {
@@ -109,6 +117,7 @@ export interface AttachWebRtcDataChannelOptions {
   readonly maxChunkPayload?: number;
   readonly deviceId?: string | null;
   readonly trustToken?: string | null;
+  readonly getTransportPath?: () => TelemetryTransportPath;
 }
 
 // Spec: docs/specs/03-streaming-transport.md#2.7 (AC-32, AC-33, AC-35)
@@ -121,6 +130,7 @@ export function attachWebRtcDataChannelToCoordinator(
     maxChunkPayload: options.maxChunkPayload,
     deviceId: options.deviceId,
     trustToken: options.trustToken,
+    getTransportPath: options.getTransportPath,
     onLocalClose: (code) => {
       effectiveCloseCode = code;
     },

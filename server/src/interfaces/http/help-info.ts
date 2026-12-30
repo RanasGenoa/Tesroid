@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import {
   buildOnlineHelpUrl,
   ONLINE_HELP_BASE_URL,
@@ -6,26 +5,11 @@ import {
   resolveOnlineHelpVersionSegment,
 } from "@tesroid/shared";
 import QRCode from "qrcode";
+import { resolveServerAppVersion } from "../../infra/index.js";
 
-let cachedAppVersion: string | null | undefined;
+export { resolveServerAppVersion };
+
 const qrSvgCache = new Map<string, string>();
-
-export function resolveServerAppVersion(): string | null {
-  if (cachedAppVersion !== undefined) {
-    return cachedAppVersion;
-  }
-  try {
-    const pkgUrl = new URL("../../../package.json", import.meta.url);
-    const parsed = JSON.parse(fs.readFileSync(pkgUrl, "utf8")) as { version?: unknown };
-    cachedAppVersion =
-      typeof parsed.version === "string" && parsed.version.trim().length > 0
-        ? parsed.version.trim()
-        : null;
-  } catch {
-    cachedAppVersion = null;
-  }
-  return cachedAppVersion;
-}
 
 // Spec: docs/specs/07-ui-hud-settings.md#2.4 (AC-33)
 export async function buildServerOnlineHelpInfo(

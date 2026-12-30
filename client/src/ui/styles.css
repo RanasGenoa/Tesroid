@@ -2437,3 +2437,84 @@ textarea {
     align-items: flex-start;
   }
 }
+
+.settings-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.settings-code-preview {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #0b0c10;
+  border: 1px solid var(--border-color);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.telemetry-consent-card {
+  width: min(700px, 94vw);
+  max-height: 90vh;
+  gap: 12px;
+}
+
+.telemetry-consent-lead {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #e5e7eb;
+}
+
+.telemetry-consent-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #131317;
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.telemetry-consent-box--warn {
+  border-left-color: var(--warn-color);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.telemetry-consent-box__title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.telemetry-consent-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #d1d5db;
+}
+
+.telemetry-consent-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.telemetry-consent-action-btn {
+  min-height: 48px;
+  font-size: 15px;
+}

@@ -157,6 +157,42 @@
   - **When** Offer/Answer ネゴシエーション後に DataChannel が開通（`connected`）・開通前切断（`failed`）・タイムアウト（`timeout`）する
   - **Then** `negotiated` で Offer/Answer の `host`/`srflx`/`relay`/`udp`/`tcp` 件数・`answerGatherMs`・`viaRelay`、`connected`/`failed`/`timeout` で `path`/`localType`/`remoteType`/`protocol`/`elapsedMs` が 1 行 JSON 記録され、出力文字列に IP アドレス・ポート・SDP 原文・トークン・セッション ID が一切含まれない。
 
+### 2.4 オプトイン匿名テレメトリ自動送信（Plan 011・既定 OFF）
+
+- **既定完全 OFF & `DO_NOT_TRACK` 優先**: 初期状態は `enabled: false`・`consentDecided: false` とし、ユーザーが明示的に有効化するまで鍵生成・PoW・外部 HTTP 通信を一切行わない。`PUT /api/telemetry/reporting` で ON または OFF を確定した時点でサーバー設定ファイル（`telemetry-reporting.json`）に `consentDecided: true` を永続化し、`GET /api/telemetry/reporting/status` に含めることで、v3 未満からのアップデート時の初回接続確認を `localStorage` なしで 1 回限り制御する。環境変数 `DO_NOT_TRACK=1`・`TELEMETRY_REPORTING_ENABLED=false`・空文字の `TELEMETRY_ENDPOINT_URL` が設定されている場合は UI 設定より優先して無条件に無効化する。
+- **匿名認証（Ed25519 ＋ PoW）**: 有効化初回（および匿名 ID リセット時）のみ `GET /v1/challenge` で取得した PoW を解決してローカル生成 Ed25519 公開鍵を `POST /v1/enroll` へ登録し、秘密鍵と `instanceId` を永続データ領域へ `0600` 権限・アトミック書き込みで保存する。送信時は `X-Instance-Id`・`X-Timestamp`・`X-Signature`（`${timestamp}.${rawBody}` の Ed25519 署名）を付与する。
+- **ホワイトリスト固定スキーマ（`schemaVersion: 1`・最大 32 KiB）**:
+  - 配信中（ACTIVE）は既存 WS `0x14` の 10 秒ウィンドウを 1 サンプルとして蓄積し、5 分ごと（通常 30 件・最大 60 件/バッチ）に `metrics_batch` として送信する（セッション終了時・重大エラー発生時は即時フラッシュ）。待機中（STANDBY）は 6 時間ごとに `heartbeat` を送信し、重大エラーは同一 `(category, code, stackTopFrame)` を 10 分窓で集約して `error_summary` を送信する。
+  - IP アドレス・公開ドメイン・認証 PIN・トークン・Cookie・TURN 資格情報・Chrome 閲覧 URL/タイトル/画面データは型レベルで含めず、`stackTopFrame` はプロジェクト内相対パス＋行番号へ正規化する。
+- **レート制限・fail-open・プレビュー API**:
+  - ローカル日次上限は **400 件/日**、HTTP タイムアウトは **3 秒** とし、失敗時は例外を漏らさず破棄する（fail-open）。コレクタから `403`（失効）を受信した場合は自動送信を自動停止する。
+  - 管理 REST API: `GET /api/telemetry/reporting/status`、`PUT /api/telemetry/reporting`、`GET /api/telemetry/reporting/preview`（外部送信なしで次回送信相当の JSON を返却）、`POST /api/telemetry/reporting/reset-id`（ローカル鍵破棄・匿名 ID 再生成）。既存 `/api/telemetry/*` と同一の認証境界（外部 IP は Bearer 必須・ループバック免除）を適用する。
+
+- **AC-17 (匿名テレメトリ既定 OFF・`DO_NOT_TRACK` 優先・外部通信ゼロ)**:
+  - **Given** 既定設定または `DO_NOT_TRACK=1` / `TELEMETRY_REPORTING_ENABLED=false` / 空 `TELEMETRY_ENDPOINT_URL` のサーバー
+  - **When** 起動・セッション稼働・エラー発生を行う
+  - **Then** 鍵生成・PoW・外部 HTTP 送信が一切発生せず、配信・UI に影響しない。
+- **AC-18 (ホワイトリスト構築・32 KiB / 60 サンプル上限・機密非混入・パス正規化)**:
+  - **Given** 匿名テレメトリのペイロード構築器および検証器
+  - **When** 許可外フィールド・絶対パス付きスタックトレース・32 KiB 超・61 サンプル以上の入力を処理する
+  - **Then** 許可フィールドのみが採用されて 32 KiB / 60 サンプル上限が強制され、スタックフレームから絶対パス・IP・ドメイン・トークンが完全に除外される。
+- **AC-19 (オプトイン登録・Ed25519 署名・匿名 ID リセット)**:
+  - **Given** 模擬コレクタへ接続したテレメトリ送信器
+  - **When** 匿名テレメトリを有効化して送信し、続けて匿名 ID リセットを実行する
+  - **Then** PoW 解決→公開鍵登録後に有効な `X-Instance-Id` / `X-Timestamp` / `X-Signature` 付きで送信され、リセット後はローカル鍵が差し替わり新しい `instanceId` が発行される。
+- **AC-20 (10 秒サンプル 5 分バッチ・重複排除・日次 400 件上限・`403` 自動停止)**:
+  - **Given** 有効化済みのテレメトリ送信器と仮想クロック
+  - **When** 10 秒サンプルを 5 分分投入する／セッションを終了する／同一エラーを 10 分以内に再発生させる／日次 400 件を超えて送信する／`403` を受信する
+  - **Then** 5 分経過およびセッション終了で `metrics_batch` が送信され、同一エラーは 10 分間抑止され、401 件目以降は破棄され、`403` 受信時は自動送信が停止する。
+- **AC-21 (fail-open・非ブロッキング)**:
+  - **Given** 応答不能・タイムアウト・HTTP 500 を返すコレクタ
+  - **When** 登録またはメトリクス送信を実行する
+  - **Then** 例外が呼び出し元へ伝播せず、キュー肥大化を起こさず安全に破棄される。
+- **AC-22 (送信内容プレビュー API・認証境界)**:
+  - **Given** 稼働中のサーバー（外部 IP およびループバック）
+  - **When** `GET /api/telemetry/reporting/preview` 等を呼び出す
+  - **Then** 外部送信を一切行わずにホワイトリスト済みプレビュー JSON が返却され、外部 IP からの無認証アクセスは HTTP `401` で拒否される。
+
 ---
 
 ## 6. 要確認事項

@@ -11,6 +11,12 @@ export { TRANSPORT_MODES, type TransportMode };
 export const TRUST_PROXY_MODES = ["false", "loopback", "true"] as const;
 export type TrustProxyMode = (typeof TRUST_PROXY_MODES)[number];
 
+export type TelemetryReportingForcedOffReason =
+  | "do_not_track"
+  | "env_disabled"
+  | "no_endpoint"
+  | null;
+
 export interface ServerEnvConfig {
   readonly port: number;
   readonly dataDir: string;
@@ -35,6 +41,9 @@ export interface ServerEnvConfig {
   readonly playbackBufferSeconds: number;
   readonly playbackBufferMaxBytes: number;
   readonly allowFileUrl: boolean;
+  readonly telemetryReportingForcedOff?: boolean;
+  readonly telemetryReportingForcedOffReason?: TelemetryReportingForcedOffReason;
+  readonly telemetryEndpointUrl?: string | null;
 }
 
 export const SERVER_ENV_DEFAULTS = {
@@ -57,6 +66,9 @@ export const SERVER_ENV_DEFAULTS = {
   playbackBufferSeconds: 60,
   playbackBufferMaxBytes: 48 * 1024 * 1024,
   allowFileUrl: false,
+  telemetryReportingForcedOff: false,
+  telemetryReportingForcedOffReason: null as TelemetryReportingForcedOffReason,
+  telemetryEndpointUrl: "https://tesroid-telemetry-worker.rtentx.workers.dev/",
 } as const;
 
 export interface EnvReader {
@@ -230,11 +242,36 @@ function parseIceServersJson(value: string | undefined): string | null {
   }
 }
 
+function parseTelemetryReportingEnv(raw: Readonly<Record<string, string | undefined>>): {
+  forcedOff: boolean;
+  forcedOffReason: TelemetryReportingForcedOffReason;
+  endpointUrl: string | null;
+} {
+  const dnt = readTrimmedString(raw.DO_NOT_TRACK)?.toLowerCase();
+  if (dnt === "1" || dnt === "true") {
+    return { forcedOff: true, forcedOffReason: "do_not_track", endpointUrl: null };
+  }
+  const enabledRaw = readTrimmedString(raw.TELEMETRY_REPORTING_ENABLED)?.toLowerCase();
+  if (enabledRaw === "false" || enabledRaw === "0") {
+    return { forcedOff: true, forcedOffReason: "env_disabled", endpointUrl: null };
+  }
+  const rawEndpoint =
+    raw.TELEMETRY_ENDPOINT_URL === undefined
+      ? SERVER_ENV_DEFAULTS.telemetryEndpointUrl
+      : raw.TELEMETRY_ENDPOINT_URL;
+  const endpointUrl = parseHttpsUrl(rawEndpoint);
+  if (endpointUrl === null) {
+    return { forcedOff: true, forcedOffReason: "no_endpoint", endpointUrl: null };
+  }
+  return { forcedOff: false, forcedOffReason: null, endpointUrl };
+}
+
 // Spec: docs/specs/09-deploy-infra.md#2.4
 export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>): ServerEnvConfig {
   const dataDir = readTrimmedString(raw.DATA_DIR) ?? SERVER_ENV_DEFAULTS.dataDir;
   const telemetryLogDir =
     readTrimmedString(raw.TELEMETRY_LOG_DIR) ?? path.join(dataDir, "telemetry");
+  const telemetryReporting = parseTelemetryReportingEnv(raw);
 
   return {
     port: parseBoundedInt(raw.PORT, SERVER_ENV_DEFAULTS.port, 1, 65_535),
@@ -281,6 +318,9 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
       Number.MAX_SAFE_INTEGER,
     ),
     allowFileUrl: parseStrictBoolean(raw.ALLOW_FILE_URL, SERVER_ENV_DEFAULTS.allowFileUrl),
+    telemetryReportingForcedOff: telemetryReporting.forcedOff,
+    telemetryReportingForcedOffReason: telemetryReporting.forcedOffReason,
+    telemetryEndpointUrl: telemetryReporting.endpointUrl,
   };
 }
 

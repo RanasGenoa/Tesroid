@@ -15,6 +15,7 @@ import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncodedMediaPacket, EncoderControlPort } from "../domains/encoder/ports.js";
 import type { MetricsServicePort, TelemetryServicePort } from "../domains/observability/ports.js";
 import { StatsWindow } from "../domains/observability/stats-window.js";
+import type { TelemetryReporter } from "../domains/observability/telemetry-reporter.js";
 import type { PowerControllerPort } from "../domains/power/ports.js";
 import type {
   SessionConnectionId,
@@ -30,6 +31,8 @@ import type {
   ProcessExitPort,
   ServerEnvConfig,
   StructuredLogger,
+  TelemetryReportingConfigStorePort,
+  TimerHandle,
 } from "../infra/index.js";
 import { type ResetHandlerResult, SystemResetHandlers } from "./coordinator-reset-handlers.js";
 import { ResizeController } from "./coordinator-resize.js";
@@ -52,8 +55,13 @@ export interface CoordinatorDeps {
   readonly power: PowerControllerPort;
   readonly metrics: MetricsServicePort;
   readonly telemetry: TelemetryServicePort;
+  readonly telemetryReporter?: TelemetryReporter;
+  readonly telemetryReportingConfig?: TelemetryReportingConfigStorePort;
+  readonly onCheckEncoderFallback?: () => void;
   readonly logger: StructuredLogger;
 }
+
+const TELEMETRY_HEARTBEAT_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
 export class ServerCoordinator implements StreamingLifecyclePort {
   private readonly deps: CoordinatorDeps;
@@ -61,6 +69,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   // この経路は PowerService の直列化キューを介さないため、単一実行ガードがなければ
   // エンコーダ停止/起動が並行インターリーブし streamEpoch が二重進行する。
   private inFlightInteractiveReset: Promise<void> | null = null;
+  private telemetryHeartbeatTimer: TimerHandle | null = null;
 
   private readonly stats: StatsWindow;
   private readonly resize: ResizeController;
@@ -116,7 +125,31 @@ export class ServerCoordinator implements StreamingLifecyclePort {
         this.resize.alignReported(width, height, dprX100, maxSize),
       scheduleResize: (aligned) => this.resize.schedule(aligned),
       resetDualEncoderPipeline: () => this.saga.resetDualEncoderPipeline(),
-      recordMetricsSample: (sample) => deps.metrics.recordSample(sample),
+      recordMetricsSample: (sample) => {
+        deps.metrics.recordSample(sample);
+        deps.onCheckEncoderFallback?.();
+        if (deps.telemetryReporter?.isEffectiveEnabled()) {
+          const transportPath =
+            deps.session.getPrimaryAuthority()?.transport.getTransportPath?.() ?? "unknown";
+          const rawState = deps.streaming.getHealthSnapshot().stateKind;
+          const streamingState = rawState === "INTERACTIVE" ? "LIVE" : rawState;
+          void deps.telemetryReporter
+            .recordSample({
+              ts: new Date(sample.timestamp).toISOString(),
+              transportPath,
+              streamingState,
+              fps: sample.fps,
+              minFps: sample.minFps,
+              rttMs: sample.rttMs,
+              bitrateKbps: sample.bitrateKbps,
+              droppedFrames: sample.droppedFrames,
+              decoderErrors: sample.decoderErrors,
+              signedDriftMs: sample.avDriftMs,
+              playbackStallCount: 0,
+            })
+            .catch(() => undefined);
+        }
+      },
       getCurrentEpoch: () => deps.encoder.getCurrentEpoch(),
       reemitCachedAudioConfig: () => deps.encoder.reemitCachedAudioConfig(),
     });
@@ -137,8 +170,35 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       // Spec 05 §2.2 / AC-12: 起動時プローブ失敗はサーバー起動を中断せず安全に継続する。
     }
     await this.deps.telemetry.initialize();
+    if (this.deps.telemetryReporter && this.deps.telemetryReportingConfig) {
+      const savedConfig = await this.deps.telemetryReportingConfig
+        .loadConfig()
+        .catch(() => ({ enabled: false, consentDecided: false }));
+      this.deps.telemetryReporter.setEnabled(savedConfig.enabled);
+      this.deps.telemetryReporter.setConsentDecided(savedConfig.consentDecided);
+      await this.deps.telemetryReporter.loadPersistedIdentity();
+    }
+    this.startTelemetryHeartbeatTimer();
     this.deps.auth.startTokenSweep();
     this.stats.start();
+  }
+
+  private startTelemetryHeartbeatTimer(): void {
+    if (!this.deps.telemetryReporter) {
+      return;
+    }
+    if (this.telemetryHeartbeatTimer !== null) {
+      this.deps.clock.clearInterval(this.telemetryHeartbeatTimer);
+    }
+    this.telemetryHeartbeatTimer = this.deps.clock.setInterval(() => {
+      if (!this.deps.telemetryReporter?.isEffectiveEnabled()) {
+        return;
+      }
+      this.deps.onCheckEncoderFallback?.();
+      if (!this.deps.session.hasActivePrimaryOrActing()) {
+        void this.deps.telemetryReporter.maybeSendHeartbeat().catch(() => undefined);
+      }
+    }, TELEMETRY_HEARTBEAT_CHECK_INTERVAL_MS);
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1 / #2.4
@@ -237,6 +297,9 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   handleWsClose(connectionId: SessionConnectionId, closeCode: number): void {
     this.ws.handleClose(connectionId, closeCode);
+    if (!this.deps.session.hasActivePrimaryOrActing()) {
+      void this.deps.telemetryReporter?.flushSessionEnd().catch(() => undefined);
+    }
   }
 
   // Spec: docs/specs/08-observability.md#2.1
@@ -291,6 +354,10 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     // 停止順序の不変条件: reset timer → resize timer → stats timer → auth sweep → power → streaming → transports。
     this.resetHandlers.cancelPendingRestart();
     this.resize.cancel();
+    if (this.telemetryHeartbeatTimer !== null) {
+      this.deps.clock.clearInterval(this.telemetryHeartbeatTimer);
+      this.telemetryHeartbeatTimer = null;
+    }
     this.stats.stop();
     this.deps.auth.stopTokenSweep();
     this.deps.power.dispose();

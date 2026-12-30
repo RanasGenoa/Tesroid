@@ -4,5 +4,6 @@ export * from "./help/index.js";
 export * from "./protocol/index.js";
 export * from "./settings/index.js";
 export * from "./state/index.js";
+export * from "./telemetry/index.js";
 export * from "./transport/index.js";
 export * from "./types/index.js";
