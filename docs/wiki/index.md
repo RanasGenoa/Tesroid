@@ -31,7 +31,8 @@ features:
     linkText: 使い方を見る
   - title: AI エージェント対応（llms.txt）
     details: ChatGPT / Gemini / Claude などの AI に導入相談・トラブルシュートを任せやすいよう、構造化インデックス（llms.txt）と全文版（llms-full.txt）を公開しています。
-    link: /llms.txt
+    link: https://ranasgenoa.github.io/Tesroid/llms.txt
+    target: _blank
     linkText: llms.txt を開く
 ---
 
@@ -44,3 +45,4 @@ features:
 | TrueNAS SCALE / UGREEN / QNAP / Synology の Docker GUI で動かしたい | [NAS 別ガイド](/nas/) |
 | 車載ブラウザでの操作・お気に入り・Google ログイン・デバイス認証を知りたい | [車載ブラウザ操作・HUD・お気に入り](/usage/) / [デバイス認証ガイド](/usage/device-auth) |
 | 環境変数一覧や品質統計タブ・エラー対処法を調べたい | [環境変数リファレンス](/reference/env) / [トラブルシューティング](/reference/troubleshooting) |
+| AI エージェントに導入・トラブル相談用の全文資料を渡したい | [llms.txt](https://ranasgenoa.github.io/Tesroid/llms.txt) / [llms-full.txt](https://ranasgenoa.github.io/Tesroid/llms-full.txt) |
