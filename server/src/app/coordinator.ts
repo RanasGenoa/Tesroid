@@ -32,6 +32,7 @@ import type {
   ServerEnvConfig,
   StructuredLogger,
   TelemetryReportingConfigStorePort,
+  TimerHandle,
 } from "../infra/index.js";
 import { type ResetHandlerResult, SystemResetHandlers } from "./coordinator-reset-handlers.js";
 import { ResizeController } from "./coordinator-resize.js";
@@ -56,8 +57,11 @@ export interface CoordinatorDeps {
   readonly telemetry: TelemetryServicePort;
   readonly telemetryReporter?: TelemetryReporter;
   readonly telemetryReportingConfig?: TelemetryReportingConfigStorePort;
+  readonly onCheckEncoderFallback?: () => void;
   readonly logger: StructuredLogger;
 }
+
+const TELEMETRY_HEARTBEAT_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
 export class ServerCoordinator implements StreamingLifecyclePort {
   private readonly deps: CoordinatorDeps;
@@ -65,6 +69,7 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   // この経路は PowerService の直列化キューを介さないため、単一実行ガードがなければ
   // エンコーダ停止/起動が並行インターリーブし streamEpoch が二重進行する。
   private inFlightInteractiveReset: Promise<void> | null = null;
+  private telemetryHeartbeatTimer: TimerHandle | null = null;
 
   private readonly stats: StatsWindow;
   private readonly resize: ResizeController;
@@ -122,17 +127,10 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       resetDualEncoderPipeline: () => this.saga.resetDualEncoderPipeline(),
       recordMetricsSample: (sample) => {
         deps.metrics.recordSample(sample);
+        deps.onCheckEncoderFallback?.();
         if (deps.telemetryReporter?.isEffectiveEnabled()) {
-          const relay = Boolean(deps.env.webrtcSignalingUrl);
-          const mode = deps.env.transportMode ?? "ws";
           const transportPath =
-            mode === "ws"
-              ? relay
-                ? "ws_relay"
-                : "ws_direct"
-              : relay
-                ? "webrtc_relay_p2p"
-                : "webrtc_direct_p2p";
+            deps.session.getPrimaryAuthority()?.transport.getTransportPath?.() ?? "unknown";
           const rawState = deps.streaming.getHealthSnapshot().stateKind;
           const streamingState = rawState === "INTERACTIVE" ? "LIVE" : rawState;
           void deps.telemetryReporter
@@ -178,9 +176,29 @@ export class ServerCoordinator implements StreamingLifecyclePort {
         .catch(() => ({ enabled: false, consentDecided: false }));
       this.deps.telemetryReporter.setEnabled(savedConfig.enabled);
       this.deps.telemetryReporter.setConsentDecided(savedConfig.consentDecided);
+      await this.deps.telemetryReporter.loadPersistedIdentity();
     }
+    this.startTelemetryHeartbeatTimer();
     this.deps.auth.startTokenSweep();
     this.stats.start();
+  }
+
+  private startTelemetryHeartbeatTimer(): void {
+    if (!this.deps.telemetryReporter) {
+      return;
+    }
+    if (this.telemetryHeartbeatTimer !== null) {
+      this.deps.clock.clearInterval(this.telemetryHeartbeatTimer);
+    }
+    this.telemetryHeartbeatTimer = this.deps.clock.setInterval(() => {
+      if (!this.deps.telemetryReporter?.isEffectiveEnabled()) {
+        return;
+      }
+      this.deps.onCheckEncoderFallback?.();
+      if (!this.deps.session.hasActivePrimaryOrActing()) {
+        void this.deps.telemetryReporter.maybeSendHeartbeat().catch(() => undefined);
+      }
+    }, TELEMETRY_HEARTBEAT_CHECK_INTERVAL_MS);
   }
 
   // Spec: docs/specs/01-auth-security.md#2.1 / #2.4
@@ -336,6 +354,10 @@ export class ServerCoordinator implements StreamingLifecyclePort {
     // 停止順序の不変条件: reset timer → resize timer → stats timer → auth sweep → power → streaming → transports。
     this.resetHandlers.cancelPendingRestart();
     this.resize.cancel();
+    if (this.telemetryHeartbeatTimer !== null) {
+      this.deps.clock.clearInterval(this.telemetryHeartbeatTimer);
+      this.telemetryHeartbeatTimer = null;
+    }
     this.stats.stop();
     this.deps.auth.stopTokenSweep();
     this.deps.power.dispose();

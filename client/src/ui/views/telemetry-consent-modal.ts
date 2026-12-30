@@ -73,7 +73,7 @@ export class TelemetryConsentModalController {
         text: "送信にはランダム生成の匿名 ID（Ed25519 署名）のみを使用し、個人や端末を特定しません。送信失敗時は配信に影響せず破棄されます（日次上限 400 件）。",
       }),
       el(doc, "li", {
-        text: "設定はいつでも「設定 → 品質メトリクス」から ON / OFF 切替や匿名 ID リセットができます（環境変数 DO_NOT_TRACK=1 でも強制停止可能）。",
+        text: "設定はいつでも「設定 → 品質統計」から ON / OFF 切替や匿名 ID リセットができます（環境変数 DO_NOT_TRACK=1 でも強制停止可能）。",
       }),
     ]);
 
@@ -169,7 +169,9 @@ export class TelemetryConsentModalController {
         this.error = "設定の保存に失敗しました。もう一度お試しください。";
         return;
       }
-      this.store.closeModal();
+      if (this.store.getState().activeModal.kind === "telemetry_consent") {
+        this.store.closeModal();
+      }
     } finally {
       this.submitting = false;
       if (this.store.getState().activeModal.kind === "telemetry_consent") {
@@ -188,11 +190,15 @@ export class TelemetryConsentModalController {
       return;
     }
     this.previewLoading = true;
+    this.error = null;
     this.requestRender();
     try {
       const preview = await this.store.getTelemetryReportingPreview();
       if (preview !== null) {
         this.preview = preview;
+        this.error = null;
+      } else {
+        this.error = "プレビューの取得に失敗しました。もう一度お試しください。";
       }
     } finally {
       this.previewLoading = false;

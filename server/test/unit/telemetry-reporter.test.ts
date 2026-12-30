@@ -203,6 +203,144 @@ describe("仕様 08 AC-19 オプトイン登録・Ed25519 署名・匿名 ID リ
     expect(http.enrollCalls).toHaveLength(2);
     expect(http.enrollCalls[1]?.publicKey).not.toBe(firstPub);
   });
+
+  it("coalesces concurrent enrollment calls and discards stale enrollment across resetIdentity", async () => {
+    let loadCalls = 0;
+    let challengeCalls = 0;
+    let enrollCalls = 0;
+    let savedIdentity: TelemetryIdentity | null = null;
+    const loadDeferred: { resolve: (value: TelemetryIdentity | null) => void } = {
+      resolve: () => {
+        throw new Error("loadDeferred not initialized");
+      },
+    };
+    const enrollDeferred: {
+      resolve: (value: {
+        status: number;
+        data: { instanceId: string; enrolledAt: string };
+      }) => void;
+    } = {
+      resolve: () => {
+        throw new Error("enrollDeferred not initialized");
+      },
+    };
+
+    const slowStore: TelemetryIdentityStorePort = {
+      async load() {
+        loadCalls += 1;
+        return new Promise<TelemetryIdentity | null>((resolve) => {
+          loadDeferred.resolve = resolve;
+        });
+      },
+      async save(identity: TelemetryIdentity) {
+        savedIdentity = identity;
+      },
+      async clear() {
+        savedIdentity = null;
+      },
+    };
+
+    const slowHttp: TelemetryHttpClientPort = {
+      async fetchChallenge() {
+        challengeCalls += 1;
+        return { challenge: "ch-slow", difficulty: 4, expiresAt: 1_900_000_000 };
+      },
+      async enroll() {
+        enrollCalls += 1;
+        if (enrollCalls === 1) {
+          return new Promise<{
+            status: number;
+            data: { instanceId: string; enrolledAt: string };
+          }>((resolve) => {
+            enrollDeferred.resolve = resolve;
+          });
+        }
+        return {
+          status: 201,
+          data: {
+            instanceId: `fresh-${enrollCalls}`.padEnd(32, "0"),
+            enrolledAt: "2026-12-30T06:01:00.000Z",
+          },
+        };
+      },
+      async postMetrics() {
+        return { status: 202, ok: true };
+      },
+    };
+
+    let nowMs = Date.parse("2026-12-30T06:00:00.000Z");
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: slowStore,
+      httpClient: slowHttp,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+      now: () => nowMs,
+    });
+    reporter.setEnabled(true);
+
+    const p1 = reporter.maybeSendHeartbeat();
+    const p2 = reporter.recordError("cdp_disconnect", "CDP_LOST");
+
+    // Both concurrent sends must share the single in-flight load/challenge/enroll.
+    expect(loadCalls).toBe(1);
+    loadDeferred.resolve(null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(challengeCalls).toBe(1);
+    expect(enrollCalls).toBe(1);
+
+    // Reset while enroll is in-flight -> stale enroll result must be discarded.
+    await reporter.resetIdentity();
+    enrollDeferred.resolve({
+      status: 201,
+      data: {
+        instanceId: "stale".padEnd(32, "0"),
+        enrolledAt: "2026-12-30T06:00:00.000Z",
+      },
+    });
+    await Promise.all([p1, p2]);
+
+    expect(reporter.getStatus().enrolled).toBe(false);
+    expect(reporter.getStatus().instanceId).toBeNull();
+    expect(savedIdentity).toBeNull();
+
+    // Next send enrolls fresh identity cleanly.
+    nowMs += 7 * 60 * 60 * 1000;
+    expect(await reporter.maybeSendHeartbeat()).toBe(true);
+    expect(enrollCalls).toBe(2);
+    expect(reporter.getStatus().instanceId).toBe("fresh-2".padEnd(32, "0"));
+  });
+
+  it("restores persisted identity only when enabled and performs zero store I/O when disabled", async () => {
+    let loadCalls = 0;
+    const saved = generateEd25519Identity();
+    const store: TelemetryIdentityStorePort = {
+      async load() {
+        loadCalls += 1;
+        return { ...saved, enrolledAt: "2026-12-30T06:00:00.000Z" };
+      },
+      async save() {},
+      async clear() {},
+    };
+    const http = new FakeTelemetryHttpClient();
+
+    const offReporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+    });
+    await offReporter.loadPersistedIdentity();
+    expect(loadCalls).toBe(0);
+    expect(offReporter.getStatus().enrolled).toBe(false);
+
+    offReporter.setEnabled(true);
+    await offReporter.loadPersistedIdentity();
+    expect(loadCalls).toBe(1);
+    expect(offReporter.getStatus().enrolled).toBe(true);
+    expect(offReporter.getStatus().instanceId).toBe(saved.instanceId);
+  });
 });
 
 describe("仕様 08 AC-20 10 秒サンプル 5 分バッチ・重複排除・日次上限・403 自動停止", () => {
@@ -270,6 +408,37 @@ describe("仕様 08 AC-20 10 秒サンプル 5 分バッチ・重複排除・日
     const callsAfterRevoke = http.postCalls.length;
     await reporter.recordError("cdp_disconnect", "CDP_LOST");
     expect(http.postCalls.length).toBe(callsAfterRevoke);
+  });
+
+  it("backs off temporarily after HTTP 429 and resumes after cooldown", async () => {
+    const store = new InMemoryIdentityStore();
+    const http = new FakeTelemetryHttpClient();
+    let nowMs = Date.parse("2026-12-30T06:00:00.000Z");
+
+    const reporter = new TelemetryReporter({
+      envPolicy: ACTIVE_POLICY,
+      identityStore: store,
+      httpClient: http,
+      crypto: REAL_CRYPTO,
+      getEnvInfo: () => SAMPLE_ENV,
+      now: () => nowMs,
+    });
+    reporter.setEnabled(true);
+
+    http.nextPostStatus = 429;
+    expect(await reporter.maybeSendHeartbeat()).toBe(false);
+    expect(http.postCalls).toHaveLength(1);
+
+    // During 15-min backoff window, subsequent events are dropped without hitting HTTP.
+    nowMs += 5 * 60 * 1000;
+    expect(await reporter.recordError("cdp_disconnect", "CDP_LOST")).toBe(false);
+    expect(http.postCalls).toHaveLength(1);
+
+    // After backoff expires, sending resumes.
+    nowMs += 11 * 60 * 1000;
+    http.nextPostStatus = 202;
+    expect(await reporter.recordError("cdp_disconnect", "CDP_LOST_AFTER_BACKOFF")).toBe(true);
+    expect(http.postCalls).toHaveLength(2);
   });
 });
 

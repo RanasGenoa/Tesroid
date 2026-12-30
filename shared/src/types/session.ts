@@ -45,6 +45,8 @@ export const FACTORY_RESET_DATA_ENTRIES = [
   "lockout.json",
   "device-auth.json",
   "telemetry",
+  "telemetry-reporting.json",
+  "telemetry-identity.json",
 ] as const;
 
 export interface SystemStatusResponse {

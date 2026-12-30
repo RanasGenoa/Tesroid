@@ -1,3 +1,4 @@
+export * from "./app-version.js";
 export * from "./atomic-store.js";
 export * from "./cdp-client.js";
 export * from "./clock.js";

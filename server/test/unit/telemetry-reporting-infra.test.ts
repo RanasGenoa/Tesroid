@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { TELEMETRY_POW_MAX_DIFFICULTY } from "@tesroid/shared";
+import { FACTORY_RESET_DATA_ENTRIES, TELEMETRY_POW_MAX_DIFFICULTY } from "@tesroid/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAppContainer } from "../../src/app/index.js";
 import {
@@ -14,6 +14,7 @@ import {
   verifyTelemetrySignature,
 } from "../../src/infra/index.js";
 import { createHttpServer } from "../../src/interfaces/http/server.js";
+import { FakeClock } from "../helpers/fakes.js";
 
 const tempDirs: string[] = [];
 
@@ -299,8 +300,107 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
       expect(resetRes.json()).toMatchObject({
         enrolled: false,
       });
+
+      // SECONDARY role token is rejected with 403 on mutating routes (PUT / reset-id).
+      const secondaryToken = container.auth.issueToken("SECONDARY_STREAMING").token;
+      const secPut = await app.inject({
+        method: "PUT",
+        url: "/api/telemetry/reporting",
+        remoteAddress: "203.0.113.10",
+        headers: { authorization: `Bearer ${secondaryToken}` },
+        payload: { enabled: false },
+      });
+      expect(secPut.statusCode).toBe(403);
+
+      const secReset = await app.inject({
+        method: "POST",
+        url: "/api/telemetry/reporting/reset-id",
+        remoteAddress: "203.0.113.10",
+        headers: { authorization: `Bearer ${secondaryToken}` },
+      });
+      expect(secReset.statusCode).toBe(403);
+
+      // Factory reset wipes both telemetry reporting config and identity keypair.
+      expect(FACTORY_RESET_DATA_ENTRIES).toContain("telemetry-reporting.json");
+      expect(FACTORY_RESET_DATA_ENTRIES).toContain("telemetry-identity.json");
     } finally {
       await app.close();
+      await container.dispose();
+    }
+  });
+
+  it("wires dynamic appVersion, accurate relay/turn flags, STANDBY heartbeat timer, and ICE error forwarding", async () => {
+    const dir = await makeTempDir();
+    const clock = new FakeClock(Date.parse("2026-12-30T06:00:00.000Z"));
+    const postedBodies: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/v1/challenge")) {
+        return new Response(
+          JSON.stringify({ challenge: "ch-wire", difficulty: 4, expiresAt: 1_900_000_000 }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/v1/enroll")) {
+        return new Response(
+          JSON.stringify({ instanceId: "d".repeat(32), enrolledAt: "2026-12-30T06:00:00.000Z" }),
+          { status: 201 },
+        );
+      }
+      postedBodies.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+    };
+
+    const env = parseServerEnv({
+      DATA_DIR: dir,
+      TRANSPORT_MODE: "both",
+      // STUN-only and signaling URL without relay token -> turnConfigured=false, relayEnabled=false.
+      WEBRTC_SIGNALING_URL: "https://relay.example.com",
+      WEBRTC_ICE_SERVERS: JSON.stringify([{ urls: "stun:stun.example.com:3478" }]),
+      TELEMETRY_ENDPOINT_URL: "https://telemetry.example.workers.dev",
+    });
+
+    const container = createAppContainer(env, {
+      clock,
+      telemetryHttpClient: new NodeTelemetryHttpClient({
+        endpointUrl: "https://telemetry.example.workers.dev",
+        fetchFn: fakeFetch,
+      }),
+    });
+
+    try {
+      await container.telemetryReportingConfig.saveEnabled(true);
+      await container.coordinator.initialize();
+
+      const preview = container.telemetryReporter.buildPreview();
+      expect(preview.env.appVersion).toBe("3.0.0");
+      expect(preview.env.relayEnabled).toBe(false);
+      expect(preview.env.turnConfigured).toBe(false);
+
+      // STANDBY periodic timer triggers heartbeat.
+      clock.advanceByMs(15 * 60 * 1000);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(postedBodies.length).toBeGreaterThanOrEqual(1);
+      expect(JSON.parse(postedBodies[0] ?? "{}")).toMatchObject({ eventType: "heartbeat" });
+
+      // Structured ICE failure log forwards to telemetry error_summary.
+      container.logger.info("webrtc_ice_lifecycle", {
+        phase: "timeout",
+        path: "unknown",
+        localType: "unknown",
+        remoteType: "unknown",
+        protocol: "unknown",
+        elapsedMs: 10_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(
+        postedBodies.some((body) => {
+          const parsed = JSON.parse(body) as { eventType?: string; error?: { code?: string } };
+          return parsed.eventType === "error_summary" && parsed.error?.code === "ICE_TIMEOUT";
+        }),
+      ).toBe(true);
+    } finally {
       await container.dispose();
     }
   });

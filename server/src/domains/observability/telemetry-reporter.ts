@@ -53,6 +53,9 @@ interface ErrorDedupEntry {
   pendingOccurrences: number;
 }
 
+const TELEMETRY_RATE_LIMIT_BACKOFF_MS = 15 * 60 * 1000;
+const TELEMETRY_ERROR_DEDUP_MAX_ENTRIES = 128;
+
 export class TelemetryReporter {
   private readonly envPolicy: TelemetryReportingEnvPolicy;
   private readonly identityStore: TelemetryIdentityStorePort;
@@ -67,7 +70,10 @@ export class TelemetryReporter {
   private consentDecided = false;
   private revoked = false;
   private identityLoaded = false;
+  private identityGeneration = 0;
   private identity: TelemetryIdentity | null = null;
+  private inFlightEnroll: Promise<TelemetryIdentity | null> | null = null;
+  private backoffUntilMs = 0;
   private sampleBuffer: TelemetryReportSample[] = [];
   private lastBatchFlushMs = 0;
   private lastHeartbeatMs = 0;
@@ -142,14 +148,39 @@ export class TelemetryReporter {
   }
 
   async resetIdentity(): Promise<void> {
+    this.identityGeneration += 1;
     this.identity = null;
     this.identityLoaded = true;
     this.revoked = false;
+    this.backoffUntilMs = 0;
+    this.inFlightEnroll = null;
     try {
       await this.identityStore.clear();
     } catch {
       // fail-open
     }
+  }
+
+  /**
+   * Restores a previously persisted identity without triggering any network calls.
+   * Performs zero disk I/O when reporting is disabled or forced off (AC-17).
+   */
+  async loadPersistedIdentity(): Promise<void> {
+    if (!this.isEffectiveEnabled() || this.identityLoaded) {
+      return;
+    }
+    const generation = this.identityGeneration;
+    let loaded: TelemetryIdentity | null = null;
+    try {
+      loaded = await this.identityStore.load();
+    } catch {
+      loaded = null;
+    }
+    if (this.identityGeneration !== generation) {
+      return;
+    }
+    this.identity = loaded;
+    this.identityLoaded = true;
   }
 
   async recordSample(sample: TelemetryReportSample): Promise<boolean> {
@@ -204,7 +235,9 @@ export class TelemetryReporter {
     }
 
     const occurrences = 1 + (prev?.pendingOccurrences ?? 0);
+    this.errorDedup.delete(fingerprint);
     this.errorDedup.set(fingerprint, { lastSentMs: nowMs, pendingOccurrences: 0 });
+    this.pruneErrorDedup(nowMs);
 
     if (this.sampleBuffer.length > 0) {
       await this.flushSamples();
@@ -273,13 +306,56 @@ export class TelemetryReporter {
     }
   }
 
-  private async ensureEnrolled(): Promise<TelemetryIdentity | null> {
+  private pruneErrorDedup(nowMs: number): void {
+    if (this.errorDedup.size <= TELEMETRY_ERROR_DEDUP_MAX_ENTRIES) {
+      return;
+    }
+    for (const [key, entry] of this.errorDedup) {
+      if (nowMs - entry.lastSentMs >= TELEMETRY_ERROR_DEDUP_WINDOW_MS) {
+        this.errorDedup.delete(key);
+      }
+    }
+    while (this.errorDedup.size > TELEMETRY_ERROR_DEDUP_MAX_ENTRIES) {
+      const oldestKey = this.errorDedup.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.errorDedup.delete(oldestKey);
+    }
+  }
+
+  private ensureEnrolled(): Promise<TelemetryIdentity | null> {
+    if (this.identity !== null) {
+      return Promise.resolve(this.identity);
+    }
+    if (this.inFlightEnroll !== null) {
+      return this.inFlightEnroll;
+    }
+    const generation = this.identityGeneration;
+    const task = this.runEnroll(generation).finally(() => {
+      if (this.inFlightEnroll === task) {
+        this.inFlightEnroll = null;
+      }
+    });
+    this.inFlightEnroll = task;
+    return task;
+  }
+
+  private async runEnroll(generation: number): Promise<TelemetryIdentity | null> {
     if (!this.identityLoaded) {
-      this.identityLoaded = true;
+      let loaded: TelemetryIdentity | null = null;
       try {
-        this.identity = await this.identityStore.load();
+        loaded = await this.identityStore.load();
       } catch {
-        this.identity = null;
+        loaded = null;
+      }
+      if (this.identityGeneration !== generation) {
+        return null;
+      }
+      this.identity = loaded;
+      this.identityLoaded = true;
+      if (loaded !== null) {
+        return loaded;
       }
     }
     if (this.identity !== null) {
@@ -287,11 +363,18 @@ export class TelemetryReporter {
     }
 
     try {
+      if (this.identityGeneration !== generation || !this.isEffectiveEnabled()) {
+        return null;
+      }
       const challengeRes = await this.httpClient.fetchChallenge();
-      if (!challengeRes) return null;
+      if (!challengeRes || this.identityGeneration !== generation || !this.isEffectiveEnabled()) {
+        return null;
+      }
 
       const nonce = await this.crypto.solvePow(challengeRes.challenge, challengeRes.difficulty);
-      if (nonce === null) return null;
+      if (nonce === null || this.identityGeneration !== generation || !this.isEffectiveEnabled()) {
+        return null;
+      }
 
       const generated = this.crypto.generateIdentity();
       const enrollRes = await this.httpClient.enroll({
@@ -301,11 +384,14 @@ export class TelemetryReporter {
         appVersion: this.getEnvInfo().appVersion,
       });
 
+      if (this.identityGeneration !== generation) {
+        return null;
+      }
       if (enrollRes.status === 403) {
         this.revoked = true;
         return null;
       }
-      if (!enrollRes.data) {
+      if (!enrollRes.data || !this.isEffectiveEnabled()) {
         return null;
       }
 
@@ -316,8 +402,12 @@ export class TelemetryReporter {
         enrolledAt: enrollRes.data.enrolledAt,
       };
       this.identity = identity;
-      await this.identityStore.save(identity);
-      return identity;
+      try {
+        await this.identityStore.save(identity);
+      } catch {
+        // fail-open
+      }
+      return this.identityGeneration === generation ? identity : null;
     } catch {
       return null;
     }
@@ -325,6 +415,9 @@ export class TelemetryReporter {
 
   private async sendSignedBody(rawBody: string, nowMs: number): Promise<boolean> {
     if (!this.isEffectiveEnabled()) {
+      return false;
+    }
+    if (nowMs < this.backoffUntilMs) {
       return false;
     }
     this.rolloverDailyCounterIfNeeded();
@@ -337,8 +430,21 @@ export class TelemetryReporter {
       return false;
     }
 
+    const postNowMs = this.now();
+    if (
+      !this.isEffectiveEnabled() ||
+      postNowMs < this.backoffUntilMs ||
+      this.identity?.instanceId !== identity.instanceId
+    ) {
+      return false;
+    }
+    this.rolloverDailyCounterIfNeeded();
+    if (this.dailySentCount >= this.dailyLimit) {
+      return false;
+    }
+
     try {
-      const timestampSec = Math.floor(nowMs / 1000);
+      const timestampSec = Math.floor(postNowMs / 1000);
       const signature = this.crypto.sign(identity.privateKeyPem, timestampSec, rawBody);
       const res = await this.httpClient.postMetrics({
         instanceId: identity.instanceId,
@@ -348,7 +454,13 @@ export class TelemetryReporter {
       });
 
       if (res.status === 403) {
-        this.revoked = true;
+        if (this.identity?.instanceId === identity.instanceId) {
+          this.revoked = true;
+        }
+        return false;
+      }
+      if (res.status === 429) {
+        this.backoffUntilMs = this.now() + TELEMETRY_RATE_LIMIT_BACKOFF_MS;
         return false;
       }
       if (res.ok) {

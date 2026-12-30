@@ -1,5 +1,6 @@
 import {
   summarizeSdpIceCandidates,
+  type TelemetryTransportPath,
   WEBRTC_SIGNALING_LIMITS,
   type WebRtcIceServerConfig,
 } from "@tesroid/shared";
@@ -45,6 +46,7 @@ interface ActivePeerEntry {
   readonly peerId: string;
   readonly peer: WebRtcServerPeerPort;
   readonly startedAtMs: number;
+  readonly viaRelay: boolean;
   handshakeTimer: TimerHandle | null;
   channelAttached: boolean;
   channelOpened: boolean;
@@ -104,6 +106,7 @@ export class WebRtcPeerRegistry {
       peerId,
       peer,
       startedAtMs,
+      viaRelay: input.viaRelay === true,
       handshakeTimer: null,
       channelAttached: false,
       channelOpened: false,
@@ -202,6 +205,16 @@ export class WebRtcPeerRegistry {
       logger: this.logger,
       deviceId,
       trustToken,
+      getTransportPath: (): TelemetryTransportPath => {
+        const path = entry.peer.getSelectedIcePair?.()?.path;
+        if (path === "turn") {
+          return entry.viaRelay ? "webrtc_relay_turn" : "webrtc_direct_turn";
+        }
+        if (path === "p2p") {
+          return entry.viaRelay ? "webrtc_relay_p2p" : "webrtc_direct_p2p";
+        }
+        return "unknown";
+      },
     });
 
     const coordinatorOnOpen = channel.onopen;

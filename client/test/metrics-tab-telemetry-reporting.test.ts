@@ -161,4 +161,30 @@ describe("仕様 07 AC-35 品質メトリクスタブの匿名テレメトリ送
     const note = h.settingsModalRoot.querySelector('[data-testid="telemetry-reporting-note"]');
     expect(note?.textContent).toContain("DO_NOT_TRACK=1");
   });
+
+  it("disables toggle and reset-id buttons in SECONDARY read-only mode", async () => {
+    const h = createHarness();
+    const rest: RestApiClientPort = h.rest;
+    rest.getTelemetryReportingStatus = async () => ({
+      ok: true,
+      status: 200,
+      data: makeStatus({ enabled: false }),
+    });
+
+    await h.store.bootstrap();
+    await h.store.loginSecondaryPin("1234");
+    h.authenticateWs("SECONDARY_STREAMING");
+
+    h.store.openModal({ kind: "settings", activeTab: "metrics" });
+    await flushMicrotasks();
+
+    const toggleBtn = h.settingsModalRoot.querySelector(
+      '[data-action="settings-toggle-telemetry-reporting"]',
+    ) as HTMLButtonElement | null;
+    const resetBtn = h.settingsModalRoot.querySelector(
+      '[data-action="settings-reset-telemetry-id"]',
+    ) as HTMLButtonElement | null;
+    expect(toggleBtn?.disabled).toBe(true);
+    expect(resetBtn?.disabled).toBe(true);
+  });
 });

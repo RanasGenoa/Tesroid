@@ -62,6 +62,7 @@ function formatServerCpu(server: ServerDiagnosticsSnapshot | undefined): string 
 }
 
 export interface MetricsTabState {
+  generation: number;
   clearLogsArmedUntilMs: number | null;
   resetReportingIdArmedUntilMs: number | null;
   reportingLoaded: boolean;
@@ -72,6 +73,7 @@ export interface MetricsTabState {
 
 export function createMetricsTabState(): MetricsTabState {
   return {
+    generation: 0,
     clearLogsArmedUntilMs: null,
     resetReportingIdArmedUntilMs: null,
     reportingLoaded: false,
@@ -82,6 +84,7 @@ export function createMetricsTabState(): MetricsTabState {
 }
 
 export function resetMetricsTabState(tab: MetricsTabState): void {
+  tab.generation += 1;
   tab.clearLogsArmedUntilMs = null;
   tab.resetReportingIdArmedUntilMs = null;
   tab.reportingLoaded = false;
@@ -112,13 +115,20 @@ async function loadReportingStatusIfNeeded(
   if (tab.reportingLoaded || tab.reportingBusy) {
     return;
   }
+  const startedGen = tab.generation;
   tab.reportingLoaded = true;
   tab.reportingBusy = true;
   try {
-    tab.reportingStatus = await ctx.store.getTelemetryReportingStatus();
+    const status = await ctx.store.getTelemetryReportingStatus();
+    if (tab.generation !== startedGen) {
+      return;
+    }
+    tab.reportingStatus = status;
   } finally {
-    tab.reportingBusy = false;
-    ctx.rerender();
+    if (tab.generation === startedGen) {
+      tab.reportingBusy = false;
+      ctx.rerender();
+    }
   }
 }
 
@@ -130,16 +140,22 @@ async function handleToggleReporting(
   if (tab.reportingBusy) {
     return;
   }
+  const startedGen = tab.generation;
   tab.reportingBusy = true;
   ctx.rerender();
   try {
     const updated = await ctx.store.setTelemetryReportingEnabled(nextEnabled);
+    if (tab.generation !== startedGen) {
+      return;
+    }
     if (updated !== null) {
       tab.reportingStatus = updated;
     }
   } finally {
-    tab.reportingBusy = false;
-    ctx.rerender();
+    if (tab.generation === startedGen) {
+      tab.reportingBusy = false;
+      ctx.rerender();
+    }
   }
 }
 
@@ -155,16 +171,22 @@ async function handlePreviewReporting(
   if (tab.reportingBusy) {
     return;
   }
+  const startedGen = tab.generation;
   tab.reportingBusy = true;
   ctx.rerender();
   try {
     const preview = await ctx.store.getTelemetryReportingPreview();
+    if (tab.generation !== startedGen) {
+      return;
+    }
     if (preview !== null) {
       tab.reportingPreviewJson = JSON.stringify(preview, null, 2);
     }
   } finally {
-    tab.reportingBusy = false;
-    ctx.rerender();
+    if (tab.generation === startedGen) {
+      tab.reportingBusy = false;
+      ctx.rerender();
+    }
   }
 }
 
@@ -172,19 +194,28 @@ async function handleResetReportingIdTap(
   ctx: SettingsTabContext,
   tab: MetricsTabState,
 ): Promise<void> {
+  if (tab.reportingBusy) {
+    return;
+  }
   const nowMs = ctx.clock.nowMs();
   if (tab.resetReportingIdArmedUntilMs !== null && nowMs <= tab.resetReportingIdArmedUntilMs) {
+    const startedGen = tab.generation;
     tab.resetReportingIdArmedUntilMs = null;
     tab.reportingBusy = true;
     ctx.rerender();
     try {
       const updated = await ctx.store.resetTelemetryReportingId();
+      if (tab.generation !== startedGen) {
+        return;
+      }
       if (updated !== null) {
         tab.reportingStatus = updated;
       }
     } finally {
-      tab.reportingBusy = false;
-      ctx.rerender();
+      if (tab.generation === startedGen) {
+        tab.reportingBusy = false;
+        ctx.rerender();
+      }
     }
     return;
   }

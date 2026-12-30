@@ -5,7 +5,6 @@ import {
   encodeServerControlFrame,
   normalizeOsArch,
   normalizeOsPlatform,
-  type TelemetryEncoderBackend,
   type TelemetryReportEnvInfo,
 } from "@tesroid/shared";
 import {
@@ -67,6 +66,7 @@ import {
   type ProcessExitPort,
   type ProcessRunner,
   type ProcessTreeController,
+  resolveServerAppVersion,
   type ServerEnvConfig,
   type StructuredLogger,
   SystemClock,
@@ -75,6 +75,13 @@ import {
   type TelemetryReportingConfigStorePort,
 } from "../infra/index.js";
 import { ServerCoordinator } from "./coordinator.js";
+import {
+  createEncoderFallbackTracker,
+  createTelemetryObservingLogger,
+  isTelemetryRelayEnabled,
+  isTelemetryTurnConfigured,
+  mapTelemetryEncoderBackend,
+} from "./telemetry-wiring.js";
 
 const DEFAULT_BROWSER_VIEWPORT: AlignedDimensions = { width: 1280, height: 720 };
 const DEFAULT_CDP_PORT = 9222;
@@ -139,7 +146,8 @@ export function createAppContainer(
   overrides?: AppContainerOverrides,
 ): AppContainer {
   const clock = overrides?.clock ?? new SystemClock();
-  const logger: StructuredLogger =
+  let telemetryReporterRef: TelemetryReporter | undefined;
+  const baseLogger: StructuredLogger =
     overrides?.logger ??
     (env.structuredLogDir
       ? new FileTeeStructuredLogger({
@@ -148,6 +156,10 @@ export function createAppContainer(
           clock,
         })
       : new NodeStructuredLogger());
+  const logger: StructuredLogger = createTelemetryObservingLogger(
+    baseLogger,
+    () => telemetryReporterRef,
+  );
   const dataDir = overrides?.dataDir ?? new NodeDataDirectoryStore(env.dataDir);
   const jsonStore = overrides?.jsonStore ?? new NodeAtomicJsonStore();
   const jsonlStore = overrides?.jsonlStore ?? new NodeJsonlStore();
@@ -175,6 +187,11 @@ export function createAppContainer(
   let sessionRef: SessionServicePort | undefined;
   const pulseSocketPath = PULSE_SOCKET_PATH;
   const cdp = overrides?.cdp ?? new NodeCdpClient({ clock });
+  const onDroppedInput = (_kind: string, reason: string): void => {
+    if (reason === "cdp_disconnected") {
+      void telemetryReporterRef?.recordError("cdp_disconnect", "CDP_DISCONNECTED").catch(() => {});
+    }
+  };
   const browser =
     overrides?.browser ??
     new BrowserService({
@@ -183,7 +200,8 @@ export function createAppContainer(
       processRunner,
       processTree,
       cdp,
-      inputRouter: new BrowserInputRouter({ clock, cdp }),
+      inputRouter: new BrowserInputRouter({ clock, cdp, onDroppedInput }),
+      onDroppedInput,
       config: {
         display: env.display,
         locale: env.locale,
@@ -360,6 +378,7 @@ export function createAppContainer(
     (telemetryEndpointUrl !== null
       ? new NodeTelemetryHttpClient({ endpointUrl: telemetryEndpointUrl })
       : new NoopTelemetryHttpClient());
+  const encoderFallbackTracker = createEncoderFallbackTracker(encoder);
   const inDocker = existsSync("/.dockerenv");
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "22", 10) || 22;
   const telemetryReporter =
@@ -384,24 +403,23 @@ export function createAppContainer(
       },
       getEnvInfo: (): TelemetryReportEnvInfo => {
         const enc = encoder.getHealthStatus();
-        const encoderBackend: TelemetryEncoderBackend =
-          enc.backend === "software" ? "libx264" : enc.backend;
         return {
-          appVersion: "3.0.0",
+          appVersion: resolveServerAppVersion() ?? "0.0.0",
           nodeMajor,
           osPlatform: normalizeOsPlatform(process.platform),
           osArch: normalizeOsArch(process.arch),
           inDocker,
           transportMode: env.transportMode ?? "ws",
-          relayEnabled: env.webrtcSignalingUrl !== null && env.webrtcSignalingUrl !== undefined,
-          turnConfigured: Boolean(env.webrtcTurnApiUrl || env.webrtcIceServersJson),
+          relayEnabled: isTelemetryRelayEnabled(env),
+          turnConfigured: isTelemetryTurnConfigured(env),
           deviceGateEnabled: deviceAuth.isGateEnabled(),
-          encoderBackend,
-          encoderFallbackCount: enc.lastFallbackAt !== null ? 1 : 0,
+          encoderBackend: mapTelemetryEncoderBackend(enc.backend),
+          encoderFallbackCount: encoderFallbackTracker.getCount(),
         };
       },
       now: () => clock.nowMs(),
     });
+  telemetryReporterRef = telemetryReporter;
 
   const coordinator = new ServerCoordinator({
     clock,
@@ -420,6 +438,7 @@ export function createAppContainer(
     telemetry,
     telemetryReporter,
     telemetryReportingConfig,
+    onCheckEncoderFallback: () => encoderFallbackTracker.checkAndReport(telemetryReporterRef),
     logger,
   });
   coordinatorRef = coordinator;

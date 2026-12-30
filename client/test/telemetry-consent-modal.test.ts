@@ -203,4 +203,35 @@ describe("仕様 07 AC-36 v3 初回接続時の匿名テレメトリ協力依頼
     expect(statusCalls).toBe(0);
     expect(h3.store.getState().activeModal).toEqual({ kind: "none" });
   });
+
+  it("preserves receiver `this` when invoking prototype-defined getTelemetryReportingStatus", async () => {
+    class ProtoStatusRestClient {
+      private readonly marker = "bound-ok";
+
+      async getTelemetryReportingStatus() {
+        if (this.marker !== "bound-ok") {
+          throw new TypeError("Missing receiver binding");
+        }
+        return {
+          ok: true as const,
+          status: 200,
+          data: makeStatus({ consentDecided: false, enabled: false }),
+        };
+      }
+    }
+
+    const h = createHarness();
+    // Attach the unbound prototype method directly, matching FetchRestApiClient.
+    Object.assign(h.rest, {
+      getTelemetryReportingStatus: ProtoStatusRestClient.prototype.getTelemetryReportingStatus,
+      marker: "bound-ok",
+    });
+
+    await h.store.bootstrap();
+    await h.store.loginPrimaryPin("1234");
+    h.authenticateWs("PRIMARY");
+    await flushMicrotasks();
+
+    expect(h.store.getState().activeModal).toEqual({ kind: "telemetry_consent" });
+  });
 });

@@ -1,6 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import type { AppContainer } from "../../app/index.js";
-import { createLoopbackOrBearerHook } from "./auth-middleware.js";
+import {
+  createLoopbackOrBearerHook,
+  createLoopbackOrPrimaryAuthorityHook,
+} from "./auth-middleware.js";
 
 // Spec: docs/specs/08-observability.md#2.4 (AC-17, AC-19, AC-22)
 export function registerTelemetryReportingRoutes(
@@ -8,15 +11,25 @@ export function registerTelemetryReportingRoutes(
   container: AppContainer,
 ): void {
   const requireLoopbackOrBearer = createLoopbackOrBearerHook(container.auth);
+  const requireLoopbackOrPrimary = createLoopbackOrPrimaryAuthorityHook(
+    container.auth,
+    container.session,
+  );
 
-  app.get("/api/telemetry/reporting/status", { preHandler: requireLoopbackOrBearer }, () => {
-    return container.telemetryReporter.getStatus();
-  });
+  app.get(
+    "/api/telemetry/reporting/status",
+    { preHandler: requireLoopbackOrBearer },
+    (_request, reply) => {
+      reply.header("cache-control", "no-store");
+      return container.telemetryReporter.getStatus();
+    },
+  );
 
   app.put<{ Body: { readonly enabled?: unknown } }>(
     "/api/telemetry/reporting",
-    { preHandler: requireLoopbackOrBearer },
+    { preHandler: requireLoopbackOrPrimary },
     async (request, reply) => {
+      reply.header("cache-control", "no-store");
       const enabled = request.body?.enabled;
       if (typeof enabled !== "boolean") {
         return reply.code(400).send({
@@ -27,18 +40,25 @@ export function registerTelemetryReportingRoutes(
       await container.telemetryReportingConfig.saveEnabled(enabled);
       container.telemetryReporter.setEnabled(enabled);
       container.telemetryReporter.setConsentDecided(true);
+      await container.telemetryReporter.loadPersistedIdentity();
       return container.telemetryReporter.getStatus();
     },
   );
 
-  app.get("/api/telemetry/reporting/preview", { preHandler: requireLoopbackOrBearer }, () => {
-    return container.telemetryReporter.buildPreview();
-  });
+  app.get(
+    "/api/telemetry/reporting/preview",
+    { preHandler: requireLoopbackOrBearer },
+    (_request, reply) => {
+      reply.header("cache-control", "no-store");
+      return container.telemetryReporter.buildPreview();
+    },
+  );
 
   app.post(
     "/api/telemetry/reporting/reset-id",
-    { preHandler: requireLoopbackOrBearer },
-    async () => {
+    { preHandler: requireLoopbackOrPrimary },
+    async (_request, reply) => {
+      reply.header("cache-control", "no-store");
       await container.telemetryReporter.resetIdentity();
       return container.telemetryReporter.getStatus();
     },

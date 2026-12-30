@@ -251,10 +251,11 @@ export class AuthSessionSlice {
   // Spec: docs/specs/07-ui-hud-settings.md (AC-36)
   private maybePromptTelemetryConsent(): void {
     const getStatus = this.ctx.deps.rest.getTelemetryReportingStatus;
-    if (!getStatus || this.ctx.getState().activeModal.kind !== "none") {
+    if (typeof getStatus !== "function" || this.ctx.getState().activeModal.kind !== "none") {
       return;
     }
-    void getStatus()
+    void getStatus
+      .call(this.ctx.deps.rest)
       .then((res) => {
         if (this.ctx.isDisposed() || !res.ok) {
           return;
