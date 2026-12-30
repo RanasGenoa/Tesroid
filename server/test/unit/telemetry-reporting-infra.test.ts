@@ -24,6 +24,16 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
+async function waitFor(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for condition after ${timeoutMs}ms`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -380,8 +390,7 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
 
       // STANDBY periodic timer triggers heartbeat.
       clock.advanceByMs(15 * 60 * 1000);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      expect(postedBodies.length).toBeGreaterThanOrEqual(1);
+      await waitFor(() => postedBodies.length >= 1);
       expect(JSON.parse(postedBodies[0] ?? "{}")).toMatchObject({ eventType: "heartbeat" });
 
       // Structured ICE failure log forwards to telemetry error_summary.
@@ -393,13 +402,13 @@ describe("仕様 08 AC-22 匿名テレメトリ HTTP API 認証境界・プレ�
         protocol: "unknown",
         elapsedMs: 10_000,
       });
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      expect(
+      const hasIceTimeoutError = () =>
         postedBodies.some((body) => {
           const parsed = JSON.parse(body) as { eventType?: string; error?: { code?: string } };
           return parsed.eventType === "error_summary" && parsed.error?.code === "ICE_TIMEOUT";
-        }),
-      ).toBe(true);
+        });
+      await waitFor(hasIceTimeoutError);
+      expect(hasIceTimeoutError()).toBe(true);
     } finally {
       await container.dispose();
     }
