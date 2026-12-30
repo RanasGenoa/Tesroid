@@ -1,5 +1,13 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { type AlignedDimensions, encodeServerControlFrame } from "@tesroid/shared";
+import {
+  type AlignedDimensions,
+  encodeServerControlFrame,
+  normalizeOsArch,
+  normalizeOsPlatform,
+  type TelemetryEncoderBackend,
+  type TelemetryReportEnvInfo,
+} from "@tesroid/shared";
 import {
   AuthRateLimiter,
   AuthService,
@@ -21,7 +29,13 @@ import { BrowserInputRouter, BrowserService } from "../domains/browser/index.js"
 import type { BrowserControlPort, CdpClientPort } from "../domains/browser/ports.js";
 import { EncoderService, NodeGpuHardwareProbe } from "../domains/encoder/index.js";
 import type { EncoderControlPort, GpuHardwareProbePort } from "../domains/encoder/ports.js";
-import { MetricsRingBuffer, TelemetryStore } from "../domains/observability/index.js";
+import {
+  MetricsRingBuffer,
+  type TelemetryHttpClientPort,
+  type TelemetryIdentityStorePort,
+  TelemetryReporter,
+  TelemetryStore,
+} from "../domains/observability/index.js";
 import type { MetricsServicePort, TelemetryServicePort } from "../domains/observability/ports.js";
 import { PowerService, PowerTimers } from "../domains/power/index.js";
 import type { PowerControllerPort } from "../domains/power/ports.js";
@@ -36,6 +50,7 @@ import {
   type Clock,
   type DataDirectoryPort,
   FileTeeStructuredLogger,
+  generateEd25519Identity,
   type JsonlStore,
   NodeAtomicJsonStore,
   NodeCdpClient,
@@ -45,12 +60,19 @@ import {
   NodeProcessRunner,
   NodeProcessTreeController,
   NodeStructuredLogger,
+  NodeTelemetryHttpClient,
+  NodeTelemetryIdentityStore,
+  NodeTelemetryReportingConfigStore,
+  NoopTelemetryHttpClient,
   type ProcessExitPort,
   type ProcessRunner,
   type ProcessTreeController,
   type ServerEnvConfig,
   type StructuredLogger,
   SystemClock,
+  signTelemetryRequest,
+  solvePowChallenge,
+  type TelemetryReportingConfigStorePort,
 } from "../infra/index.js";
 import { ServerCoordinator } from "./coordinator.js";
 
@@ -80,6 +102,10 @@ export interface AppContainerOverrides {
   readonly power?: PowerControllerPort;
   readonly metrics?: MetricsServicePort;
   readonly telemetry?: TelemetryServicePort;
+  readonly telemetryReporter?: TelemetryReporter;
+  readonly telemetryReportingConfig?: TelemetryReportingConfigStorePort;
+  readonly telemetryHttpClient?: TelemetryHttpClientPort;
+  readonly telemetryIdentityStore?: TelemetryIdentityStorePort;
   readonly logger?: StructuredLogger;
   readonly lockoutShutdownHandler?: LockoutShutdownHandler;
   readonly authRateLimiter?: AuthRateLimiterPort;
@@ -101,6 +127,8 @@ export interface AppContainer {
   readonly power: PowerControllerPort;
   readonly metrics: MetricsServicePort;
   readonly telemetry: TelemetryServicePort;
+  readonly telemetryReporter: TelemetryReporter;
+  readonly telemetryReportingConfig: TelemetryReportingConfigStorePort;
   readonly coordinator: ServerCoordinator;
   dispose(): Promise<void>;
 }
@@ -314,6 +342,62 @@ export function createAppContainer(
     })();
   powerRef = power;
 
+  const telemetryReportingConfig: TelemetryReportingConfigStorePort =
+    overrides?.telemetryReportingConfig ??
+    new NodeTelemetryReportingConfigStore({
+      store: jsonStore,
+      filePath: path.join(env.dataDir, "telemetry-reporting.json"),
+    });
+  const telemetryIdentityStore: TelemetryIdentityStorePort =
+    overrides?.telemetryIdentityStore ??
+    new NodeTelemetryIdentityStore({
+      store: jsonStore,
+      filePath: path.join(env.dataDir, "telemetry-identity.json"),
+    });
+  const telemetryEndpointUrl = env.telemetryEndpointUrl ?? null;
+  const telemetryHttpClient: TelemetryHttpClientPort =
+    overrides?.telemetryHttpClient ??
+    (telemetryEndpointUrl !== null
+      ? new NodeTelemetryHttpClient({ endpointUrl: telemetryEndpointUrl })
+      : new NoopTelemetryHttpClient());
+  const inDocker = existsSync("/.dockerenv");
+  const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "22", 10) || 22;
+  const telemetryReporter =
+    overrides?.telemetryReporter ??
+    new TelemetryReporter({
+      envPolicy: {
+        forcedOff: env.telemetryReportingForcedOff ?? true,
+        forcedOffReason: env.telemetryReportingForcedOffReason ?? "no_endpoint",
+        endpointUrl: telemetryEndpointUrl,
+      },
+      identityStore: telemetryIdentityStore,
+      httpClient: telemetryHttpClient,
+      crypto: {
+        generateIdentity: generateEd25519Identity,
+        sign: signTelemetryRequest,
+        solvePow: solvePowChallenge,
+      },
+      getEnvInfo: (): TelemetryReportEnvInfo => {
+        const enc = encoder.getHealthStatus();
+        const encoderBackend: TelemetryEncoderBackend =
+          enc.backend === "software" ? "libx264" : enc.backend;
+        return {
+          appVersion: "3.0.0",
+          nodeMajor,
+          osPlatform: normalizeOsPlatform(process.platform),
+          osArch: normalizeOsArch(process.arch),
+          inDocker,
+          transportMode: env.transportMode ?? "ws",
+          relayEnabled: env.webrtcSignalingUrl !== null && env.webrtcSignalingUrl !== undefined,
+          turnConfigured: Boolean(env.webrtcTurnApiUrl || env.webrtcIceServersJson),
+          deviceGateEnabled: deviceAuth.isGateEnabled(),
+          encoderBackend,
+          encoderFallbackCount: enc.lastFallbackAt !== null ? 1 : 0,
+        };
+      },
+      now: () => clock.nowMs(),
+    });
+
   const coordinator = new ServerCoordinator({
     clock,
     env,
@@ -329,6 +413,8 @@ export function createAppContainer(
     power,
     metrics,
     telemetry,
+    telemetryReporter,
+    telemetryReportingConfig,
     logger,
   });
   coordinatorRef = coordinator;
@@ -353,6 +439,8 @@ export function createAppContainer(
     power,
     metrics,
     telemetry,
+    telemetryReporter,
+    telemetryReportingConfig,
     coordinator,
     dispose: async () => {
       unsubscribePackets();

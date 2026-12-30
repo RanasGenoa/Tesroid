@@ -20,6 +20,7 @@ import { registerAuthAndSettingsRoutes } from "./routes-auth-settings.js";
 import { registerObservabilityRoutes } from "./routes-observability.js";
 import { registerPairingRoutes } from "./routes-pairing.js";
 import { registerPowerAndStreamRoutes } from "./routes-power-stream.js";
+import { registerTelemetryReportingRoutes } from "./routes-telemetry-reporting.js";
 import {
   registerWebRtcSignalRoutes,
   type WebRtcSignalRouteOptions,
@@ -76,6 +77,7 @@ export function createHttpServer(
     cpuProbe: options?.cpuProbe,
     internalRelayMarker,
   });
+  registerTelemetryReportingRoutes(app, container);
   if ((container.env.transportMode ?? "ws") !== "webrtc") {
     registerWebSocketGateway(app, container);
   }

@@ -15,6 +15,7 @@ import type { BrowserControlPort } from "../domains/browser/ports.js";
 import type { EncodedMediaPacket, EncoderControlPort } from "../domains/encoder/ports.js";
 import type { MetricsServicePort, TelemetryServicePort } from "../domains/observability/ports.js";
 import { StatsWindow } from "../domains/observability/stats-window.js";
+import type { TelemetryReporter } from "../domains/observability/telemetry-reporter.js";
 import type { PowerControllerPort } from "../domains/power/ports.js";
 import type {
   SessionConnectionId,
@@ -30,6 +31,7 @@ import type {
   ProcessExitPort,
   ServerEnvConfig,
   StructuredLogger,
+  TelemetryReportingConfigStorePort,
 } from "../infra/index.js";
 import { type ResetHandlerResult, SystemResetHandlers } from "./coordinator-reset-handlers.js";
 import { ResizeController } from "./coordinator-resize.js";
@@ -52,6 +54,8 @@ export interface CoordinatorDeps {
   readonly power: PowerControllerPort;
   readonly metrics: MetricsServicePort;
   readonly telemetry: TelemetryServicePort;
+  readonly telemetryReporter?: TelemetryReporter;
+  readonly telemetryReportingConfig?: TelemetryReportingConfigStorePort;
   readonly logger: StructuredLogger;
 }
 
@@ -116,7 +120,38 @@ export class ServerCoordinator implements StreamingLifecyclePort {
         this.resize.alignReported(width, height, dprX100, maxSize),
       scheduleResize: (aligned) => this.resize.schedule(aligned),
       resetDualEncoderPipeline: () => this.saga.resetDualEncoderPipeline(),
-      recordMetricsSample: (sample) => deps.metrics.recordSample(sample),
+      recordMetricsSample: (sample) => {
+        deps.metrics.recordSample(sample);
+        if (deps.telemetryReporter?.isEffectiveEnabled()) {
+          const relay = Boolean(deps.env.webrtcSignalingUrl);
+          const mode = deps.env.transportMode ?? "ws";
+          const transportPath =
+            mode === "ws"
+              ? relay
+                ? "ws_relay"
+                : "ws_direct"
+              : relay
+                ? "webrtc_relay_p2p"
+                : "webrtc_direct_p2p";
+          const rawState = deps.streaming.getHealthSnapshot().stateKind;
+          const streamingState = rawState === "INTERACTIVE" ? "LIVE" : rawState;
+          void deps.telemetryReporter
+            .recordSample({
+              ts: new Date(sample.timestamp).toISOString(),
+              transportPath,
+              streamingState,
+              fps: sample.fps,
+              minFps: sample.minFps,
+              rttMs: sample.rttMs,
+              bitrateKbps: sample.bitrateKbps,
+              droppedFrames: sample.droppedFrames,
+              decoderErrors: sample.decoderErrors,
+              signedDriftMs: sample.avDriftMs,
+              playbackStallCount: 0,
+            })
+            .catch(() => undefined);
+        }
+      },
       getCurrentEpoch: () => deps.encoder.getCurrentEpoch(),
       reemitCachedAudioConfig: () => deps.encoder.reemitCachedAudioConfig(),
     });
@@ -137,6 +172,12 @@ export class ServerCoordinator implements StreamingLifecyclePort {
       // Spec 05 §2.2 / AC-12: 起動時プローブ失敗はサーバー起動を中断せず安全に継続する。
     }
     await this.deps.telemetry.initialize();
+    if (this.deps.telemetryReporter && this.deps.telemetryReportingConfig) {
+      const savedEnabled = await this.deps.telemetryReportingConfig
+        .loadEnabled()
+        .catch(() => false);
+      this.deps.telemetryReporter.setEnabled(savedEnabled);
+    }
     this.deps.auth.startTokenSweep();
     this.stats.start();
   }
@@ -237,6 +278,9 @@ export class ServerCoordinator implements StreamingLifecyclePort {
   // Spec: docs/specs/02-session-multidisplay.md#2.3
   handleWsClose(connectionId: SessionConnectionId, closeCode: number): void {
     this.ws.handleClose(connectionId, closeCode);
+    if (!this.deps.session.hasActivePrimaryOrActing()) {
+      void this.deps.telemetryReporter?.flushSessionEnd().catch(() => undefined);
+    }
   }
 
   // Spec: docs/specs/08-observability.md#2.1

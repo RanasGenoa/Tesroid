@@ -48,7 +48,7 @@ describe("仕様 08 AC-18 匿名テレメトリ allowlist 再構成・PII 除去
       token: "secret-bearer-token",
       cookie: "tesroid_session=abc",
       turnCredential: "turn-secret",
-      clientIp: "192.168.1.50",
+      clientIp: "203.0.113.50",
     } as TelemetryReportEnvInfo;
 
     const dirtySample = {
@@ -76,7 +76,7 @@ describe("仕様 08 AC-18 匿名テレメトリ allowlist 再構成・PII 除去
       "secret-bearer-token",
       "tesroid_session",
       "turn-secret",
-      "192.168.1.50",
+      "203.0.113.50",
       "internal.corp.local",
       "Private Banking",
       "base64-jpeg-bytes",
@@ -87,8 +87,8 @@ describe("仕様 08 AC-18 匿名テレメトリ allowlist 再構成・PII 除去
 
   it("normalizes stackTopFrame to in-repo relative path + line only", () => {
     const stack = [
-      "Error: connection dropped for 192.168.1.50",
-      "    at WebRtcSession.onIce (/Users/takumi/Desktop/Tesroid/server/src/domains/streaming/webrtc-session.ts:142:17)",
+      "Error: connection dropped for 203.0.113.50",
+      "    at WebRtcSession.onIce (/workspace/tesroid/server/src/domains/streaming/webrtc-session.ts:142:17)",
       "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
     ].join("\n");
 
@@ -120,7 +120,7 @@ describe("仕様 08 AC-18 匿名テレメトリ allowlist 再構成・PII 除去
     expect(payload.samples?.[0]?.ts).toBe(makeSample(25).ts);
     expect(byteLength).toBeLessThanOrEqual(TELEMETRY_MAX_PAYLOAD_BYTES);
 
-    expect(normalizeErrorCode("ice_failed:192.168.1.1")).toBe("ICE_FAILED_192.168.1.1");
+    expect(normalizeErrorCode("ice_failed:203.0.113.1")).toBe("ICE_FAILED_203.0.113.1");
     expect(normalizeErrorCode("   ")).toBe("UNKNOWN_ERROR");
   });
 });
