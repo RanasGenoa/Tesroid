@@ -137,6 +137,10 @@ Linux・各種 NAS OS（TrueNAS / QNAP 等）・Windows Docker Desktop・NVIDIA 
   - **Given** `WEBRTC_TURN_API_URL`（未設定・`http://` 非 TLS・不正 URL・有効 `https://`）、`WEBRTC_TURN_API_TOKEN`（未設定・空白のみ・有効値）、`WEBRTC_TURN_TTL_SECONDS`（未設定・範囲外・非数・有効値）
   - **When** `parseServerEnv` で解析し、動的 TURN プロバイダ初期化および `GET /api/status`・構造化ログを確認する
   - **Then** 非 `https://` URL と空白トークンは `null` となり、範囲外・非数 TTL は既定 `3600` へフォールバックし、URL・トークンの双方が有効かつ `TRANSPORT_MODE !== "ws"` でない限り外部呼び出しは行われず、トークンは `GET /api/status`・ログへ一切露出しない。
+- **AC-12 (`TELEMETRY_REPORTING_ENABLED` / `TELEMETRY_ENDPOINT_URL` / `DO_NOT_TRACK` 環境変数の厳密パースと強制停止)**:
+  - **Given** `DO_NOT_TRACK`（`"1"` / 未設定）、`TELEMETRY_REPORTING_ENABLED`（`"false"` / `"0"` / 未設定 / `"true"`）、`TELEMETRY_ENDPOINT_URL`（未設定・空文字・非 `https://`・有効 `https://`）
+  - **When** `parseServerEnv` で解析する
+  - **Then** `DO_NOT_TRACK=1` または `TELEMETRY_REPORTING_ENABLED=false|0` または空/非 `https://` の `TELEMETRY_ENDPOINT_URL` 指定時は匿名テレメトリ送信が強制停止扱いとなり、未指定時は UI 設定（既定 OFF）へ委譲される。
 
 ---
 
