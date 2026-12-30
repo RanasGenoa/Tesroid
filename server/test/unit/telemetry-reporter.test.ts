@@ -285,7 +285,13 @@ describe("仕様 08 AC-19 オプトイン登録・Ed25519 署名・匿名 ID リ
     // Both concurrent sends must share the single in-flight load/challenge/enroll.
     expect(loadCalls).toBe(1);
     loadDeferred.resolve(null);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const deadline = Date.now() + 5_000;
+    while (enrollCalls < 1) {
+      if (Date.now() >= deadline) {
+        throw new Error("Timed out waiting for initial enroll call");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     expect(challengeCalls).toBe(1);
     expect(enrollCalls).toBe(1);
 
